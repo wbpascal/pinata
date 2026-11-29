@@ -167,6 +167,32 @@ _Avoid_: maximum level, level limit (alone)
 The highest level a character can reach on a running server. Set by the server data tables, never above the level ceiling.
 _Avoid_: maximum level, level ceiling
 
+### Items
+
+**Item**:
+A row of the item table of the game data: a kind of thing, named by its item id.
+_Avoid_: item type, item template
+
+**Item instance**:
+One thing a player has. It keeps its item key from creation to destruction.
+_Avoid_: item (alone, for the instance), item object
+
+**Item key**:
+The number that names one item instance. It is never given to another instance.
+_Avoid_: item serial, registration number
+
+**Box**:
+A place with numbered slots that holds stored item instances: inventory, equipment or account storage.
+_Avoid_: container, storage (for a box in general), bag
+
+**Account storage**:
+The box that all characters of one account in one world share.
+_Avoid_: storage (alone), warehouse, bank
+
+**Cen**:
+The money of the game. A character has cen, and an account storage has its own.
+_Avoid_: money, gold
+
 ### Delivery
 
 **Milestone**:
