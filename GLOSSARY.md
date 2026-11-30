@@ -193,6 +193,34 @@ _Avoid_: storage (alone), warehouse, bank
 The money of the game. A character has cen, and an account storage has its own.
 _Avoid_: money, gold
 
+**Lot**:
+How many pieces one item instance holds. An item's `MaxLot` is the most a player's action can put into one instance.
+_Avoid_: count, amount, quantity, stack size
+
+**Move**:
+An item instance goes to an empty slot, in the same box or another one. Also the client's request that leads to a move, a merge, an exchange or a split-and-merge.
+_Avoid_: relocate, relocation, drag
+
+**Exchange**:
+Two item instances trade their slots. Each keeps its item key.
+_Avoid_: swap, switch
+
+**Merge**:
+The whole lot of one item instance goes into another instance of the same item. The first instance is destroyed.
+_Avoid_: stack (as a verb), combine
+
+**Split**:
+A part of an item instance's lot becomes a new item instance, with a new item key, in an empty slot.
+_Avoid_: divide, unstack
+
+**Split-and-merge**:
+A part of an item instance's lot goes into another instance of the same item, filling it to `MaxLot`. Both instances stay.
+_Avoid_: partial merge, top-up
+
+**Auto-arrange**:
+The player's request to have the server sort the inventory.
+_Avoid_: auto stack, auto-sort, organize
+
 ### Delivery
 
 **Milestone**:
