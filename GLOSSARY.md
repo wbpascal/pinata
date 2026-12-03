@@ -221,6 +221,22 @@ _Avoid_: partial merge, top-up
 The player's request to have the server sort the inventory.
 _Avoid_: auto stack, auto-sort, organize
 
+**Equip**:
+An item instance goes from the inventory to its slot in the equipment.
+_Avoid_: wear (as the action), put on
+
+**Unequip**:
+An item instance goes from the equipment to an empty inventory slot.
+_Avoid_: take off, remove
+
+**Bound**:
+An item instance that can no longer change its owner. An item's table row says what binds it, for example the first equip.
+_Avoid_: soulbound, belonged
+
+**Equipment look**:
+What other players see of a character's equipment: the item and upgrade per visible slot.
+_Avoid_: appearance, brief (for the data)
+
 ### Delivery
 
 **Milestone**:
