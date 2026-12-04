@@ -301,6 +301,18 @@ _Avoid_: vendor, shop NPC, trader
 The items one merchant sells.
 _Avoid_: shop table, market, store (that is account storage)
 
+**Storage keeper**:
+An NPC that opens the account storage of the player's account. The account storage is open exactly while a storage keeper is the player's open NPC.
+_Avoid_: StoreManager (that is the role's name in the original's tables), banker, warehouse NPC
+
+**Deposit**:
+To put cen of a character into the account storage. An item is moved into account storage, never deposited.
+_Avoid_: store, bank, put in
+
+**Withdraw**:
+To take cen out of the account storage onto a character. An item is moved out of account storage, never withdrawn.
+_Avoid_: take out, retrieve
+
 **Buy-back list**:
 The item instances a player has sold to merchants and may still buy back at the price they were sold for. The oldest entry leaves when the list is full.
 _Avoid_: repurchase list, sell list, sold items
