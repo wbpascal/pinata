@@ -285,6 +285,26 @@ _Avoid_: stone (alone), potion (for a soul stone)
 The permission to change a character's name once on the character list. A rename item grants it when used; the rename spends it.
 _Avoid_: name change ticket, rename flag
 
+**NPC menu**:
+The dialog the client shows after a click on an NPC, before the NPC does anything. The player's choice in it starts the NPC's role.
+_Avoid_: server menu (that is the server's yes / no dialog), NPC dialog, shop window
+
+**Open NPC**:
+The one NPC a player is dealing with at the moment. It stays open until the player closes its window, walks away or leaves the map.
+_Avoid_: current NPC, clicked NPC, trade (that is between two players)
+
+**Merchant**:
+An NPC that sells the items of its shop list and buys items from players.
+_Avoid_: vendor, shop NPC, trader
+
+**Shop list**:
+The items one merchant sells.
+_Avoid_: shop table, market, store (that is account storage)
+
+**Buy-back list**:
+The item instances a player has sold to merchants and may still buy back at the price they were sold for. The oldest entry leaves when the list is full.
+_Avoid_: repurchase list, sell list, sold items
+
 ### Delivery
 
 **Milestone**:
