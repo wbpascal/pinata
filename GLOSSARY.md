@@ -261,6 +261,30 @@ _Avoid_: despawn, expire, erase
 An item instance is deleted on its owner's request. It is the fate of an item that may not be dropped.
 _Avoid_: break, discard, delete (for the player's action)
 
+**Use**:
+The player's request to spend one piece of an item instance for its effect. The lot goes down by one; the last piece destroys the instance.
+_Avoid_: consume, activate, drink
+
+**Cooldown**:
+The time after an action in which the server refuses the same kind of action.
+_Avoid_: delay, cool time, recast
+
+**End time**:
+The moment after which an item instance may no longer exist. Most instances have none.
+_Avoid_: delete time, expiry date, duration
+
+**Expire**:
+The server removes an item instance from its box because its end time has passed. No player asked for it.
+_Avoid_: vanish (that is a ground item), destroy (that is a request), time out
+
+**Soul stone**:
+A healing charge a character buys from an NPC and spends for HP or SP. A character has a number of each kind; they are not item instances and lie in no box.
+_Avoid_: stone (alone), potion (for a soul stone)
+
+**Rename right**:
+The permission to change a character's name once on the character list. A rename item grants it when used; the rename spends it.
+_Avoid_: name change ticket, rename flag
+
 ### Delivery
 
 **Milestone**:

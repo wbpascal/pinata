@@ -50,3 +50,7 @@ The order in which the Elixir server is built. Terms (Milestone, Capture checkpo
 | 11 | provisional | Long tail: mini-house, wedding, dice / gamble / cards, gathering / production, holy promise, prison, guild tournament | – | 28, 29, 35, 40, 44, 33 |
 
 Scenarios 45, 46 and 52 are validated in `protocol/capture-validation.md` (§27, §26, §28).
+
+The rename item "Name Change (Premium)" stores a rename right that resets relations; milestone 3 clears nothing, because
+no relation exists yet. The milestone that builds a relation adds its clear to the rename: friends and block list
+(6), guild and guild academy (8), marriage and holy promise (11).
