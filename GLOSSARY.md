@@ -71,7 +71,7 @@ _Avoid_: config, server info
 ### Simulation
 
 **Map instance**:
-One running copy of a map with everything on it: players, monsters, NPCs, drops. A field map has one for the life of its Zone node; instance content (Kingdom Quest, instance dungeon, mini-house) gets one per run.
+One running copy of a map with everything on it: players, monsters, NPCs, ground items. A field map has one for the life of its Zone node; instance content (Kingdom Quest, instance dungeon, mini-house) gets one per run.
 _Avoid_: map (alone, when the running copy is meant), field, room, channel
 
 **Map table**:
@@ -236,6 +236,30 @@ _Avoid_: soulbound, belonged
 **Equipment look**:
 What other players see of a character's equipment: the item and upgrade per visible slot.
 _Avoid_: appearance, brief (for the data)
+
+**Drop**:
+The player's request to put an item instance from a box onto the ground of the map instance.
+_Avoid_: throw away, discard
+
+**Ground item**:
+An item instance lying on a map instance, an object with its own handle. It is in no box and belongs to no character.
+_Avoid_: drop (as the object), dropped item, loot
+
+**Pick up**:
+A ground item goes into a player's inventory.
+_Avoid_: loot (as the action), take, obtain
+
+**Pick-up right**:
+Who may pick up a ground item. It belongs to one player for a time set per item, then to everyone.
+_Avoid_: looting, loot right, owner time
+
+**Vanish**:
+A ground item is removed because its time on the ground, set per item, is over.
+_Avoid_: despawn, expire, erase
+
+**Destroy**:
+An item instance is deleted on its owner's request. It is the fate of an item that may not be dropped.
+_Avoid_: break, discard, delete (for the player's action)
 
 ### Delivery
 
