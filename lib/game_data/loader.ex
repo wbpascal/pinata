@@ -104,7 +104,7 @@ defmodule GameData.Loader do
           {:error, problem}, {all, problems} -> {all, [problem | problems]}
         end)
         |> case do
-          {all, []} -> {:ok, all |> Enum.reverse() |> Enum.concat()}
+          {all, []} -> all |> Enum.reverse() |> Enum.concat() |> unique_tables()
           {_all, problems} -> {:error, Enum.reverse(problems)}
         end
 
@@ -141,6 +141,23 @@ defmodule GameData.Loader do
 
       {:error, reason} ->
         {:error, "#{entry_rel}: #{:file.format_error(reason)}"}
+    end
+  end
+
+  # Two files with the same {file, table} (B.csv and B.CSV on a case-sensitive file system) would
+  # give the same row keys, and the later would replace the earlier without a word.
+  defp unique_tables(files) do
+    {_seen, problems} =
+      Enum.reduce(files, {%{}, []}, fn {_path, file_rel, file, table}, {seen, problems} ->
+        case Map.fetch(seen, {file, table}) do
+          {:ok, first_rel} -> {seen, ["#{file_rel}: same file and table as #{first_rel}" | problems]}
+          :error -> {Map.put(seen, {file, table}, file_rel), problems}
+        end
+      end)
+
+    case problems do
+      [] -> {:ok, files}
+      problems -> {:error, Enum.reverse(problems)}
     end
   end
 

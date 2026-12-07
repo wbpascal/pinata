@@ -392,6 +392,18 @@ defmodule GameData.LoaderTest do
       assert {:error, ["tables/shop: folder not found"]} = Loader.parse(dir, [Folder], true)
     end
 
+    test "two files with the same file and table name", %{tmp_dir: dir} do
+      folder(dir, [{"B.csv", "Rec,Item\n1,Rat\n"}])
+
+      # A case-insensitive file system (macOS, Windows) cannot hold both names; nothing to test there.
+      if not File.exists?(Path.join(dir, "tables/shop/B.CSV")) do
+        folder(dir, [{"B.CSV", "Rec,Item\n2,Bat\n"}])
+
+        assert Loader.parse(dir, [Folder], true) ==
+                 {:error, ["tables/shop/B.csv: same file and table as tables/shop/B.CSV"]}
+      end
+    end
+
     test "a folder without CSV", %{tmp_dir: dir} do
       folder(dir, [{"notes.txt", "x"}])
       assert {:error, ["tables/shop: no CSV file in the folder"]} = Loader.parse(dir, [Folder], true)

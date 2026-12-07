@@ -47,7 +47,7 @@ The connection stays open after every answer.
 | class 26 and the highest level on the account and world is below `SingleData` `ChrLevel_CanCreateSen` (60) | `0x83` | wrong class |
 | hair, hair colour or face missing in `HairInfo` / `HairColorInfo` / `FaceInfo`, or its `Grade` is not 0 | `0x82` | "Failed to create the character." |
 | no `CHARACTER` default row for the class | `0x83` | wrong class (the original answers `0x181`; our assumption: the accurate code) |
-| a default item missing in `ItemInfo`, or the first weapon without slot 10 or 12 | `0x82` | "Failed to create the character." |
+| a default item that is unknown (no `ItemInfo` or no `ItemInfoServer` row, `GameData.item/1`), or the first weapon without slot 10 or 12 | `0x82` | "Failed to create the character." |
 | slot in use (checked before the name) | `0x85` | "error in the Max Slot Number" |
 | name in use in the world, any letter case | `0x181` | "The name is already in use." (captured, `37b` index 16) |
 | any database failure | `0x82` | "Failed to create the character." |
@@ -64,7 +64,7 @@ A name has 1 to 20 bytes (W01-B4 kept: the original takes 20 bytes, the client f
 | race | the class (`g_ClassRace`: class 0 gives 0, 1 to 10 and 21 to 25 give 1, 11 to 15 and 26 to 27 give 2, 16 to 20 give 3); the race bits of the request are ignored |
 | gender, class, hair, hair colour, face | the request |
 | tutorial state | 2 for class 26, else 0 |
-| items | `ITEM` rows in file order: the first with `ItemInfo.Class` 5 is equipped (storage 8, slot `ItemInfo.Equip`, 10 or 12), the others go to storage 9 with slots 0, 1, 2, ... ; `Lot` from the row |
+| items | `ITEM` rows in file order: the first with `ItemInfo.Class` 5 (`weapon`) is equipped (storage 8, slot `ItemInfo.Equip`, 10 or 12), the others go to storage 9 with slots 0, 1, 2, ... ; `Lot` from the row |
 | skills, shortcuts | `SKILL` and `SHORTCUT` rows of the class (the last row of a slot wins) |
 | `kq_date` | the creation time; no Kingdom Quest map, position 0 |
 

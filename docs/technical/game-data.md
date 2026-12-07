@@ -147,6 +147,7 @@ A schema lists only the columns the server reads. A column of the file that it d
 | file missing | `<file>: file not found` |
 | folder missing | `<folder>: folder not found` |
 | folder without a table | `<folder>: no CSV file in the folder` |
+| two files of a folder with the same file and table name (`B.csv` and `B.CSV`) | `<later file>: same file and table as <earlier file>` |
 | column missing | `<file>: column "HP" is missing` |
 | SHN column of the wrong type | `<file>: column "HP": expected an integer, the file has a string column` |
 | CSV row of the wrong width | `<file> row 3: expected 11 cells, got 10` |
