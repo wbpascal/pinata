@@ -58,7 +58,7 @@ defmodule Zone.Handler do
   timer per connection). A change to another map instance of this node with the same `FieldList` machine number (the
   original's "same zone") also sends `0x1809` on the same connection, the handle kept; the player moves to the target
   instance (`Zone.MapInstance.enter/3`), and a handle in use there falls back to `0x180A`. The new connection redeems
-  the reservation as an entry of kind `:map_change`: no database load, the parked player arrives on the reserved map and
+  the reservation as a `Cluster.Reservation.Entry` of kind `:map_change`: no database load, the parked player arrives on the reserved map and
   position (`Zone.Player.arrive/4`).
 
   Actions (flow: `docs/technical/flows/actions.md`): in the world, `0x2020` emote, `0x2022` emote stop, `0x2024`
@@ -124,7 +124,7 @@ defmodule Zone.Handler do
           checksums: [GameData.ClientData.checksum()],
           step: :login | :loading | :in_world | :left,
           session: :none | pid(),
-          entry: :none | Cluster.Sessions.entry(),
+          entry: :none | Cluster.Reservation.Entry.t(),
           map: :none | pid() | :stopped,
           player: :none | Zone.Player.t(),
           entered_at: :none | integer(),
@@ -262,7 +262,7 @@ defmodule Zone.Handler do
   def handle_packet(state, _packet), do: {state, []}
 
   @impl Net.Handler
-  def handle_info(state, {:redeemed, {:ok, pid, entry}}),
+  def handle_info(state, {:redeemed, {:ok, pid, %Cluster.Reservation.Entry{} = entry}}),
     do:
       {%{state | session: pid, entry: entry},
        [
@@ -412,7 +412,7 @@ defmodule Zone.Handler do
     {:redeemed, result}
   end
 
-  def perform({:enter, %{kind: :map_change} = entry}) do
+  def perform({:enter, %Cluster.Reservation.Entry{kind: :map_change} = entry}) do
     result =
       with {:ok, map} <- whereis(entry),
            {:ok, player} <- Zone.Player.arrive(entry.player, entry, address(), self()),
@@ -424,7 +424,7 @@ defmodule Zone.Handler do
     {:entered, result}
   end
 
-  def perform({:enter, %{kind: :first_entry} = entry}) do
+  def perform({:enter, %Cluster.Reservation.Entry{kind: :first_entry} = entry}) do
     result =
       with {:ok, character} <- Persistence.load_character(entry.world_no, entry.user_no, entry.character_id),
            {:ok, map} <- whereis(entry),

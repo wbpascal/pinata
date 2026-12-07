@@ -14,9 +14,9 @@ defmodule WorldManager.Handler do
   `0x140F` renames the character of a slot and answers `0x1410` (`0xD0` or `0xD1`); `0xB409` always answers `0xB40C`
   with `0x20C3`, no rename right (flow: `docs/technical/flows/character-rename.md`).
 
-  `0x1001` enters the world with the character of a slot: it keeps a reservation (the map-login ticket) for the Zone
-  node that runs the character's stored map and answers `0x1003` with that node's address, or `0x1002`. Right after
-  `0x1003` it pushes `0x7032`, `0x7033` and `0x7034` empty (`WorldManager.Placeholders`); the client waits for them
+  `0x1001` enters the world with the character of a slot: it keeps a reservation (the map-login ticket, a
+  `Cluster.Reservation`) for the Zone node that runs the character's stored map and answers `0x1003` with that node's
+  address, or `0x1002`. Right after `0x1003` it pushes `0x7032`, `0x7033` and `0x7034` empty (`WorldManager.Placeholders`); the client waits for them
   before it enters the world. A character with tutorial state 0 is first asked `0x1110`; a skip (`0x1111`) saves
   state 2 and goes on. The Zone redeems the ticket with `handle_call/2` on `0x1801`; from then on the session monitors the Zone connection (flow:
   `docs/technical/flows/enter-world.md`).
@@ -29,10 +29,11 @@ defmodule WorldManager.Handler do
 
   A map change (flow: `docs/technical/flows/map-change.md`): the old Zone connection parks the player in the session
   (`{:reserve, zone, r}`, `Cluster.Sessions.reserve/2`; accepted only from the session's current Zone connection)
-  and gets the session handle for `0x180A`. The reservation has the kind `:map_change`, the target map and position
-  and the player struct; the new Zone connection redeems it like a first entry (wrong node: `:wrong_node`, the
-  reservation stays) and gets the struct in its entry. While it is open the session has no Zone connection. It has
-  no timer and ends with the session, with the next `0x1001` or with `0x0C18 {1}`.
+  and gets the session handle for `0x180A`. The reservation is a `Cluster.Reservation` of kind `:map_change`, with
+  the target map and position and the player struct; the new Zone connection redeems it like a first entry (wrong
+  node: `:wrong_node`, the reservation stays) and gets the struct in its entry (`Cluster.Reservation.entry/3`). While
+  it is open the session has no Zone connection. It has no timer and ends with the session, with the next `0x1001` or
+  with `0x0C18 {1}`.
 
   `0x200C` whispers to a character by name (flow: `docs/technical/flows/whisper.md`). Only a session whose character
   is in the world (its map-login ticket was redeemed, until its next accepted `0x1001`) can whisper or be whispered
@@ -105,19 +106,6 @@ defmodule WorldManager.Handler do
               [character: :none] ++
               [kq_time_sent?: false, burst_sent?: false]
 
-  @type reservation ::
-          %{kind: :first_entry, character_id: pos_integer(), name: binary(), map: String.t(), node: node()}
-          | %{
-              kind: :map_change,
-              character_id: pos_integer(),
-              name: binary(),
-              map: String.t(),
-              node: node(),
-              x: non_neg_integer(),
-              y: non_neg_integer(),
-              player: struct()
-            }
-
   @type t :: %__MODULE__{
           worlds: [Cluster.Registry.world_id()],
           world_no: Cluster.Registry.world_id() | nil,
@@ -126,7 +114,7 @@ defmodule WorldManager.Handler do
           user_no: :none | pos_integer(),
           user_name: :none | String.t(),
           tutorial: :none | Persistence.character(),
-          reservation: :none | reservation(),
+          reservation: :none | Cluster.Reservation.t(),
           zone: :none | pid(),
           character: :none | binary(),
           kq_time_sent?: boolean(),
@@ -178,8 +166,11 @@ defmodule WorldManager.Handler do
       do: {state, [{:perform, {:leave_world, zone}}]}
 
   # Back to the character list between two maps: the map-login ticket is void (the player is saved already).
-  def handle_packet(%__MODULE__{step: :open, reservation: %{}} = state, %UserNormallogoutCmd{logout_type: 1}),
-    do: {%{state | reservation: :none}, [{:log, :info, "map-login ticket dropped: back to the character list"}]}
+  def handle_packet(
+        %__MODULE__{step: :open, reservation: %Cluster.Reservation{}} = state,
+        %UserNormallogoutCmd{logout_type: 1}
+      ),
+      do: {%{state | reservation: :none}, [{:log, :info, "map-login ticket dropped: back to the character list"}]}
 
   # As the original's "PlayingCharNo" refusal: the session already has a character in the world.
   def handle_packet(%__MODULE__{step: :open, zone: zone} = state, %CharLoginReq{}) when is_pid(zone),
@@ -323,10 +314,7 @@ defmodule WorldManager.Handler do
   # every 0x1003 and not at a map change.
   def handle_info(state, {:zone_found, c, {:ok, zone}}),
     do:
-      {%{
-         state
-         | reservation: %{kind: :first_entry, character_id: c.id, name: c.name, map: c.login_map, node: zone.node}
-       },
+      {%{state | reservation: Cluster.Reservation.first_entry(c.id, c.name, c.login_map, zone.node)},
        [
          {:send, %CharLoginAck{zone_ip: zone.host, zone_port: zone.port}},
          {:send, WorldManager.Placeholders.shortcut_data()},
@@ -442,46 +430,29 @@ defmodule WorldManager.Handler do
   # A Zone connection redeems the map-login ticket (Cluster.Sessions.redeem/2); only a success uses it up.
   @impl Net.Handler
   def handle_call(
-        %__MODULE__{reservation: %{kind: :first_entry, name: name, node: node} = r} = state,
+        %__MODULE__{reservation: %Cluster.Reservation{kind: :first_entry, name: name, node: node} = r} = state,
         {:redeem, name, node, zone_pid}
       ) do
-    entry = %{
-      kind: :first_entry,
-      world_no: state.world_no,
-      user_no: state.user_no,
-      character_id: r.character_id,
-      name: name,
-      map: r.map
-    }
-
-    {{:ok, entry}, %{state | reservation: :none, character: name},
+    {{:ok, Cluster.Reservation.entry(r, state.world_no, state.user_no)}, %{state | reservation: :none, character: name},
      [{:perform, {:enter_world, state.world_no, name, zone_pid}}]}
   end
 
   # The character is in the world already (Cluster.Sessions.enter_world/2 ran at its first entry).
   def handle_call(
-        %__MODULE__{reservation: %{kind: :map_change, name: name, node: node} = r} = state,
+        %__MODULE__{reservation: %Cluster.Reservation{kind: :map_change, name: name, node: node} = r} = state,
         {:redeem, name, node, zone_pid}
       ) do
-    entry = %{
-      kind: :map_change,
-      world_no: state.world_no,
-      user_no: state.user_no,
-      character_id: r.character_id,
-      name: name,
-      map: r.map,
-      x: r.x,
-      y: r.y,
-      player: r.player
-    }
-
-    {{:ok, entry}, %{state | reservation: :none}, [{:perform, {:watch_zone, zone_pid}}]}
+    {{:ok, Cluster.Reservation.entry(r, state.world_no, state.user_no)}, %{state | reservation: :none},
+     [{:perform, {:watch_zone, zone_pid}}]}
   end
 
-  def handle_call(%__MODULE__{reservation: %{name: name}} = state, {:redeem, name, _node, _zone_pid}),
-    do: {{:error, :wrong_node}, state, []}
+  def handle_call(
+        %__MODULE__{reservation: %Cluster.Reservation{name: name}} = state,
+        {:redeem, name, _node, _zone_pid}
+      ),
+      do: {{:error, :wrong_node}, state, []}
 
-  def handle_call(%__MODULE__{reservation: %{}} = state, {:redeem, _name, _node, _zone_pid}),
+  def handle_call(%__MODULE__{reservation: %Cluster.Reservation{}} = state, {:redeem, _name, _node, _zone_pid}),
     do: {{:error, :wrong_character}, state, []}
 
   def handle_call(%__MODULE__{reservation: :none} = state, {:redeem, _name, _node, _zone_pid}),
@@ -489,21 +460,13 @@ defmodule WorldManager.Handler do
 
   # The old Zone connection of a map change parks its player here (Cluster.Sessions.reserve/2); only the session's
   # current Zone connection can.
-  def handle_call(%__MODULE__{character: name, handle: handle, zone: zone} = state, {:reserve, zone, r})
+  def handle_call(
+        %__MODULE__{character: name, handle: handle, zone: zone} = state,
+        {:reserve, zone, %Cluster.Reservation{kind: :map_change} = r}
+      )
       when is_binary(name) and is_pid(zone) do
-    reservation = %{
-      kind: :map_change,
-      character_id: r.character_id,
-      name: name,
-      map: r.map,
-      node: r.node,
-      x: r.x,
-      y: r.y,
-      player: r.player
-    }
-
     # no character is on a map now, so 0x1001 voids the reservation instead of answering 0x145
-    {{:ok, handle}, %{state | reservation: reservation, zone: :none}, []}
+    {{:ok, handle}, %{state | reservation: %{r | name: name}, zone: :none}, []}
   end
 
   def handle_call(state, {:reserve, _zone, _r}), do: {{:error, :no_session}, state, []}

@@ -256,7 +256,7 @@ defmodule EnterWorldTest do
   end
 
   describe "handlers" do
-    @reservation %{kind: :first_entry, character_id: 7, name: "Test1235", map: "RouN", node: :a@x}
+    @reservation Cluster.Reservation.first_entry(7, "Test1235", "RouN", :a@x)
 
     defp wm_state(fields),
       do: struct!(WorldManager.Handler, Map.merge(%{worlds: [0], world_no: 0, step: :open, user_no: 1}, fields))
@@ -310,7 +310,7 @@ defmodule EnterWorldTest do
 
     test "a map-change reservation: another node is :wrong_node and keeps it, the right node gets the struct" do
       parked = %{placeholder: :player}
-      reserve = %{character_id: 7, map: "RouVal01", x: 13_658, y: 7812, node: :a@x, player: parked}
+      reserve = Cluster.Reservation.map_change(7, "Test1235", "RouVal01", {13_658, 7812}, :a@x, parked)
       zone_pid = self()
       state = wm_state(%{character: "Test1235", handle: 0x445C, zone: zone_pid})
 
@@ -339,7 +339,7 @@ defmodule EnterWorldTest do
     end
 
     test "0x0C18 {1} between two maps drops the map-login ticket with one info line" do
-      reservation = %{kind: :map_change, character_id: 7, name: "Test1235", map: "RouN", node: :a@x}
+      reservation = Cluster.Reservation.map_change(7, "Test1235", "RouN", {0, 0}, :a@x, %{})
       state = wm_state(%{character: "Test1235", zone: :none, reservation: reservation})
 
       assert {%{reservation: :none}, [{:log, :info, "map-login ticket dropped: back to the character list"}]} =
