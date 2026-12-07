@@ -1,0 +1,308 @@
+defmodule Zone.Presence do
+  @moduledoc """
+  The Zone connection's side of the seam to its map instance: what a connection keeps about its player for one map
+  entry, and every call it makes to `Zone.MapInstance`.
+
+  A presence holds the map instance process, the object handle, the world number, the character id, the name, the
+  admin level and the monotonic millisecond of the map entry. These are fixed for one map entry. Everything else
+  (level, map, position) is read from the live player on the map instance at the moment of use (`current/1`).
+
+  The two exits keep their own order:
+
+  - A leave (`leave/1`) removes the player from the map, then saves the removed player with the play minutes since
+    the map entry and the logout time. It is never refused: a failed save leaves the player off the map.
+  - A map change (`depart/2`, `relocate/3`, `hand_over/4`) saves first, then removes or moves the player. A failed
+    save refuses the change and the player stays where it was.
+
+  Every call to the map instance goes through one guarded call: a map instance that is dead, dies during the call or
+  does not answer in 5 s yields `{:error, :map_lost}`. The caller writes the one log line.
+
+  Delivery: `Zone.MapInstance` names the mode of each operation in its spec. In reply mode
+  (`t:Zone.MapInstance.in_reply/0`: `login_complete/1`, `inform/2`, `chat/3`) the packets for the caller come in the
+  reply. In mailbox mode (`t:Zone.MapInstance.in_mailbox/0`: `move/4`, `stop/2`, `action/2`) the map instance sent
+  them to the connection before it replied; the one drain of this module takes them from the mailbox right after the
+  call, so they are sent before the connection reads its next frame. Both return `{:ok, packets}`.
+
+  Every function runs in the connection process (`Zone.Handler.perform/1` and `Zone.Handler.terminate/1`).
+  """
+
+  @enforce_keys [:map, :handle, :world_no, :character_id, :name, :admin_level, :entered_at]
+  defstruct @enforce_keys
+
+  @type t :: %__MODULE__{
+          map: pid(),
+          handle: 8000..9499,
+          world_no: Cluster.Registry.world_id(),
+          character_id: pos_integer(),
+          name: binary(),
+          admin_level: non_neg_integer(),
+          entered_at: integer()
+        }
+
+  @type save_failure :: {:save, :not_found | :database}
+  @type entry_failure ::
+          :not_found | :database | :no_map | :game_data | :no_block_data | :full | :no_free_cell | :map_lost
+
+  @doc """
+  The map entry of a connection (`conn`, peer `address`): a first entry loads the character from the database, a
+  map change takes the parked player of the reservation (`Zone.Player.arrive/4`). The player enters the map
+  instance of the entry, which the connection then monitors. Returns the presence and the entered player.
+  """
+  @spec enter(Cluster.Sessions.entry(), String.t(), pid()) ::
+          {:ok, t(), Zone.Player.t()} | {:error, entry_failure()}
+  def enter(%{kind: :map_change} = entry, address, conn) do
+    with {:ok, map} <- whereis(entry.world_no, entry.map),
+         {:ok, player} <- Zone.Player.arrive(entry.player, entry, address, conn) do
+      place(map, player)
+    end
+  end
+
+  def enter(%{kind: :first_entry} = entry, address, conn) do
+    with {:ok, character} <- Persistence.load_character(entry.world_no, entry.user_no, entry.character_id),
+         {:ok, map} <- whereis(entry.world_no, entry.map),
+         {:ok, player} <- Zone.Player.new(character, entry, address, conn) do
+      place(map, player)
+    end
+  end
+
+  @doc "The live player on the map instance, its mover stepped to now."
+  @spec current(t()) :: {:ok, Zone.Player.t()} | {:error, :not_on_map | :map_lost}
+  def current(%__MODULE__{} = p) do
+    case guarded(fn -> Zone.MapInstance.player(p.map, p.handle) end) do
+      {:ok, {:ok, player}} -> {:ok, player}
+      {:ok, :error} -> {:error, :not_on_map}
+      {:error, :map_lost} = lost -> lost
+    end
+  end
+
+  @doc "The player has loaded the map (`0x1803`); reply mode."
+  @spec login_complete(t()) :: {:ok, [struct()]} | {:error, :not_entered | :map_lost}
+  def login_complete(%__MODULE__{} = p) do
+    case guarded(fn -> Zone.MapInstance.login_complete(p.map, p.handle) end) do
+      {:ok, {:ok, packets}} -> {:ok, packets}
+      {:ok, {:error, :not_entered}} -> {:error, :not_entered}
+      {:error, :map_lost} = lost -> lost
+    end
+  end
+
+  @doc "The answer to `0x1C01` for an object handle; reply mode."
+  @spec inform(t(), non_neg_integer()) :: {:ok, [struct()]} | {:error, :map_lost}
+  def inform(%__MODULE__{} = p, handle), do: guarded(fn -> Zone.MapInstance.inform(p.map, p.handle, handle) end)
+
+  @doc "A chat line of the player; reply mode."
+  @spec chat(t(), :normal | :shout, Zone.Chat.line()) :: {:ok, [struct()]} | {:error, :map_lost}
+  def chat(%__MODULE__{} = p, kind, line), do: guarded(fn -> Zone.MapInstance.chat(p.map, p.handle, kind, line) end)
+
+  @doc "A walk or run request; mailbox mode."
+  @spec move(t(), :walk | :run, Zone.Grid.point(), Zone.Grid.point()) :: {:ok, [struct()]} | {:error, :map_lost}
+  def move(%__MODULE__{} = p, kind, from, to),
+    do: in_mailbox(fn -> Zone.MapInstance.move(p.map, p.handle, kind, from, to) end)
+
+  @doc "A stop request; mailbox mode."
+  @spec stop(t(), Zone.Grid.point()) :: {:ok, [struct()]} | {:error, :map_lost}
+  def stop(%__MODULE__{} = p, loc), do: in_mailbox(fn -> Zone.MapInstance.stop(p.map, p.handle, loc) end)
+
+  @doc "An action of the player (`t:Zone.MapInstance.action/0`); mailbox mode."
+  @spec action(t(), Zone.MapInstance.action()) :: {:ok, [struct()]} | {:error, :map_lost}
+  def action(%__MODULE__{} = p, action), do: in_mailbox(fn -> Zone.MapInstance.action(p.map, p.handle, action) end)
+
+  @doc "The NPC the player clicked and the player's position; `{:error, :no_npc}` when there is none in reach."
+  @spec npc(t(), non_neg_integer()) :: {:ok, {Zone.Npc.t(), Zone.Grid.point()}} | {:error, :no_npc | :map_lost}
+  def npc(%__MODULE__{} = p, npc_handle) do
+    case guarded(fn -> Zone.MapInstance.npc(p.map, p.handle, npc_handle) end) do
+      {:ok, {:ok, npc, point}} -> {:ok, {npc, point}}
+      {:ok, :error} -> {:error, :no_npc}
+      {:error, :map_lost} = lost -> lost
+    end
+  end
+
+  @doc "Whether the player stands within 1000 units of a shown NPC of the mob name."
+  @spec near_npc(t(), binary()) :: {:ok, boolean()} | {:error, :map_lost}
+  def near_npc(%__MODULE__{} = p, mob_name),
+    do: guarded(fn -> Zone.MapInstance.near_npc?(p.map, p.handle, mob_name) end)
+
+  @doc "A free point of the player's map (`&linkto` without argument)."
+  @spec free_spot(t()) :: {:ok, Zone.Grid.point()} | {:error, :no_free_spot | :map_lost}
+  def free_spot(%__MODULE__{} = p) do
+    case guarded(fn -> Zone.MapInstance.free_spot(p.map) end) do
+      {:ok, {:ok, point}} -> {:ok, point}
+      {:ok, :error} -> {:error, :no_free_spot}
+      {:error, :map_lost} = lost -> lost
+    end
+  end
+
+  @doc "The periodic save of the live player; it stays on the map."
+  @spec auto_save(t()) :: :ok | {:error, save_failure() | :not_on_map | :map_lost}
+  def auto_save(%__MODULE__{} = p) do
+    with {:ok, player} <- current(p), do: save(player, :auto)
+  end
+
+  @doc """
+  The leave: the player is removed from the map, then saved with the play minutes and the logout time. Never
+  refused: after a failed save the player is off the map. Returns the removed player.
+  """
+  @spec leave(t()) :: {:ok, Zone.Player.t()} | {:error, save_failure() | :not_on_map | :map_lost}
+  def leave(%__MODULE__{} = p) do
+    with {:ok, removed} <- remove(p.map, p.handle),
+         :ok <- save(removed, {:leave, minutes(p)}),
+         do: {:ok, removed}
+  end
+
+  @doc "The leave after the map instance stopped in order: the snapshot it sent is saved; no map call."
+  @spec leave_stopped(t(), Zone.Player.t()) :: {:ok, Zone.Player.t()} | {:error, save_failure()}
+  def leave_stopped(%__MODULE__{} = p, %Zone.Player{} = snapshot) do
+    with :ok <- save(snapshot, {:leave, minutes(p)}), do: {:ok, snapshot}
+  end
+
+  @doc """
+  A map change inside the map instance (`0x1809`): `current` (the live player) is saved, then moved to the point.
+  A failed save refuses the change; the player stays.
+  """
+  @spec relocate(t(), Zone.Player.t(), Zone.Grid.point()) ::
+          {:ok, Zone.Player.t()} | {:error, save_failure() | :not_on_map | :no_free_cell | :map_lost}
+  def relocate(%__MODULE__{} = p, %Zone.Player{} = current, point) do
+    with :ok <- save(current, :auto), do: move_inside(p, point)
+  end
+
+  defp move_inside(p, point) do
+    case guarded(fn -> Zone.MapInstance.relocate(p.map, p.handle, point) end) do
+      {:ok, {:ok, moved}} -> {:ok, moved}
+      {:ok, {:error, reason}} -> {:error, reason}
+      {:error, :map_lost} = lost -> lost
+    end
+  end
+
+  # Known limit (issue 176): the save stores the player fetched before the change, the reservation parks the newer
+  # snapshot the removal returns. Closing the gap would mean putting the player back on the map after a failed save,
+  # which sends disappear and appear packets. Harmless for items (issue 159: no item or cen in the periodic save).
+  @doc """
+  A map change to another Zone connection (`0x180A`): `current` (the live player) is saved with the play minutes and
+  the logout time, then removed from the map. A failed save refuses the change; the player stays. Returns the removed
+  player, the one the reservation parks.
+  """
+  @spec depart(t(), Zone.Player.t()) :: {:ok, Zone.Player.t()} | {:error, save_failure() | :not_on_map | :map_lost}
+  def depart(%__MODULE__{} = p, %Zone.Player{} = current) do
+    with :ok <- save(current, {:leave, minutes(p)}), do: remove(p.map, p.handle)
+  end
+
+  @doc """
+  A map change to another map instance of this node on the same connection (`0x1809`): `current` (the live player)
+  is saved (`:auto`), entered into the target instance of `map_name` under its handle at the point, then removed from
+  the old instance. Returns the new presence (the target monitored) and the entered player. A failed save or no free
+  cell refuses the change; a target that cannot take the player is `{:error, :unavailable}` (the caller falls back to
+  the reconnect).
+  """
+  @spec hand_over(t(), Zone.Player.t(), binary(), Zone.Grid.point()) ::
+          {:ok, t(), Zone.Player.t()}
+          | {:error, save_failure() | :no_free_cell | :not_on_map | :map_lost | :unavailable}
+  def hand_over(%__MODULE__{} = p, %Zone.Player{} = current, map_name, {x, y}) do
+    with {:ok, target} <- whereis(p.world_no, map_name),
+         {:ok, arriving} <-
+           Zone.Player.arrive(current, %{kind: :map_change, map: map_name, x: x, y: y}, current.address, current.conn),
+         :ok <- save(current, :auto),
+         {:ok, entered} <- enter_as(target, %{arriving | handle: p.handle}, p.handle) do
+      swap(p, target, entered)
+    else
+      {:error, {:save, _reason}} = refused ->
+        refused
+
+      {:error, :no_free_cell} = refused ->
+        refused
+
+      # the target cannot take the player: the caller falls back to the reconnect (0x180A)
+      {:error, reason} when reason in [:no_map, :game_data, :no_block_data, :full, :handle_taken, :map_lost] ->
+        {:error, :unavailable}
+    end
+  end
+
+  # removed from the old instance, or taken out of the target again
+  defp swap(p, target, entered) do
+    case remove(p.map, p.handle) do
+      {:ok, _left} ->
+        _ = Process.monitor(target)
+        {:ok, %{p | map: target}, entered}
+
+      {:error, reason} ->
+        _ = remove(target, p.handle)
+        {:error, reason}
+    end
+  end
+
+  defp place(map, player) do
+    case guarded(fn -> Zone.MapInstance.enter(map, player) end) do
+      {:ok, {:ok, entered}} ->
+        _ = Process.monitor(map)
+
+        {:ok,
+         %__MODULE__{
+           map: map,
+           handle: entered.handle,
+           world_no: entered.world_no,
+           character_id: entered.character.id,
+           name: entered.character.name,
+           admin_level: entered.admin_level,
+           entered_at: Clock.monotonic_time(:millisecond)
+         }, entered}
+
+      {:ok, {:error, reason}} ->
+        {:error, reason}
+
+      {:error, :map_lost} = lost ->
+        lost
+    end
+  end
+
+  defp enter_as(target, player, handle) do
+    case guarded(fn -> Zone.MapInstance.enter(target, player, handle) end) do
+      {:ok, {:ok, entered}} -> {:ok, entered}
+      {:ok, {:error, reason}} -> {:error, reason}
+      {:error, :map_lost} = lost -> lost
+    end
+  end
+
+  defp remove(map, handle) do
+    case guarded(fn -> Zone.MapInstance.leave(map, handle) end) do
+      {:ok, {:ok, player}} -> {:ok, player}
+      {:ok, :error} -> {:error, :not_on_map}
+      {:error, :map_lost} = lost -> lost
+    end
+  end
+
+  defp whereis(world_no, name) do
+    case Zone.MapInstance.whereis(world_no, name) do
+      {:ok, pid} -> {:ok, pid}
+      :error -> {:error, :no_map}
+    end
+  end
+
+  defp save(%Zone.Player{} = p, kind) do
+    case Persistence.save_character(p.world_no, p.character.id, Zone.Player.saved(p), kind) do
+      :ok -> :ok
+      {:error, reason} -> {:error, {:save, reason}}
+    end
+  end
+
+  # max/2: a test clock can be set back while a connection is still in the world.
+  defp minutes(p), do: max(div(Clock.monotonic_time(:millisecond) - p.entered_at, 60_000), 0)
+
+  # Mailbox mode (Zone.MapInstance.in_mailbox/0): the map instance sent the caller's packets before it replied, one
+  # sender, so they are in the mailbox now. Taken here, they are sent before the connection reads its next frame.
+  defp in_mailbox(call) do
+    with {:ok, _reply} <- guarded(call), do: {:ok, pushed([])}
+  end
+
+  defp pushed(acc) do
+    receive do
+      {:cluster, {:packets, packets}} -> pushed(acc ++ packets)
+    after
+      0 -> acc
+    end
+  end
+
+  # The one guarded call: a map instance that is dead, dies during the call or does not answer in 5 s is :map_lost.
+  defp guarded(call) do
+    {:ok, call.()}
+  catch
+    :exit, _reason -> {:error, :map_lost}
+  end
+end
