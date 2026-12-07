@@ -204,13 +204,15 @@ SELECT id, logged_at, type, character_id FROM game_log WHERE logged_at >= '2026-
 
 ### Growth and deleting old rows
 
-An estimate, not measured: about 250 bytes per row with its indexes, and one event per active player every 5 s once combat and items exist. This version writes far fewer rows: four per character at most per session.
+Estimated growth (assumed, not measured: about 250 bytes per row with indexes; one event per active player every 5 s once combat exists).
 
-| Active players | Rows per day | Size per day | Size per 30 days |
+| Server | Rows per day | Per month | Per year |
 |---|---|---|---|
-| 10 | 173,000 | 43 MB | 1.3 GB |
-| 100 | 1.7 million | 430 MB | 13 GB |
-| 1,000 | 17 million | 4.3 GB | 130 GB |
+| Solo offline, 1 player, 2 h a day | 1,400 | 11 MB | 130 MB |
+| 30 players online on average | 520,000 | 4 GB | 47 GB |
+| 100 players online around the clock | 1,700,000 | 13 GB | 155 GB |
+
+The load run replaces the estimate with a measured figure once the handlers exist. This version writes far fewer rows: two per stay in the world (`world_entered`, `world_left`) and one per character created or deleted.
 
 The server never deletes rows and has no retention setting. Delete the rows older than a date with:
 
