@@ -188,8 +188,7 @@ defmodule Replay do
           for index <- indices, do: "#{index} #{opcode_text(Map.fetch!(opcode, index))}"
 
         ExUnit.Assertions.flunk(
-          Enum.join(["client packets of #{transcript.capture} that a deferral leaves out or replaces:" | lines], "
-")
+          Enum.join(["client packets of #{transcript.capture} that a deferral leaves out or replaces:" | lines], "\n")
         )
     end
   end
