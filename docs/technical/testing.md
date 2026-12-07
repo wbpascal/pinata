@@ -41,7 +41,7 @@ python3 -I tools/protocol-re/pcap_decode.py --transcript ../pinata <capture.pcap
 
 Converting an unchanged capture rewrites the file identically. A capture is refused (message on stderr, exit 1, no file written) when a client-facing stream has a gap, a brute-forced (unseeded) decrypt or a framing problem other than ignored retransmits.
 
-Before committing a transcript, review it for sensitive data: account names, password hashes, IP addresses, anything that looks like a real person, mail address or public host. The accounts in the eleven transcripts are `admin` and `testaccountB` (MD5 hashes of the test passwords), IPs are the private LAN addresses `172.16.42.214` (server) and `172.16.42.231`, `172.16.42.15`, `172.16.42.239`, `172.16.42.174` (clients).
+Before committing a transcript, review it for sensitive data: account names, password hashes, IP addresses, anything that looks like a real person, mail address or public host. The accounts in the eighteen transcripts are `admin` and `testaccountB` (MD5 hashes of the test passwords), IPs are the private LAN addresses `172.16.42.214` (server) and `172.16.42.231`, `172.16.42.15`, `172.16.42.239`, `172.16.42.174`, `172.16.42.27`, `172.16.42.33` (clients).
 
 ### Transcripts in the repository
 
@@ -58,8 +58,15 @@ Before committing a transcript, review it for sensitive data: account names, pas
 | `26_11_16_38_session-loss-kicks-char-select` | 2271 | login 15, wm 12, zone 10 | session loss, kicks, back to character select |
 | `26_11_21_45_walk-sit-emote-stop-shout-whisper-cast-abort` | 1980 | login 2, wm 2, zone 2 | two clients: walk, sit, emote, stop, shout, whisper, cast abort |
 | `26_11_21_52_stale-tutorial-rename-kickout-shn` | 1149 | login 8, wm 8, zone 6 | stale tutorial state, rename, `&kickout`, changed `MapViewInfo.shn`; bytes for hand-written tests |
+| `26_11_15_21_items-drop-split-storage-use-shop` | 4416 | login 3, wm 2, zone 2 | items: split, merge, drop, pick up, destroy, use, rings, storage, sell and buy back, soul stones, full inventory |
+| `26_11_15_21b_purchase-attr-write-fail` | 157 | login 1, wm 1, zone 1 | a purchase whose attribute write fails (database trigger); bytes for hand-written tests |
+| `26_11_15_21c_expired-item` | 183 | login 1, wm 1, zone 1 | an item past its end time is deleted |
+| `26_11_15_21d_stack-over-maxlot` | 185 | login 1, wm 1, zone 1 | a stack above a lowered `MaxLot`, zone restarted with the changed table; bytes for hand-written tests |
+| `26_11_16_46_items-merge-buyback-refusals` | 972 | login 1, wm 1, zone 1 | stack onto a fuller and a full stack, buy-back and its refusals, soul stone limits |
+| `26_11_15_buy-equip-storage-sell` | 737 | login 1, wm 1, zone 2 | buy, equip, storage, unequip, sell, then a portal, an attack and soul stones (the reconstruction's alias `shop`) |
+| `26_12_04_53_items-bound-storage-arrange-equip-briefs` | 5444 | login 10, wm 7, zone 7 | scenarios 53 and 55, two clients: bound stack and account storage, buy-back, auto-arrange, drop cancel, pick-up right, equipment briefs |
 
-In the two-client captures (scenarios 14, 45, 52) the connections are numbered in order of first appearance; in scenario 14 `login#1` / `wm#1` / `zone#1` are client A (`admin`) and `login#2` / `wm#2` / `zone#2` client B (`testaccountB`).
+In the two-client captures (scenarios 14, 21, 45, 52, 53) the connections are numbered in order of first appearance; in scenario 14 `login#1` / `wm#1` / `zone#1` are client A (`admin`) and `login#2` / `wm#2` / `zone#2` client B (`testaccountB`).
 
 ## Test code layout
 
