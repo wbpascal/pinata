@@ -12,9 +12,6 @@ defmodule Zone.MapEntry do
 
   alias Proto.Packets.ActMovespeedCmd
   alias Proto.Packets.ActNoticeCmd
-  alias Proto.Packets.BriefinfoChangedecorateCmd
-  alias Proto.Packets.BriefinfoChangeupgradeCmd
-  alias Proto.Packets.BriefinfoChangeweaponCmd
   alias Proto.Packets.BriefinfoUnequipCmd
   alias Proto.Packets.CharAdminLevelInformCmd
   alias Proto.Packets.CharClientBaseCmd
@@ -128,31 +125,8 @@ defmodule Zone.MapEntry do
 
   # Every slot is cleared first, then each worn item is shown by its ItemInfo class (Z04 §1, Z18 §4.3).
   defp equipment_briefs(%Zone.Player{handle: h, equipment: equipment}) do
-    for(slot <- 1..29, do: %BriefinfoUnequipCmd{handle: h, slot: slot}) ++ Enum.flat_map(equipment, &brief(h, &1))
+    for(slot <- 1..29, do: %BriefinfoUnequipCmd{handle: h, slot: slot}) ++ Zone.Equipment.briefs(h, equipment)
   end
-
-  # Z18-B10: the original leaves the slot of 0x1C05 unwritten; we write the slot.
-  defp brief(h, %{class: 5} = i),
-    do: [
-      %BriefinfoChangeweaponCmd{
-        handle: h,
-        item: i.item_id,
-        upgrade: i.upgrade,
-        slot: i.slot,
-        current_mob_id: 0xFFFF,
-        current_kill_level: 0xFF
-      }
-    ]
-
-  defp brief(h, %{class: class} = i) when class in [6, 7, 8],
-    do: [%BriefinfoChangeupgradeCmd{handle: h, item: i.item_id, upgrade: i.upgrade, slot: i.slot}]
-
-  defp brief(h, %{class: class} = i) when class in [10, 26, 37],
-    do: [%BriefinfoChangedecorateCmd{handle: h, item: i.item_id, slot: i.slot}]
-
-  # amulet and bracelet: not shown on the character
-  defp brief(_h, %{class: class}) when class in [4, 38], do: []
-  defp brief(h, i), do: [%BriefinfoUnequipCmd{handle: h, slot: i.slot}]
 
   defp move_speed(%Zone.Player{} = p), do: [%ActMovespeedCmd{walk: p.walk_speed, run: p.run_speed}]
 

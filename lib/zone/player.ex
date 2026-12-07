@@ -28,13 +28,6 @@ defmodule Zone.Player do
   `{id, frame}` after an emote stop `0x2022`.
   """
 
-  @type equipment :: %{
-          slot: non_neg_integer(),
-          item_id: non_neg_integer(),
-          upgrade: non_neg_integer(),
-          class: integer() | :unknown
-        }
-
   @enforce_keys [
     :character,
     :world_no,
@@ -73,7 +66,7 @@ defmodule Zone.Player do
           walk_speed: non_neg_integer(),
           run_speed: non_neg_integer(),
           map_type: integer(),
-          equipment: [equipment()],
+          equipment: Persistence.Equipment.t(),
           address: String.t(),
           handle: :none | 8000..9499,
           conn: :none | pid(),
@@ -92,8 +85,8 @@ defmodule Zone.Player do
 
   @doc """
   The player of a loaded character entering the map of the session entry. Speeds come from `ChrCommon`
-  (`WalkSpeed`, `RunSpeed`), the map type from the first `FieldList` row of the map, the class of each worn item from
-  `ItemInfo` (`:unknown` without a row). A missing `ChrCommon` or `FieldList` row is `{:error, :game_data}`.
+  (`WalkSpeed`, `RunSpeed`), the map type from the first `FieldList` row of the map, the equipment is the loaded one
+  (`Persistence.Equipment`; its briefs: `Zone.Equipment`). A missing `ChrCommon` or `FieldList` row is `{:error, :game_data}`.
   """
   @spec new(Persistence.loaded_character(), Cluster.Sessions.entry(), String.t(), pid()) ::
           {:ok, t()} | {:error, :game_data}
@@ -112,7 +105,7 @@ defmodule Zone.Player do
          walk_speed: walk,
          run_speed: run,
          map_type: field.kq,
-         equipment: Enum.map(character.equipment, &Map.put(&1, :class, class(&1.item_id))),
+         equipment: character.equipment,
          address: address,
          conn: conn,
          admin_level: character.admin_level
@@ -168,11 +161,4 @@ defmodule Zone.Player do
   @doc "The values a save stores of the player (`Persistence.save_character/4`)."
   @spec saved(t()) :: Persistence.saved_character()
   def saved(%__MODULE__{} = p), do: %{map: p.map, x: p.x, y: p.y, hp: p.character.hp, sp: p.character.sp}
-
-  defp class(item_id) do
-    case GameData.fetch(GameData.ItemInfo, item_id) do
-      {:ok, %{class: class}} -> class
-      :error -> :unknown
-    end
-  end
 end

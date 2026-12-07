@@ -1,0 +1,47 @@
+defmodule Zone.EquipmentTest do
+  use ExUnit.Case, async: true
+
+  @no_row 65_535
+
+  defp hex(packet), do: packet |> Proto.encode() |> Base.encode16(case: :lower)
+
+  test "one worn item per class group" do
+    items = [
+      {%{slot: 10, item_id: 1250, upgrade: 2}, 5},
+      {%{slot: 11, item_id: 1500, upgrade: 1}, 7},
+      {%{slot: 12, item_id: 35_740, upgrade: 0}, 26},
+      {%{slot: 13, item_id: 7000, upgrade: 0}, 4},
+      {%{slot: 14, item_id: 9999, upgrade: 0}, :unknown}
+    ]
+
+    briefs = Enum.flat_map(items, fn {item, class} -> Zone.Equipment.brief(8000, item, class) end)
+
+    assert Enum.map(briefs, &hex/1) == [
+             # weapon: upgrade, slot (Z18-B10: written), no licence mob
+             "051c401fe20402" <> "0a" <> "ffffff",
+             "031c401fdc05010b",
+             "021c401f9c8b0c",
+             # the amulet sends nothing; an unknown class shows an empty slot
+             "041c401f0e"
+           ]
+  end
+
+  test "briefs/2: the classes from ItemInfo, in slot order" do
+    assert GameData.fetch(GameData.ItemInfo, @no_row) == :error
+
+    equipment =
+      Persistence.Equipment.new([
+        %{slot: 10, item_id: 1250, upgrade: 2},
+        %{slot: 8, item_id: 35_740, upgrade: 0},
+        %{slot: 14, item_id: @no_row, upgrade: 0}
+      ])
+
+    assert Enum.map(Zone.Equipment.briefs(8000, equipment), &hex/1) ==
+             ["021c401f9c8b08", "051c401fe204020affffff", "041c401f0e"]
+  end
+
+  test "class/1" do
+    assert Zone.Equipment.class(1250) == 5
+    assert Zone.Equipment.class(@no_row) == :unknown
+  end
+end

@@ -111,6 +111,8 @@ Unique index `(character_id, storage, slot)`. Storage 9 is the inventory; only c
 
 `load_character/3` (the Zone at map entry) is one transaction with two reads: the character by `(world_id, account_id, id)` and its items with storage 8 ordered by slot. It returns the stored values the map-entry burst sends (level, experience, position, HP, SP, money, stones, look, admin level) with the equipment; no row is `{:error, :not_found}`, a failure `{:error, :database}`.
 
+`list_characters/2`, `load_character/3` and `create_character/1` return the equipment as one type, `Persistence.Equipment`: the equipped items (storage 8) keyed by slot. Its reads are `item_id/2` (`0xFFFF` for an empty slot), `upgrade/2` (the low four bits, 0 for an empty slot) and `worn/1` (the worn items in slot order); `look_slots/0` is the order of the 20 slots of the equipment look, shared by `0x0C14` (`WorldManager.Avatar`) and `0x1C06` (`Zone.Sight`).
+
 ## Save
 
 `save_character/4` (the Zone, flow: [`flows/leave-world.md`](flows/leave-world.md)) is one transaction with one guarded `update_all` on `characters` by `(world_id, id)`. It sets `login_map`, `login_x`, `login_y`, `hp`, `sp` and `kq_date` (now, as the original's `p_Char_SaveLocation` sets `dKQDate`). The kind `:auto` (auto-save) stops there; `{:leave, minutes}` also sets `logout_at` to now and adds `minutes` to `play_minutes` (`inc:`). No other column is touched, so columns a later issue adds keep their values. One affected row is `:ok`, none (the row was deleted) `{:error, :not_found}`, any other failure `{:error, :database}` with a logged line. It runs in the Zone connection process, never in the map instance.

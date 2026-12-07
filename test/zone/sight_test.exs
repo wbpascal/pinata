@@ -40,7 +40,7 @@ defmodule Zone.SightTest do
       hair_color: 0,
       face: 0,
       admin_level: 0,
-      equipment: []
+      equipment: Persistence.Equipment.new([])
     }
 
     struct!(
@@ -53,7 +53,7 @@ defmodule Zone.SightTest do
         walk_speed: 33,
         run_speed: 127,
         map_type: 0,
-        equipment: [],
+        equipment: Persistence.Equipment.new([]),
         address: "127.0.0.1",
         last_good: {x, y},
         handle: handle,
@@ -128,7 +128,7 @@ defmodule Zone.SightTest do
         dir: c.dir,
         # X14B was in the world before: its emote state is cleared (capture 45 index 888)
         emoticon: {0xFF, 0xFFFF},
-        equipment: [%{slot: 12, item_id: Enum.at(c.equip, 2), upgrade: 0, class: 5}]
+        equipment: Persistence.Equipment.new([%{slot: 12, item_id: Enum.at(c.equip, 2), upgrade: 0}])
       })
 
     p = %{

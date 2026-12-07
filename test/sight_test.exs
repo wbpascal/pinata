@@ -160,7 +160,7 @@ defmodule SightTest do
       hair_color: 0,
       face: 0,
       admin_level: 0,
-      equipment: []
+      equipment: Persistence.Equipment.new([])
     }
 
     %Zone.Player{
@@ -172,7 +172,7 @@ defmodule SightTest do
       walk_speed: 33,
       run_speed: 127,
       map_type: 0,
-      equipment: [],
+      equipment: Persistence.Equipment.new([]),
       address: "127.0.0.1",
       last_good: {x, y},
       conn: conn

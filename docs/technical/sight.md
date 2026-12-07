@@ -82,7 +82,7 @@ The entrant's packets go into the second map-entry burst directly after `0x583A`
 
 - **Player** `0x1C06` (`Zone.Sight.brief/1`, 235 bytes): handle, name, position, direction, mode (the stance, 1 or
   2), class, look,
-  the item id of each worn item in the 20 slots of `WorldManager.Avatar` (0xFFFF for an empty one) with the upgrades
+  the item id of each worn item in the 20 slots of `Persistence.Equipment.look_slots/0` (0xFFFF for an empty one) with the upgrades
   of right hand, left hand, leg, body and shoes, polymorph 0xFFFF, the player's emote state as emoticon (`{0xFF, 0}` in
   the entrant's own appear of the entry exchange, `{0xFF, 0xFFFF}` once cleared, `{id, frame}` during an emote;
   [`flows/actions.md`](flows/actions.md)), type 2, no mover

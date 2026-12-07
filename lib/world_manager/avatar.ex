@@ -3,36 +3,12 @@ defmodule WorldManager.Avatar do
 
   import Bitwise
 
+  alias Persistence.Equipment
   alias Proto.Packets.Avatar
   alias Proto.Packets.AvatarDeleteInfo
 
-  # equipment slot (ItemEquipEnum) => index in AVATAR.equip
-  @equip_index %{
-    1 => 0,
-    24 => 1,
-    12 => 2,
-    7 => 3,
-    10 => 4,
-    19 => 5,
-    21 => 6,
-    22 => 7,
-    20 => 8,
-    8 => 9,
-    27 => 10,
-    28 => 11,
-    26 => 12,
-    11 => 13,
-    13 => 14,
-    9 => 15,
-    17 => 16,
-    18 => 17,
-    25 => 18,
-    29 => 19
-  }
-
   @spec from_character(Persistence.character()) :: Avatar.t()
   def from_character(c) do
-    equip = Map.new(c.equipment, &{&1.slot, &1})
     {{y, mo, d}, {h, mi, s}} = Clock.local_time(DateTime.to_unix(c.kq_date))
     date = (y &&& 0xF) ||| mo <<< 4 ||| d <<< 8 ||| h <<< 13 ||| mi <<< 18
 
@@ -50,12 +26,12 @@ defmodule WorldManager.Avatar do
       hairtype: c.hair,
       haircolor: c.hair_color,
       faceshape: c.face,
-      equip: for(slot <- equip_slots(), do: item_id(equip, slot)),
-      upgrade_lefthand: upgrade(equip, 10),
-      upgrade_righthand: upgrade(equip, 12),
-      upgrade_body: upgrade(equip, 7),
-      upgrade_leg: upgrade(equip, 19),
-      upgrade_shoes: upgrade(equip, 21),
+      equip: for(slot <- Equipment.look_slots(), do: Equipment.item_id(c.equipment, slot)),
+      upgrade_lefthand: Equipment.upgrade(c.equipment, 10),
+      upgrade_righthand: Equipment.upgrade(c.equipment, 12),
+      upgrade_body: Equipment.upgrade(c.equipment, 7),
+      upgrade_leg: Equipment.upgrade(c.equipment, 19),
+      upgrade_shoes: Equipment.upgrade(c.equipment, 21),
       upgrade_unused: 0xF,
       kq_handle: 0xFFFFFFFF,
       kq_map_name: c.kq_map,
@@ -75,20 +51,4 @@ defmodule WorldManager.Avatar do
   @doc "The AVATAR of 0x1406: as stored, without the two changes the character list makes (capture-validation §16.3)."
   @spec created(Persistence.character()) :: Avatar.t()
   def created(c), do: %{from_character(c) | loginmap: c.login_map, change_id_init: 0}
-
-  defp equip_slots, do: @equip_index |> Enum.sort_by(&elem(&1, 1)) |> Enum.map(&elem(&1, 0))
-
-  defp item_id(equip, slot) do
-    case equip do
-      %{^slot => %{item_id: id}} -> id
-      _ -> 0xFFFF
-    end
-  end
-
-  defp upgrade(equip, slot) do
-    case equip do
-      %{^slot => %{upgrade: u}} -> band(u, 0xF)
-      _ -> 0
-    end
-  end
 end

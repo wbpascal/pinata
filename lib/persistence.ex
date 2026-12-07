@@ -1,7 +1,7 @@
 defmodule Persistence do
   @moduledoc "Database access: one function per business operation (ADR 0004)."
 
-  use Boundary, deps: [Settings, Clock, Random], exports: [Supervisor, Release]
+  use Boundary, deps: [Settings, Clock, Random], exports: [Supervisor, Release, Equipment]
 
   import Ecto.Query
 
@@ -9,6 +9,7 @@ defmodule Persistence do
 
   alias Persistence.Account
   alias Persistence.Character
+  alias Persistence.Equipment
   alias Persistence.Item
   alias Persistence.Password
   alias Persistence.Repo
@@ -17,7 +18,6 @@ defmodule Persistence do
 
   @equipped 8
 
-  @type equipped :: %{slot: non_neg_integer(), item_id: non_neg_integer(), upgrade: non_neg_integer()}
   @type character :: %{
           id: pos_integer(),
           slot: 0..5,
@@ -36,7 +36,7 @@ defmodule Persistence do
           kq_date: DateTime.t(),
           tutorial_state: 0..3,
           tutorial_step: non_neg_integer(),
-          equipment: [equipped()]
+          equipment: Equipment.t()
         }
 
   @type new_character :: %{
@@ -109,13 +109,13 @@ defmodule Persistence do
           hair_color: non_neg_integer(),
           face: non_neg_integer(),
           admin_level: 0..255,
-          equipment: [equipped()]
+          equipment: Equipment.t()
         }
 
   @loaded_keys [:id, :slot, :name, :level, :exp, :login_map, :login_x, :login_y, :hp, :sp, :money] ++
                  [:hp_stones, :sp_stones, :race, :class, :gender, :hair, :hair_color, :face, :admin_level]
 
-  @doc "The characters of an account in a world, ordered by slot, each with its equipped items."
+  @doc "The characters of an account in a world, ordered by slot, each with its equipment (`Persistence.Equipment`)."
   @spec list_characters(non_neg_integer(), pos_integer()) :: {:ok, [character()]} | {:error, :database}
   def list_characters(world_id, user_no) do
     repo = Repo.active()
@@ -132,13 +132,17 @@ defmodule Persistence do
           order_by: [i.character_id, i.slot]
         )
         |> repo.all()
-        |> Enum.group_by(& &1.character_id, &Map.take(&1, [:slot, :item_id, :upgrade]))
+        |> Enum.group_by(& &1.character_id)
 
-      {:ok, Enum.map(characters, &(&1 |> Map.take(@character_keys) |> Map.put(:equipment, Map.get(items, &1.id, []))))}
+      {:ok,
+       Enum.map(
+         characters,
+         &(&1 |> Map.take(@character_keys) |> Map.put(:equipment, Equipment.new(Map.get(items, &1.id, []))))
+       )}
     end)
   end
 
-  @doc "The character of the map login (Zone): its stored state and its equipped items, ordered by slot."
+  @doc "The character of the map login (Zone): its stored state and its equipment (`Persistence.Equipment`)."
   @spec load_character(non_neg_integer(), pos_integer(), pos_integer()) ::
           {:ok, loaded_character()} | {:error, :not_found | :database}
   def load_character(world_id, account_id, id) do
@@ -155,7 +159,7 @@ defmodule Persistence do
           equipment =
             from(i in Item, where: i.character_id == ^id and i.storage == @equipped, order_by: i.slot)
             |> repo.all()
-            |> Enum.map(&Map.take(&1, [:slot, :item_id, :upgrade]))
+            |> Equipment.new()
 
           {:ok, character |> Map.take(@loaded_keys) |> Map.put(:equipment, equipment)}
       end
@@ -224,9 +228,11 @@ defmodule Persistence do
 
     if Enum.all?(rows, fn {schema, list} -> inserted?(repo, schema, list) end) do
       equipment =
-        for %{storage: @equipped} = i <- related.items, do: %{slot: i.slot, item_id: i.item_id, upgrade: 0}
+        Equipment.new(
+          for %{storage: @equipped} = i <- related.items, do: %{slot: i.slot, item_id: i.item_id, upgrade: 0}
+        )
 
-      {:ok, character |> Map.take(@character_keys) |> Map.put(:equipment, Enum.sort_by(equipment, & &1.slot))}
+      {:ok, character |> Map.take(@character_keys) |> Map.put(:equipment, equipment)}
     else
       {:error, :database}
     end
