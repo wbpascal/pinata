@@ -1,22 +1,16 @@
 defmodule LeaveWorldTest do
   # End-to-end over real sockets: the leave path (docs/technical/flows/leave-world.md). Saving, auto-save, the second
-  # login, crashes and stops of the map and the Zone part. Helpers copied from map_entry_test.exs.
+  # login, crashes and stops of the map and the Zone part.
   use ExUnit.Case, async: false
+
+  import TestDriver,
+    only: [connect: 1, login: 1, world_login: 1, char_login: 2, map_login: 1, wait_until: 1, wait_until: 2]
 
   @moduletag capture_log: true
 
   alias Proto.Packets.CharClientBaseCmd
-  alias Proto.Packets.UserClientVersionCheckReq
-  alias Proto.Packets.UserLoginfailAck
   alias Proto.Packets.UserLoginworldAck
-  alias Proto.Packets.UserLoginworldReq
-  alias Proto.Packets.UserUsLoginReq
-  alias Proto.Packets.UserWorldselectAck
-  alias Proto.Packets.UserWorldselectReq
-  alias Proto.Packets.UserXtrapReq
-
-  @key "20151116141627"
-  @idle "26_11_15_idle_in_world"
+  alias Proto.Packets.UserLoginfailAck
 
   setup do
     wait_until(fn -> match?({:ok, _}, WorldManager.World.zone_of(0, "RouN")) end)
@@ -46,13 +40,7 @@ defmodule LeaveWorldTest do
     %{cid: character.id, uid: id}
   end
 
-  # -- helpers (as in enter_world_test.exs)
-
-  defp connect({host, port}) do
-    client = TestClient.connect(host, port)
-    {:ok, <<0x07, 0x08, _::binary>>, client} = TestClient.recv_raw(client)
-    client
-  end
+  # -- helpers
 
   defp send!(client, body) when is_binary(body) do
     {:ok, client} = TestClient.send_raw(client, body)
@@ -77,53 +65,11 @@ defmodule LeaveWorldTest do
   # "Nothing": a heartbeat whose 0x0805 is the next packet.
   defp nothing!(client), do: client |> send!(<<0x04, 0x08>>) |> recv!(<<0x05, 0x08>>)
 
-  # a Login connection up to the login answer (the next packet, read with a long timeout: a take-over may wait)
-  defp login(name) do
-    client = connect(TestPorts.endpoint(:login))
-    client = client |> send!(%UserClientVersionCheckReq{version_key: @key}) |> recv!(<<0x67, 0x0C, 1, 0>>)
-
-    client
-    |> send!(%UserUsLoginReq{user_name: name, password: "pw", spawnapps: <<0::160>>})
-    |> send!(%UserXtrapReq{key_length: 0, key: ""})
-    |> recv!(<<0x05, 0x0C, 1>>)
-  end
-
-  defp select(name) do
-    assert {:ok, <<0x0A, 0x0C, _::binary>>, client} = TestClient.recv_raw(login(name))
-    client = send!(client, %UserWorldselectReq{world_no: 0})
-    assert {:ok, %UserWorldselectAck{world_status: 6, validate: key}, client} = TestClient.recv(client)
-    {key, client}
-  end
-
-  defp world_login do
-    {key, _login} = select("admin")
-    client = TestPorts.endpoint(:wm) |> connect() |> send!(%UserLoginworldReq{user_name: "admin", validate: key})
-    assert {:ok, %UserLoginworldAck{worldmanager: handle}, client} = TestClient.recv(client)
-    {client, handle}
-  end
-
-  defp char_login(client, slot) do
-    client = send!(client, <<0x01, 0x10, slot>>)
-    assert {:ok, body, client} = TestClient.recv_raw(client)
-    {body, client}
-  end
-
-  defp capture(opcode, dir) do
-    transcript = "replay/transcripts/#{@idle}.txt" |> Path.expand(__DIR__) |> Replay.Transcript.read!()
-    Enum.find(transcript.packets, &(&1.opcode == opcode and &1.dir == dir)).payload
-  end
-
-  # the captured 0x1801 (character "Test1235") with this handle
-  defp map_login(handle) do
-    <<_handle::16, rest::binary>> = capture(0x1801, :client)
-    <<0x01, 0x18, handle::little-16, rest::binary>>
-  end
-
   defp ack_1003, do: <<0x03, 0x10, "127.0.0.1", 0::56, TestPorts.app().zone::little-16>>
 
   # world login, 0x1001 and the Zone connection that has sent 0x1801
   defp entering do
-    {wm, handle} = world_login()
+    {wm, handle} = world_login("admin")
     {body, wm} = char_login(wm, 0)
     assert body == ack_1003()
     wm = TestClient.option_pushes!(wm)
@@ -243,8 +189,8 @@ defmodule LeaveWorldTest do
     client
   end
 
-  # returns the WorldManager session handle and the object handle
-  defp in_world(cid) do
+  # the entry with both Zone bursts checked byte for byte; returns the WorldManager session handle and the object handle
+  defp checked_entry(cid) do
     {wm, zone, wm_handle} = entering()
     {handle, zone} = first_burst(zone, cid)
     zone = zone |> send!(<<0x03, 0x18>>) |> expect_all(second_burst(handle))
@@ -280,14 +226,6 @@ defmodule LeaveWorldTest do
 
   defp seconds(datetime), do: :calendar.datetime_to_gregorian_seconds(datetime)
 
-  defp wait_until(fun, tries \\ 50) do
-    cond do
-      fun.() -> :ok
-      tries == 0 -> flunk("condition not reached")
-      true -> Process.sleep(20) && wait_until(fun, tries - 1)
-    end
-  end
-
   defp row(cid), do: Persistence.Repo.active().get!(Persistence.Character, cid)
 
   defp move(handle, x, y, hp) do
@@ -319,7 +257,7 @@ defmodule LeaveWorldTest do
 
   test "auto-save with a shortened interval: position and HP, no logout time", %{cid: cid} do
     put_env(:auto_save_ms, 50)
-    {_wm, _zone, _wm_handle, handle} = in_world(cid)
+    {_wm, _zone, _wm_handle, handle} = checked_entry(cid)
     move(handle, 7000, 9001, 40)
     wait_until(fn -> row(cid).login_x == 7000 end)
     r = row(cid)
@@ -328,7 +266,7 @@ defmodule LeaveWorldTest do
 
   test "a failing auto-save writes an error line and the player stays", %{cid: cid} do
     put_env(:auto_save_ms, 50)
-    {wm, zone, _wm_handle, _handle} = in_world(cid)
+    {wm, zone, _wm_handle, _handle} = checked_entry(cid)
     Persistence.Repo.active().query!("DELETE FROM characters WHERE id = #{cid}")
 
     log = TestLog.capture(fn -> Process.sleep(300) end)
@@ -347,7 +285,7 @@ defmodule LeaveWorldTest do
   end
 
   test "a second login finds the character saved when its login answer arrives", %{cid: cid} do
-    {wm, zone, _wm_handle, handle} = in_world(cid)
+    {wm, zone, _wm_handle, handle} = checked_entry(cid)
     move(handle, 7001, 9002, 41)
 
     log =
@@ -394,7 +332,7 @@ defmodule LeaveWorldTest do
   end
 
   test "a killed map process closes the Zone connection without a save; the map comes back empty", %{cid: cid} do
-    {_wm, zone, _wm_handle, handle} = in_world(cid)
+    {_wm, zone, _wm_handle, handle} = checked_entry(cid)
     move(handle, 7002, 9003, 42)
     {:ok, map} = Zone.MapInstance.whereis(0, "RouN")
 
@@ -413,7 +351,7 @@ defmodule LeaveWorldTest do
   end
 
   test "a map instance stopped in order saves its players and closes their connections", %{cid: cid} do
-    {_wm, zone, _wm_handle, handle} = in_world(cid)
+    {_wm, zone, _wm_handle, handle} = checked_entry(cid)
     move(handle, 7003, 9004, 43)
     {:ok, map} = Zone.MapInstance.whereis(0, "RouN")
 
@@ -431,7 +369,7 @@ defmodule LeaveWorldTest do
   end
 
   test "a Zone part stopped in order saves its players", %{cid: cid} do
-    {_wm, zone, _wm_handle, handle} = in_world(cid)
+    {_wm, zone, _wm_handle, handle} = checked_entry(cid)
     move(handle, 7004, 9005, 44)
 
     on_exit(fn ->
@@ -453,7 +391,7 @@ defmodule LeaveWorldTest do
   end
 
   test "a failing save at a leave writes an error line, the player is removed, 0x0C1F still answers", %{cid: cid} do
-    {wm, _zone, _wm_handle, _handle} = in_world(cid)
+    {wm, _zone, _wm_handle, _handle} = checked_entry(cid)
     wm = wm_burst(wm)
     Persistence.Repo.active().query!("DELETE FROM characters WHERE id = #{cid}")
 
@@ -477,7 +415,7 @@ defmodule LeaveWorldTest do
     end)
 
     TestClock.set(1_000_000_000)
-    {wm, _zone, wm_handle, handle} = in_world(cid)
+    {wm, _zone, wm_handle, handle} = checked_entry(cid)
     wm = wm_burst(wm)
     move(handle, 7005, 9006, 45)
     TestClock.set(1_125_000_000)
@@ -494,7 +432,7 @@ defmodule LeaveWorldTest do
   end
 
   test "0x0C18 {1} then 0x1001 answers 0x1003", %{cid: cid} do
-    {wm, _zone, _wm_handle, _handle} = in_world(cid)
+    {wm, _zone, _wm_handle, _handle} = checked_entry(cid)
     wm = wm |> wm_burst() |> send!(<<0x18, 0x0C, 1>>)
     {body, _wm} = char_login(wm, 0)
     assert body == ack_1003()
@@ -502,7 +440,7 @@ defmodule LeaveWorldTest do
   end
 
   test "0x0C18 {0} closes the Zone connection and saves", %{cid: cid} do
-    {wm, zone, _wm_handle, _handle} = in_world(cid)
+    {wm, zone, _wm_handle, _handle} = checked_entry(cid)
     wm = wm |> wm_burst() |> send!(<<0x18, 0x0C, 0>>)
     closed!(wm)
     closed!(zone)
@@ -510,7 +448,7 @@ defmodule LeaveWorldTest do
   end
 
   test "a closed Zone socket saves and the session stays open", %{cid: cid} do
-    {wm, zone, _wm_handle, _handle} = in_world(cid)
+    {wm, zone, _wm_handle, _handle} = checked_entry(cid)
     wm = wm_burst(wm)
     TestClient.close(zone)
     wait_until(fn -> saved?(cid) end)
@@ -518,7 +456,7 @@ defmodule LeaveWorldTest do
   end
 
   test "0x1071 and 0x1072 get no answer and the connection goes on", %{cid: cid} do
-    {_wm, zone, _wm_handle, _handle} = in_world(cid)
+    {_wm, zone, _wm_handle, _handle} = checked_entry(cid)
     zone |> send!(<<0x71, 0x10>>) |> send!(<<0x72, 0x10>>) |> nothing!()
     {:ok, map} = Zone.MapInstance.whereis(0, "RouN")
     assert map_size(:sys.get_state(map).players) == 1

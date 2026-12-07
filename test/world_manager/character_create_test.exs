@@ -1,5 +1,6 @@
 defmodule WorldManager.CharacterCreateTest do
   use ExUnit.Case, async: false
+  import TestDriver, only: [connect: 1]
 
   @moduletag capture_log: true
 
@@ -37,12 +38,6 @@ defmodule WorldManager.CharacterCreateTest do
     Application.put_env(:pinata, :clock_source, TestClock)
     TestClock.set(microseconds)
     on_exit(fn -> Application.delete_env(:pinata, :clock_source) end)
-  end
-
-  defp connect({host, port}) do
-    client = TestClient.connect(host, port)
-    {:ok, <<0x07, 0x08, _::binary>>, client} = TestClient.recv_raw(client)
-    client
   end
 
   defp send!(client, packet) do

@@ -1,30 +1,24 @@
 defmodule MapChangeTest do
   # End-to-end over real sockets: the map change (docs/technical/flows/map-change.md). Gates with their menu, the town
   # portal, the reservation in the WorldManager session, the same-map link. Request bytes from the transcript
-  # 26_11_15_walk-run-portals (0x181A at 228 and 343, 0x200A at 847, 0x3C02 at 856). Helpers copied from
-  # leave_world_test.exs and movement_test.exs.
+  # 26_11_15_walk-run-portals (0x181A at 228 and 343, 0x200A at 847, 0x3C02 at 856).
   use ExUnit.Case, async: false
+  import TestDriver, only: [in_world: 4, map_entry: 4, connect: 1, map_login: 2, endpoints: 0, wait_until: 1]
 
   @moduletag capture_log: true
 
   alias Proto.Packets.MapLinkotherCmd
   alias Proto.Packets.MenuServermenuReq
   alias Proto.Packets.ServerMenu
-  alias Proto.Packets.UserClientVersionCheckReq
-  alias Proto.Packets.UserLoginworldAck
-  alias Proto.Packets.UserLoginworldReq
-  alias Proto.Packets.UserUsLoginReq
-  alias Proto.Packets.UserWorldselectAck
-  alias Proto.Packets.UserWorldselectReq
-  alias Proto.Packets.UserXtrapReq
 
-  @key "20151116141627"
   @walk "26_11_15_walk-run-portals"
   # near the town portal NPC Gate_Town of RouN (5874, 6530), the gate GateRou6 to EventF (4801, 4643) and the gate
   # GateRou1 to RouCos02 (6477, 10579)
   @town {5874, 6600}
   @event_gate {4801, 4690}
   @cos_gate {6477, 10_500}
+  # the entry of every player of this file: the bursts up to 0x245F and the WorldManager burst up to 0x182A
+  @entry [sync: :burst, wm_burst: true]
 
   setup do
     wait_until(fn -> match?({:ok, _}, WorldManager.World.zone_of(0, "RouN")) end)
@@ -34,19 +28,13 @@ defmodule MapChangeTest do
     :ok
   end
 
-  # -- helpers (as in leave_world_test.exs and movement_test.exs)
+  # -- helpers
 
   defp character!(account, name, {x, y}, level \\ 1) do
     {:ok, id} = Persistence.create_account(account, "pw")
 
     Factory.character(id, %{slot: 0, name: name, level: level, login_map: "RouN", login_x: x, login_y: y})
     |> Map.fetch!(:id)
-  end
-
-  defp connect({host, port}) do
-    client = TestClient.connect(host, port)
-    {:ok, <<0x07, 0x08, _::binary>>, client} = TestClient.recv_raw(client)
-    client
   end
 
   defp send!(client, body) do
@@ -89,48 +77,6 @@ defmodule MapChangeTest do
     Enum.find(transcript.packets, &(&1.index == index)).payload
   end
 
-  # the captured 0x1801 with this session handle and character name
-  defp map_login(handle, name) do
-    <<_handle::16, _name::binary-20, rest::binary>> = payload(233)
-    <<0x01, 0x18, handle::little-16, name::binary, 0::size((20 - byte_size(name)) * 8), rest::binary>>
-  end
-
-  # login, world login, 0x1001, the map login and 0x1803; the WorldManager burst is read up to 0x182A
-  defp in_world(account, name) do
-    login = connect(TestPorts.endpoint(:login))
-    login = login |> send!(Proto.encode(%UserClientVersionCheckReq{version_key: @key})) |> recv!(<<0x67, 0x0C, 1, 0>>)
-
-    login =
-      login
-      |> send!(Proto.encode(%UserUsLoginReq{user_name: account, password: "pw", spawnapps: <<0::160>>}))
-      |> send!(Proto.encode(%UserXtrapReq{key_length: 0, key: ""}))
-      |> recv!(<<0x05, 0x0C, 1>>)
-
-    assert {:ok, <<0x0A, 0x0C, _::binary>>, login} = TestClient.recv_raw(login)
-    login = send!(login, Proto.encode(%UserWorldselectReq{world_no: 0}))
-    assert {:ok, %UserWorldselectAck{world_status: 6, validate: key}, _login} = TestClient.recv(login)
-
-    wm =
-      TestPorts.endpoint(:wm) |> connect() |> send!(Proto.encode(%UserLoginworldReq{user_name: account, validate: key}))
-
-    assert {:ok, %UserLoginworldAck{worldmanager: wm_handle}, wm} = TestClient.recv(wm)
-    wm = send!(wm, <<0x01, 0x10, 0>>)
-    assert {:ok, <<0x03, 0x10, _::binary>>, wm} = TestClient.recv_raw(wm)
-    wm = TestClient.option_pushes!(wm)
-    {zone, handle} = TestPorts.endpoint(:zone) |> connect() |> enter_zone(wm_handle, name)
-    {_burst, wm} = until!(wm, 0x182A)
-    %{wm: wm, zone: zone, wm_handle: wm_handle, handle: handle}
-  end
-
-  # 0x1801 on a fresh Zone connection, the first burst up to 0x1802, 0x1803 and its burst up to 0x245F
-  defp enter_zone(zone, wm_handle, name) do
-    {first, zone} = zone |> send!(map_login(wm_handle, name)) |> until!(0x1802)
-    <<_op::16, handle::little-16, _::binary>> = List.last(first)
-    {_second, zone} = zone |> send!(<<0x03, 0x18>>) |> until!(0x245F)
-    Process.put(:first_burst, first)
-    {zone, handle}
-  end
-
   defp map!(name) do
     {:ok, map} = Zone.MapInstance.whereis(0, name)
     map
@@ -147,14 +93,6 @@ defmodule MapChangeTest do
   defp row(cid), do: Persistence.Repo.active().get!(Persistence.Character, cid)
 
   defp on_map?(map_name, handle), do: Map.has_key?(:sys.get_state(map!(map_name)).players, handle)
-
-  defp wait_until(fun, tries \\ 100) do
-    cond do
-      fun.() -> :ok
-      tries == 0 -> flunk("condition not reached")
-      true -> Process.sleep(20) && wait_until(fun, tries - 1)
-    end
-  end
 
   defp close_all(clients) do
     TestLog.capture(fn ->
@@ -178,7 +116,7 @@ defmodule MapChangeTest do
 
   test "a gate to a map that is not running: the menu, \"Yes\", no packet, one info line, nothing saved" do
     cid = character!("admin", "Test1235", @event_gate)
-    p = in_world("admin", "Test1235")
+    p = in_world(endpoints(), "admin", "Test1235", @entry)
     gate = npc_handle("RouN", &(&1.role_arg == "GateRou6"))
     {[menu], zone} = p.zone |> click(gate) |> bodies!()
 
@@ -204,7 +142,7 @@ defmodule MapChangeTest do
     wm_pid = GenServer.whereis(Cluster.Registry.world_manager(0))
     old = :sys.get_state(wm_pid).maps
     on_exit(fn -> :sys.replace_state(wm_pid, &%{&1 | maps: old}) end)
-    p = in_world("admin", "Test1235")
+    p = in_world(endpoints(), "admin", "Test1235", @entry)
     :sys.replace_state(wm_pid, &%{&1 | maps: Map.delete(&1.maps, "RouVal01")})
 
     log = TestLog.capture(fn -> p.zone |> town_portal(1) |> recv!(<<0x1B, 0x18, 0x19C2::little-16>>) end)
@@ -216,7 +154,7 @@ defmodule MapChangeTest do
 
   test "0x19C3 for an unknown index, 0x19C4 below the level of the row" do
     _cid = character!("admin", "Test1235", @town)
-    p = in_world("admin", "Test1235")
+    p = in_world(endpoints(), "admin", "Test1235", @entry)
 
     zone =
       p.zone
@@ -232,7 +170,7 @@ defmodule MapChangeTest do
 
   test "a town portal away from a town portal NPC is refused with 0x19C2" do
     _cid = character!("admin", "Test1235", @cos_gate)
-    p = in_world("admin", "Test1235")
+    p = in_world(endpoints(), "admin", "Test1235", @entry)
     zone = p.zone |> town_portal(1) |> recv!(<<0x1B, 0x18, 0x19C2::little-16>>) |> nothing!()
     assert on_map?("RouN", p.handle)
     close_all([p.wm, zone])
@@ -240,7 +178,7 @@ defmodule MapChangeTest do
 
   test "a failing save refuses the town portal with 0x19C2 and an error line" do
     cid = character!("admin", "Test1235", @town)
-    p = in_world("admin", "Test1235")
+    p = in_world(endpoints(), "admin", "Test1235", @entry)
     Persistence.Repo.active().query!("DELETE FROM characters WHERE id = #{cid}")
 
     log = TestLog.capture(fn -> p.zone |> town_portal(1) |> recv!(<<0x1B, 0x18, 0x19C2::little-16>>) end)
@@ -257,7 +195,7 @@ defmodule MapChangeTest do
 
   test "a failing save refuses the gate without a packet and with an error line" do
     cid = character!("admin", "Test1235", @cos_gate)
-    p = in_world("admin", "Test1235")
+    p = in_world(endpoints(), "admin", "Test1235", @entry)
     gate = npc_handle("RouN", &(&1.role_arg == "GateRou1"))
     {[menu], zone} = p.zone |> click(gate) |> bodies!()
     assert op(menu) == 0x3C01
@@ -272,7 +210,7 @@ defmodule MapChangeTest do
 
   test "a town portal to RouVal01: 0x19C1, 0x180A, the new connection enters the reserved map and position" do
     cid = character!("admin", "Test1235", @town)
-    p = in_world("admin", "Test1235")
+    p = in_world(endpoints(), "admin", "Test1235", @entry)
 
     log =
       TestLog.capture(fn ->
@@ -290,8 +228,8 @@ defmodule MapChangeTest do
     r = row(cid)
     assert {r.login_map, r.login_x, r.login_y} == {"RouN", 5874, 6600}
 
-    {zone2, handle2} = TestPorts.endpoint(:zone) |> connect() |> enter_zone(p.wm_handle, "Test1235")
-    [base | _] = Process.get(:first_burst)
+    %{zone: zone2, handle: handle2, first: [base | _]} =
+      map_entry(TestPorts.endpoint(:zone), p.wm_handle, "Test1235", sync: :burst)
 
     assert <<0x38, 0x10, ^cid::little-32, _::binary-62, "RouVal01", 0::32, 13_658::little-32, 7812::little-32,
              _::binary>> =
@@ -306,7 +244,7 @@ defmodule MapChangeTest do
 
   test "the client never arrives: the session ends, no player on any map, the old position stored" do
     cid = character!("admin", "Test1235", @town)
-    p = in_world("admin", "Test1235")
+    p = in_world(endpoints(), "admin", "Test1235", @entry)
     zone = p.zone |> town_portal(1) |> recv!(<<0x1B, 0x18, 0x19C1::little-16>>)
     {<<0x0A, 0x18, _::binary>>, zone} = next!(zone)
     TestClient.close(p.wm)
@@ -323,8 +261,8 @@ defmodule MapChangeTest do
   test "a link inside the map instance: 0x1809, 0x1805 to the others, the next 0x1803 runs the bursts" do
     _a = character!("admin", "Test1235", @town)
     _b = character!("bobby", "Bobby", {5900, 6650})
-    a = in_world("admin", "Test1235")
-    b = in_world("bobby", "Bobby")
+    a = in_world(endpoints(), "admin", "Test1235", @entry)
+    b = in_world(endpoints(), "bobby", "Bobby", @entry)
     {_appears, a_zone} = bodies!(a.zone)
 
     a_zone =
@@ -346,7 +284,7 @@ defmodule MapChangeTest do
 
   test "a click on a non-Gate NPC or out of reach: nothing, the role line for the town portal NPC" do
     _cid = character!("admin", "Test1235", @town)
-    p = in_world("admin", "Test1235")
+    p = in_world(endpoints(), "admin", "Test1235", @entry)
     town = npc_handle("RouN", &(&1.mob_name == "Gate_Town"))
     gate = npc_handle("RouN", &(&1.role_arg == "GateRou1"))
 
@@ -359,7 +297,7 @@ defmodule MapChangeTest do
 
   test "\"No\" closes the gate menu: a later \"Yes\" does nothing, the player stays" do
     cid = character!("admin", "Test1235", @cos_gate)
-    p = in_world("admin", "Test1235")
+    p = in_world(endpoints(), "admin", "Test1235", @entry)
     gate = npc_handle("RouN", &(&1.role_arg == "GateRou1"))
     {[menu], zone} = p.zone |> click(gate) |> bodies!()
     assert op(menu) == 0x3C01
@@ -374,7 +312,7 @@ defmodule MapChangeTest do
 
   test "\"Yes\" from too far from where the menu opened: nothing, one debug line, the player stays" do
     _cid = character!("admin", "Test1235", @cos_gate)
-    p = in_world("admin", "Test1235")
+    p = in_world(endpoints(), "admin", "Test1235", @entry)
     gate = npc_handle("RouN", &(&1.role_arg == "GateRou1"))
     {[menu], zone} = p.zone |> click(gate) |> bodies!()
     assert op(menu) == 0x3C01
@@ -392,7 +330,7 @@ defmodule MapChangeTest do
 
   test "0x1001 between two maps voids the reservation: 0x1003, the new connection enters by first entry" do
     cid = character!("admin", "Test1235", @town)
-    p = in_world("admin", "Test1235")
+    p = in_world(endpoints(), "admin", "Test1235", @entry)
     zone = p.zone |> town_portal(1) |> recv!(<<0x1B, 0x18, 0x19C1::little-16>>)
     {<<0x0A, 0x18, _::binary>>, zone} = next!(zone)
 
@@ -401,8 +339,8 @@ defmodule MapChangeTest do
     assert {:ok, <<0x03, 0x10, _::binary>>, wm} = TestClient.recv_raw(wm)
     wm = TestClient.option_pushes!(wm)
 
-    {zone2, handle2} = TestPorts.endpoint(:zone) |> connect() |> enter_zone(p.wm_handle, "Test1235")
-    [base | _] = Process.get(:first_burst)
+    %{zone: zone2, handle: handle2, first: [base | _]} =
+      map_entry(TestPorts.endpoint(:zone), p.wm_handle, "Test1235", sync: :burst)
 
     assert <<0x38, 0x10, ^cid::little-32, _::binary-62, "RouN", 0::64, 5874::little-32, 6600::little-32, _::binary>> =
              base
@@ -414,10 +352,10 @@ defmodule MapChangeTest do
 
   test "a map change does not repeat the option pushes" do
     _cid = character!("admin", "Test1235", @town)
-    p = in_world("admin", "Test1235")
+    p = in_world(endpoints(), "admin", "Test1235", @entry)
     zone = p.zone |> town_portal(1) |> recv!(<<0x1B, 0x18, 0x19C1::little-16>>)
     {<<0x0A, 0x18, _::binary>>, zone} = next!(zone)
-    {zone2, _handle2} = TestPorts.endpoint(:zone) |> connect() |> enter_zone(p.wm_handle, "Test1235")
+    %{zone: zone2} = map_entry(TestPorts.endpoint(:zone), p.wm_handle, "Test1235", sync: :burst)
     {burst, wm} = until!(p.wm, 0x182A)
     refute Enum.any?(burst, &match?(<<low, 0x70, _::binary>> when low in [0x32, 0x33, 0x34], &1))
     close_all([wm, zone, zone2])
@@ -425,7 +363,7 @@ defmodule MapChangeTest do
 
   test "0x0C18 {1} between two maps drops the reservation: the new connection is refused" do
     _cid = character!("admin", "Test1235", @town)
-    p = in_world("admin", "Test1235")
+    p = in_world(endpoints(), "admin", "Test1235", @entry)
     zone = p.zone |> town_portal(1) |> recv!(<<0x1B, 0x18, 0x19C1::little-16>>)
     {<<0x0A, 0x18, _::binary>>, zone} = next!(zone)
 
@@ -458,8 +396,8 @@ defmodule MapChangeTest do
   test "a gate inside one machine number: 0x1809, 0x1805 to the others, the handle kept, the bursts" do
     cid = character!("admin", "Test1235", {7222, 4450})
     _b = character!("bobby", "Bobby", {7250, 4500})
-    a = in_world("admin", "Test1235")
-    b = in_world("bobby", "Bobby")
+    a = in_world(endpoints(), "admin", "Test1235", @entry)
+    b = in_world(endpoints(), "bobby", "Bobby", @entry)
     {gate, index} = cos03_gate!("RouN")
     {_appears, a_zone} = bodies!(a.zone)
     {[menu], a_zone} = a_zone |> click(gate) |> bodies!()
@@ -494,7 +432,7 @@ defmodule MapChangeTest do
 
   test "a gate inside one machine number whose handle is in use on the target: 0x180A" do
     _cid = character!("admin", "Test1235", {7222, 4450})
-    p = in_world("admin", "Test1235")
+    p = in_world(endpoints(), "admin", "Test1235", @entry)
     {gate, index} = cos03_gate!("RouN")
     cos03 = map!("RouCos03")
     me = :sys.get_state(map!("RouN")).players[p.handle]
@@ -508,7 +446,7 @@ defmodule MapChangeTest do
     refute on_map?("RouN", p.handle)
 
     # the parked player arrives through a new connection, under another handle
-    {zone2, handle2} = TestPorts.endpoint(:zone) |> connect() |> enter_zone(p.wm_handle, "Test1235")
+    %{zone: zone2, handle: handle2} = map_entry(TestPorts.endpoint(:zone), p.wm_handle, "Test1235", sync: :burst)
     assert handle2 != p.handle and on_map?("RouCos03", handle2)
     {_burst, wm} = until!(p.wm, 0x182A)
     close_all([wm, zone, zone2])

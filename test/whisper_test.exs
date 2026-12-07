@@ -3,19 +3,9 @@ defmodule WhisperTest do
   # scenario 14 (26_11_15_14_second-client-in-sight, lines 707 to 709) and scenario 45
   # (26_11_21_45_walk-sit-emote-stop-shout-whisper-cast-abort, lines 1005, 1006).
   use ExUnit.Case, async: false
+  import TestDriver, only: [account: 2, in_world: 4, world_login: 2, char_login: 1, wait_until: 1]
 
   @moduletag capture_log: true
-
-  alias Proto.Packets.UserClientVersionCheckReq
-  alias Proto.Packets.UserLoginworldAck
-  alias Proto.Packets.UserLoginworldReq
-  alias Proto.Packets.UserUsLoginReq
-  alias Proto.Packets.UserWorldselectAck
-  alias Proto.Packets.UserWorldselectReq
-  alias Proto.Packets.UserXtrapReq
-
-  @key "20151116141627"
-  @idle "26_11_15_idle_in_world"
 
   # scenario 14: X14B whispers "x14 whisper B" to Test1235
   @req14 <<0x0C, 0x20>> <>
@@ -66,42 +56,10 @@ defmodule WhisperTest do
     t
   end
 
-  defp account(name, character) do
-    {:ok, id} = Persistence.create_account(name, "pw")
-
-    Factory.character(id, %{
-      slot: 0,
-      name: character,
-      level: 1,
-      race: 1,
-      class: 1,
-      gender: 0,
-      hair: 1,
-      hair_color: 2,
-      face: 3,
-      login_map: "RouN",
-      login_x: 6477,
-      login_y: 9844,
-      hp: 52,
-      sp: 10
-    })
-  end
-
-  # -- helpers (as in map_entry_test.exs and enter_world_test.exs)
-
-  defp connect({host, port}) do
-    client = TestClient.connect(host, port)
-    {:ok, <<0x07, 0x08, _::binary>>, client} = TestClient.recv_raw(client)
-    client
-  end
+  # -- helpers
 
   defp send!(client, body) when is_binary(body) do
     {:ok, client} = TestClient.send_raw(client, body)
-    client
-  end
-
-  defp send!(client, packet) do
-    {:ok, client} = TestClient.send_packet(client, packet)
     client
   end
 
@@ -112,65 +70,6 @@ defmodule WhisperTest do
 
   # "Nothing": a heartbeat whose 0x0805 is the next packet.
   defp nothing!(client), do: client |> send!(<<0x04, 0x08>>) |> recv!(<<0x05, 0x08>>)
-
-  defp select(t, name) do
-    client = connect(t.login)
-    client = client |> send!(%UserClientVersionCheckReq{version_key: @key}) |> recv!(<<0x67, 0x0C, 1, 0>>)
-
-    client =
-      client
-      |> send!(%UserUsLoginReq{user_name: name, password: "pw", spawnapps: <<0::160>>})
-      |> send!(%UserXtrapReq{key_length: 0, key: ""})
-      |> recv!(<<0x05, 0x0C, 1>>)
-
-    assert {:ok, <<0x0A, 0x0C, _::binary>>, client} = TestClient.recv_raw(client)
-    client = send!(client, %UserWorldselectReq{world_no: 0})
-    assert {:ok, %UserWorldselectAck{world_status: 6, validate: key}, client} = TestClient.recv(client)
-    {key, client}
-  end
-
-  # the session at character select
-  defp world_login(t, account) do
-    {key, _login} = select(t, account)
-    client = t.wm |> connect() |> send!(%UserLoginworldReq{user_name: account, validate: key})
-    assert {:ok, %UserLoginworldAck{worldmanager: handle}, client} = TestClient.recv(client)
-    {client, handle}
-  end
-
-  defp char_login(client) do
-    client = send!(client, <<0x01, 0x10, 0>>)
-    assert {:ok, body, client} = TestClient.recv_raw(client)
-    {body, client}
-  end
-
-  defp capture(opcode, dir) do
-    transcript = "replay/transcripts/#{@idle}.txt" |> Path.expand(__DIR__) |> Replay.Transcript.read!()
-    Enum.find(transcript.packets, &(&1.opcode == opcode and &1.dir == dir)).payload
-  end
-
-  # the captured 0x1801 with this handle and character name
-  defp map_login(handle, name) do
-    <<_handle::16, _name::binary-20, sums::binary>> = capture(0x1801, :client)
-    <<0x01, 0x18, handle::little-16, Proto.Packet.pad(name, 20)::binary, sums::binary>>
-  end
-
-  defp until_heartbeat(zone) do
-    case TestClient.recv_raw(zone) do
-      {:ok, <<0x05, 0x08>>, zone} -> zone
-      {:ok, <<0x04, 0x18, _::binary>> = body, _zone} -> flunk("map login refused: #{inspect(body)}")
-      {:ok, _body, zone} -> until_heartbeat(zone)
-    end
-  end
-
-  # world login, 0x1001 and a map login: the character is in the world
-  defp in_world(t, account, character) do
-    {wm, handle} = world_login(t, account)
-    {body, wm} = char_login(wm)
-    assert <<0x03, 0x10, _::binary>> = body
-    wm = TestClient.option_pushes!(wm)
-    zone = t.zone |> connect() |> send!(map_login(handle, character)) |> send!(<<0x04, 0x08>>) |> until_heartbeat()
-    {wm, zone}
-  end
 
   defp whisper(receiver, content, count \\ 0, links \\ <<>>),
     do:
@@ -185,21 +84,13 @@ defmodule WhisperTest do
     wait_until(fn -> map_size(:sys.get_state(map).players) == others end)
   end
 
-  defp wait_until(fun, tries \\ 50) do
-    cond do
-      fun.() -> :ok
-      tries == 0 -> flunk("condition not reached")
-      true -> Process.sleep(20) && wait_until(fun, tries - 1)
-    end
-  end
-
   for topology <- [:single, :peers] do
     describe "#{topology}" do
       @describetag topology: topology
 
       test "a whisper between two clients is delivered", t do
-        {receiver, _rz} = in_world(t, "admin", "Test1235")
-        {sender, _sz} = in_world(t, "second", "X14B")
+        %{wm: receiver} = in_world(t, "admin", "Test1235", complete: false)
+        %{wm: sender} = in_world(t, "second", "X14B", complete: false)
         sender |> send!(@req14) |> recv!(@ack14) |> nothing!()
         receiver |> recv!(@cmd14) |> nothing!()
       end
@@ -210,22 +101,22 @@ defmodule WhisperTest do
     @describetag topology: :single
 
     test "another letter case is delivered; the echo has the stored spelling", t do
-      {receiver, _rz} = in_world(t, "admin", "Test1235")
-      {sender, _sz} = in_world(t, "second", "X14B")
+      %{wm: receiver} = in_world(t, "admin", "Test1235", complete: false)
+      %{wm: sender} = in_world(t, "second", "X14B", complete: false)
       sender |> send!(whisper("TEST1235", "x14 whisper B")) |> recv!(@ack14) |> nothing!()
       receiver |> recv!(@cmd14) |> nothing!()
     end
 
     test "an unknown name answers 0x0F69", t do
-      {receiver, _rz} = in_world(t, "admin", "Test1235")
-      {sender, _sz} = in_world(t, "second", "X14B")
+      %{wm: receiver} = in_world(t, "admin", "Test1235", complete: false)
+      %{wm: sender} = in_world(t, "second", "X14B", complete: false)
       sender |> send!(@req45) |> recv!(@fail45) |> nothing!()
       nothing!(receiver)
     end
 
     test "a text of 129 bytes answers 0x0F6B; 128 bytes are delivered", t do
-      {receiver, _rz} = in_world(t, "admin", "Test1235")
-      {sender, _sz} = in_world(t, "second", "X14B")
+      %{wm: receiver} = in_world(t, "admin", "Test1235", complete: false)
+      %{wm: sender} = in_world(t, "second", "X14B", complete: false)
 
       sender =
         sender
@@ -240,21 +131,21 @@ defmodule WhisperTest do
     end
 
     test "a receiver between maps gets the whisper", t do
-      {receiver, rz} = in_world(t, "admin", "Test1235")
+      %{wm: receiver, zone: rz} = in_world(t, "admin", "Test1235", complete: false)
       leave_map(rz)
-      {sender, _sz} = in_world(t, "second", "X14B")
+      %{wm: sender} = in_world(t, "second", "X14B", complete: false)
       sender |> send!(@req14) |> recv!(@ack14) |> nothing!()
       receiver |> recv!(@cmd14) |> nothing!()
     end
 
     test "a receiver at character select is not found", t do
       {at_select, _handle} = world_login(t, "admin")
-      {sender, _sz} = in_world(t, "second", "X14B")
+      %{wm: sender} = in_world(t, "second", "X14B", complete: false)
       sender = sender |> send!(whisper("Test1235", "hi")) |> recv!(fail(0x0F69, "Test1235")) |> nothing!()
       nothing!(at_select)
       TestClient.close(at_select)
 
-      {receiver, rz} = in_world(t, "admin", "Test1235")
+      %{wm: receiver, zone: rz} = in_world(t, "admin", "Test1235", complete: false)
       leave_map(rz, 1)
       Process.put(:wm, receiver)
 
@@ -269,7 +160,7 @@ defmodule WhisperTest do
     end
 
     test "a whisper to yourself answers 0x200D, then 0x200F", t do
-      {wm, _zone} = in_world(t, "admin", "Test1235")
+      %{wm: wm} = in_world(t, "admin", "Test1235", complete: false)
 
       wm
       |> send!(whisper("Test1235", "me"))
@@ -279,8 +170,8 @@ defmodule WhisperTest do
     end
 
     test "an empty whisper is echoed with count 0, also to an unknown name", t do
-      {receiver, _rz} = in_world(t, "admin", "Test1235")
-      {sender, _sz} = in_world(t, "second", "X14B")
+      %{wm: receiver} = in_world(t, "admin", "Test1235", complete: false)
+      %{wm: sender} = in_world(t, "second", "X14B", complete: false)
       links = :binary.copy(<<0xAB>>, 0x67)
 
       sender
@@ -294,15 +185,15 @@ defmodule WhisperTest do
     end
 
     test "a sender at character select gets no answer", t do
-      {receiver, _rz} = in_world(t, "admin", "Test1235")
+      %{wm: receiver} = in_world(t, "admin", "Test1235", complete: false)
       {sender, _handle} = world_login(t, "second")
       sender |> send!(@req14) |> nothing!()
       nothing!(receiver)
     end
 
     test "item links are relayed; a wrong size and 79 links are dropped", t do
-      {receiver, _rz} = in_world(t, "admin", "Test1235")
-      {sender, _sz} = in_world(t, "second", "X14B")
+      %{wm: receiver} = in_world(t, "admin", "Test1235", complete: false)
+      %{wm: sender} = in_world(t, "second", "X14B", complete: false)
       links = :binary.copy(<<0xAB>>, 0x67)
 
       sender =

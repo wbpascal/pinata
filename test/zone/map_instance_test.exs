@@ -1,6 +1,7 @@
 defmodule Zone.MapInstanceTest do
   # Moves the global clock source and kills an instance of the application.
   use ExUnit.Case, async: false
+  import TestDriver, only: [wait_until: 1]
 
   @moduletag :tmp_dir
 
@@ -222,14 +223,6 @@ defmodule Zone.MapInstanceTest do
     {:ok, %{handle: hidden}} = Zone.MapInstance.enter(pid, player())
     {:ok, _} = Zone.MapInstance.leave(pid, hidden)
     refute_receive {:cluster, _}, 50
-  end
-
-  defp wait_until(fun, tries \\ 100) do
-    cond do
-      fun.() -> :ok
-      tries == 0 -> flunk("condition not reached")
-      true -> Process.sleep(10) && wait_until(fun, tries - 1)
-    end
   end
 
   @doc false
@@ -539,7 +532,7 @@ defmodule Zone.MapInstanceTest do
       end)
     end
 
-    defp in_world!(pid, tag, {x, y}) do
+    defp stub_at!(pid, tag, {x, y}) do
       p = %{player(conn(tag)) | x: x, y: y, last_good: {x, y}}
       {:ok, %{handle: handle}} = Zone.MapInstance.enter(pid, p)
       {:ok, _} = Zone.MapInstance.login_complete(pid, handle)
@@ -567,9 +560,9 @@ defmodule Zone.MapInstanceTest do
     defp clock(ms), do: TestClock.set(ms * 1000)
 
     defp two!(pid, pos \\ {1400, 1003}) do
-      me = in_world!(pid, :me, pos)
+      me = stub_at!(pid, :me, pos)
       {x, y} = pos
-      _observer = in_world!(pid, :obs, {x, y + 200})
+      _observer = stub_at!(pid, :obs, {x, y + 200})
       clock(5000)
       _ = got(pid, :me) ++ got(pid, :obs)
       me
@@ -706,8 +699,8 @@ defmodule Zone.MapInstanceTest do
       pid: pid,
       radius: r
     } do
-      me = in_world!(pid, :me, {1400, 1003})
-      far = in_world!(pid, :far, {1400, 1003 + r + 20})
+      me = stub_at!(pid, :me, {1400, 1003})
+      far = stub_at!(pid, :far, {1400, 1003 + r + 20})
       clock(5000)
       _ = got(pid, :me) ++ got(pid, :far)
       :ok = Zone.MapInstance.move(pid, me, :walk, {1400, 1003}, {1400, 1150})
@@ -782,7 +775,7 @@ defmodule Zone.MapInstanceTest do
     end
 
     test "the entrant's appear carries {0xFF, 0}, then login_complete clears the emote state", %{pid: pid} do
-      first = in_world!(pid, :me, {1400, 1003})
+      first = stub_at!(pid, :me, {1400, 1003})
       assert %{emoticon: {0xFF, 0xFFFF}} = at(pid, first)
       _ = got(pid, :me)
 
@@ -804,7 +797,7 @@ defmodule Zone.MapInstanceTest do
       {:ok, %{handle: hidden}} =
         Zone.MapInstance.enter(pid, %{player(conn(:hidden)) | x: 1400, y: 1003, last_good: {1400, 1003}})
 
-      _obs = in_world!(pid, :obs, {1400, 1203})
+      _obs = stub_at!(pid, :obs, {1400, 1203})
       _ = got(pid, :obs)
 
       for action <- [{:emote, 7}, {:emote_stop, 7, 1}, :jump, {:stance, 2}],
@@ -841,8 +834,8 @@ defmodule Zone.MapInstanceTest do
     end
 
     test "relocate/3: a blocked point is placed; no free cell anywhere refuses and sends nothing", %{pid: pid} do
-      me = in_world!(pid, :me, {1400, 1003})
-      _obs = in_world!(pid, :obs, {1400, 1203})
+      me = stub_at!(pid, :me, {1400, 1003})
+      _obs = stub_at!(pid, :obs, {1400, 1203})
       _ = got(pid, :obs)
       assert {:ok, %Zone.Player{x: x, y: y}} = Zone.MapInstance.relocate(pid, me, {2001, 1003})
       refute GameData.BlockData.blocked?(:sys.get_state(pid).block_data, x, y)

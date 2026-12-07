@@ -3,21 +3,12 @@ defmodule ActionsTest do
   # RouN. Bytes of scenario 45 (transcript test/replay/transcripts/26_11_21_45_*.txt, file line = index + 2) and of
   # scenario 14 where captured; 0x2022 / 0x2023 were never captured, their layouts are those of Z02 §4.
   use ExUnit.Case, async: false
+  import TestDriver, only: [in_world: 4, endpoints: 0, wait_until: 1]
 
   @moduletag capture_log: true
 
   alias Proto.Packets.BriefinfoCharacterCmd
   alias Proto.Packets.BriefinfoLogincharacterCmd
-  alias Proto.Packets.MapLoginReq
-  alias Proto.Packets.UserClientVersionCheckReq
-  alias Proto.Packets.UserLoginworldAck
-  alias Proto.Packets.UserLoginworldReq
-  alias Proto.Packets.UserUsLoginReq
-  alias Proto.Packets.UserWorldselectAck
-  alias Proto.Packets.UserWorldselectReq
-  alias Proto.Packets.UserXtrapReq
-
-  @key "20151116141627"
 
   setup do
     wait_until(fn -> match?({:ok, _}, WorldManager.World.zone_of(0, "RouN")) end)
@@ -42,13 +33,7 @@ defmodule ActionsTest do
     Factory.character(id, %{slot: 0, name: name, login_map: "RouN", login_x: x, login_y: y, hp: 52, sp: 10})
   end
 
-  # -- helpers (as in sight_test.exs)
-
-  defp connect({host, port}) do
-    client = TestClient.connect(host, port)
-    {:ok, <<0x07, 0x08, _::binary>>, client} = TestClient.recv_raw(client)
-    client
-  end
+  # -- helpers
 
   defp send!(client, body) when is_binary(body) do
     {:ok, client} = TestClient.send_raw(client, body)
@@ -57,11 +42,6 @@ defmodule ActionsTest do
 
   defp send!(client, packet) do
     {:ok, client} = TestClient.send_packet(client, packet)
-    client
-  end
-
-  defp recv!(client, body) do
-    assert {:ok, ^body, client} = TestClient.recv_raw(client)
     client
   end
 
@@ -86,43 +66,8 @@ defmodule ActionsTest do
     client
   end
 
-  defp checksums do
-    transcript = "replay/transcripts/26_11_15_idle_in_world.txt" |> Path.expand(__DIR__) |> Replay.Transcript.read!()
-    %{payload: payload} = Enum.find(transcript.packets, &(&1.opcode == 0x1801 and &1.dir == :client))
-    binary_part(payload, 22, 1568)
-  end
-
   # login, world login, 0x1001 and the map login up to 0x1802 (step :loading)
-  defp loading(account, name) do
-    login = connect(TestPorts.endpoint(:login))
-    login = login |> send!(%UserClientVersionCheckReq{version_key: @key}) |> recv!(<<0x67, 0x0C, 1, 0>>)
-
-    login =
-      login
-      |> send!(%UserUsLoginReq{user_name: account, password: "pw", spawnapps: <<0::160>>})
-      |> send!(%UserXtrapReq{key_length: 0, key: ""})
-      |> recv!(<<0x05, 0x0C, 1>>)
-
-    assert {:ok, <<0x0A, 0x0C, _::binary>>, login} = TestClient.recv_raw(login)
-    login = send!(login, %UserWorldselectReq{world_no: 0})
-    assert {:ok, %UserWorldselectAck{world_status: 6, validate: key}, _login} = TestClient.recv(login)
-
-    wm = TestPorts.endpoint(:wm) |> connect() |> send!(%UserLoginworldReq{user_name: account, validate: key})
-    assert {:ok, %UserLoginworldAck{worldmanager: wm_handle}, wm} = TestClient.recv(wm)
-    wm = send!(wm, <<0x01, 0x10, 0>>)
-    assert {:ok, <<0x03, 0x10, _::binary>>, wm} = TestClient.recv_raw(wm)
-    wm = TestClient.option_pushes!(wm)
-    Process.put({:wm, account}, wm)
-
-    zone =
-      TestPorts.endpoint(:zone)
-      |> connect()
-      |> send!(%MapLoginReq{wm_handle: wm_handle, char_name: name, checksums: checksums()})
-
-    {first, zone} = until!(zone, 0x1802)
-    <<_op::16, handle::little-16, _::binary>> = List.last(first)
-    %{zone: zone, handle: handle}
-  end
+  defp loading(account, name), do: in_world(endpoints(), account, name, complete: false, sync: :burst)
 
   defp enter(account, name, pos) do
     {p, _burst} = enter_burst(account, name, pos)
@@ -132,9 +77,8 @@ defmodule ActionsTest do
   # enter/3 that also returns the bodies up to 0x245F
   defp enter_burst(account, name, pos) do
     account!(account, name, pos)
-    p = loading(account, name)
-    {burst, zone} = p.zone |> send!(<<0x03, 0x18>>) |> until!(0x245F)
-    {%{p | zone: zone}, burst}
+    p = in_world(endpoints(), account, name, sync: :burst)
+    {p, p.second}
   end
 
   # A and B; the appears of the entry exchange are read
@@ -149,14 +93,6 @@ defmodule ActionsTest do
 
   defp h(%{handle: handle}), do: <<handle::little-16>>
   defp hex(text), do: Base.decode16!(text, case: :lower)
-
-  defp wait_until(fun, tries \\ 100) do
-    cond do
-      fun.() -> :ok
-      tries == 0 -> flunk("condition not reached")
-      true -> Process.sleep(20) && wait_until(fun, tries - 1)
-    end
-  end
 
   # C comes into sight of A and B; returns the 0x1C07 elements C got, by handle, and checks that A and B each got C's
   # own 0x1C06 of the entry exchange with the emote state of a new player
