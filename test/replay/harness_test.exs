@@ -709,6 +709,18 @@ defmodule Replay.HarnessTest do
     assert counts == [26, 44, 30, 122, 495, 208, 1057, 10_954, 2271, 1980, 1149]
   end
 
+  test "the item transcripts parse" do
+    counts =
+      for name <- ~w(26_11_15_21_items-drop-split-storage-use-shop 26_11_15_21b_purchase-attr-write-fail
+                     26_11_15_21c_expired-item 26_11_15_21d_stack-over-maxlot
+                     26_11_16_46_items-merge-buyback-refusals 26_11_15_buy-equip-storage-sell
+                     26_12_04_53_items-bound-storage-arrange-equip-briefs) do
+        "transcripts/#{name}.txt" |> Path.expand(__DIR__) |> Transcript.read!() |> Map.fetch!(:packets) |> length()
+      end
+
+    assert counts == [4416, 157, 183, 185, 972, 737, 5444]
+  end
+
   test "test client" do
     {:ok, {_address, port}} =
       ThousandIsland.listener_info(start_supervised!({Net.Listener, {"Net", Stub, 0, %{connection: @limits}}}))
