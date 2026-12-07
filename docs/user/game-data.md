@@ -1,0 +1,72 @@
+# Game data
+
+A node reads these files of its data directory once, at start. After you change one, start every node again; in
+multi-node mode every node must have the same data directory (see [`multi-node.md`](multi-node.md)). A missing or
+damaged file stops the start with the file and the row (see [`install.md`](install.md), "Start-up errors"). Text in
+the tables is in the client's code page, not UTF-8: use an editor that keeps the bytes as they are.
+
+Files that are not listed here are not read yet, and changing them has no effect.
+
+## Files read at start
+
+| File | What it is for | Tasks | Columns read |
+|---|---|---|---|
+| `shn/SingleData.shn` | single settings of character creation (`ChrLevel_CanCreateSen`) | | [reference](../technical/tables.md#singledata) |
+| `shn/BadNameFilter.shn` | names a new character may not have | | [reference](../technical/tables.md#badnamefilter) |
+| `shn/MapInfo.shn` | maps: start map of a new character, sight radius, shown name, `&linkto` point | | [reference](../technical/tables.md#mapinfo) |
+| `shn/ItemInfo.shn` | items: class, type, equipment slot, stack size, level, prices | add an item, change a price | [reference](../technical/tables.md#iteminfo) |
+| `shn/ItemInfoServer.shn` | the server half of every item; an item without a row here is unknown to the server | add an item | [reference](../technical/tables.md#iteminfoserver) |
+| `shn/BelongTypeInfo.shn` | what may be done with an item (drop, sell, store, trade, delete) | add an item | [reference](../technical/tables.md#belongtypeinfo) |
+| `shn/UseClassTypeInfo.shn` | which character classes may use an item | add an item | [reference](../technical/tables.md#useclasstypeinfo) |
+| `shn/HairInfo.shn` | hair styles of character creation | | [reference](../technical/tables.md#hairinfo) |
+| `shn/HairColorInfo.shn` | hair colours of character creation | | [reference](../technical/tables.md#haircolorinfo) |
+| `shn/FaceInfo.shn` | faces of character creation | | [reference](../technical/tables.md#faceinfo) |
+| `shn/ActionViewInfo.shn` | emotes | | [reference](../technical/tables.md#actionviewinfo) |
+| `tables/DefaultCharacterData/CHARACTER.csv` | start map, position and values of a new character per class | | [reference](../technical/tables.md#chardefault) |
+| `tables/DefaultCharacterData/ITEM.csv` | starting items per class | | [reference](../technical/tables.md#chardefaultitem) |
+| `tables/DefaultCharacterData/SKILL.csv` | starting skills per class | | [reference](../technical/tables.md#chardefaultskill) |
+| `tables/DefaultCharacterData/QUEST.csv` | starting quests per class | | [reference](../technical/tables.md#chardefaultquest) |
+| `tables/DefaultCharacterData/SHORTCUT.csv` | starting shortcuts per class | | [reference](../technical/tables.md#chardefaultshortcut) |
+| `tables/World/Field/FieldList.csv` | the maps that run, chat and shout per map | | [reference](../technical/tables.md#fieldlist) |
+| `tables/World/NPC/ShineNPC.csv` | NPCs on the maps | | [reference](../technical/tables.md#shinenpc) |
+| `tables/World/NPC/LinkTable.csv` | destinations of gates | | [reference](../technical/tables.md#linktable) |
+| `tables/World/ChrCommon/Common.csv` | move speeds, shout level and delay | | [reference](../technical/tables.md#chrcommon) |
+| `shn/MobInfo.shn` | how an NPC is shown | | [reference](../technical/tables.md#mobinfo) |
+| `shn/TownPortal.shn` | destinations of the town portal | | [reference](../technical/tables.md#townportal) |
+| `shn/SpamerPenalty.shn` | penalties of the chat spam filter | | [reference](../technical/tables.md#spamerpenalty) |
+| `shn/SpamerPenaltyRule.shn` | the rule of the chat spam filter | | [reference](../technical/tables.md#spamerpenaltyrule) |
+
+A node with the WorldManager part reads the character creation tables and the four item tables; a node with the Zone
+part reads the map tables, `MapInfo.shn` and the four item tables.
+
+## Where the client must match
+
+The client has its own copy of 49 tables and sends a checksum of each when a character enters a map (the "Client data
+check", see [`operation.md`](operation.md)). `shn/ItemInfo.shn` is one of them. When you change such a table, ship
+the same file to every client: a client with another copy is refused when it enters a map.
+
+## Common tasks
+
+### Add an item
+
+1. Add a row to `shn/ItemInfo.shn` with an `ID` that no other item has.
+2. Add a row with the same `ID` to `shn/ItemInfoServer.shn`. Without it the node does not start, or, with
+   `data.strict_references = false` (see [`settings.md`](settings.md)), the item is unknown to the server.
+3. `BT_Inx` must be a `BT_Inx` of `shn/BelongTypeInfo.shn`, and `UseClass` a `UseClass` of
+   `shn/UseClassTypeInfo.shn`; otherwise the node does not start (or, with `data.strict_references = false`, every
+   action with the item is refused).
+4. `Class`, `Type`, `Equip` and `ItemFunc` must be values of their sets, listed in the
+   [reference](../technical/tables.md#iteminfo); any other number stops the start.
+5. Ship the new `ItemInfo.shn` to every client: it is one of the 49 checked tables, and a client with another copy is
+   refused when it enters a map.
+6. Start every node again.
+
+### Change a price
+
+1. Change `BuyPrice` (what a merchant asks) or `SellPrice` (what a merchant pays) in the item's row of
+   `shn/ItemInfo.shn`.
+2. Ship the file to every client, as above.
+3. Start every node again.
+
+This version loads the prices; buying and selling at merchants come with the merchant work of this milestone, so a
+changed price has no effect in the game yet.

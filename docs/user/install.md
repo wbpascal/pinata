@@ -83,7 +83,7 @@ Invalid game data, the node does not start:
   ./data: data directory not found. Create it from an original 9Data folder with the release command bin/pinata eval "GameData.Release.import_data(~s(<9Data folder>), ~s(./data))" or, from a source checkout, with mix pinata.import_data <9Data folder> ./data
 ```
 
-If a table is damaged (a missing file or column, a value that is not a number, a duplicate key, a dangling reference), the node prints every problem at once, each starting with the file, and does not start:
+If a table is damaged (a missing file or column, a value that is not a number, a value outside a column's set, a duplicate key, a dangling reference), the node prints every problem at once, each starting with the file, and does not start:
 
 ```
 Invalid game data, the node does not start:
@@ -93,4 +93,4 @@ Invalid game data, the node does not start:
 
 Fix the files, or import again into a new directory. Every node needs the data directory, whichever parts it runs, and in multi-node mode all nodes need the same one (see [`multi-node.md`](multi-node.md)). At every start the node logs the number of tables and rows it loaded and how long it took.
 
-A node with the Zone part also reads the map and NPC tables (`tables/World/Field/FieldList.csv`, `tables/World/NPC/*.csv`, `tables/World/ChrCommon/Common.csv`, `shn/MobInfo.shn`, `shn/TownPortal.shn`, `shn/SpamerPenalty.shn`, `shn/SpamerPenaltyRule.shn`, `shn/ActionViewInfo.shn`, `shn/ItemInfo.shn`) and reports a missing or damaged one the same way. File names in the data directory are matched without regard to letter case, so files need not and should not be renamed.
+A node with the Zone part also reads the map and NPC tables (`tables/World/Field/FieldList.csv`, `tables/World/NPC/*.csv`, `tables/World/ChrCommon/Common.csv`, `shn/MobInfo.shn`, `shn/TownPortal.shn`, `shn/SpamerPenalty.shn`, `shn/SpamerPenaltyRule.shn`, `shn/ActionViewInfo.shn`, `shn/ItemInfo.shn`, `shn/ItemInfoServer.shn`, `shn/BelongTypeInfo.shn`, `shn/UseClassTypeInfo.shn`) and reports a missing or damaged one the same way. File names in the data directory are matched without regard to letter case, so files need not and should not be renamed. [`game-data.md`](game-data.md) lists every file a node reads.

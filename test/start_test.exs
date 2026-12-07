@@ -129,6 +129,61 @@ defmodule Pinata.StartTest do
     assert running() == []
   end
 
+  # Moves a file of the data directory away; the on_exit puts it back (unless the test did) before the restart.
+  defp move_away(rel) do
+    path = GameData.DataFile.path(System.fetch_env!("PINATA_TEST_DATA_DIR"), rel)
+    off = path <> ".off"
+
+    on_exit(fn ->
+      if File.exists?(off) do
+        File.rm(path)
+        File.rename!(off, path)
+      end
+    end)
+
+    File.rename!(path, off)
+    {path, off}
+  end
+
+  defp start_error do
+    output = capture_io(:stderr, fn -> assert {:error, _reason} = Application.start(:pinata) end)
+    assert output =~ "Invalid game data, the node does not start:"
+    assert running() == []
+    output
+  end
+
+  test "a missing item table stops the start and names the file", %{tmp_dir: tmp_dir} do
+    use_file(tmp_dir, ports())
+
+    for rel <- ["shn/ItemInfo.shn", "shn/ItemInfoServer.shn", "shn/BelongTypeInfo.shn", "shn/UseClassTypeInfo.shn"] do
+      {path, off} = move_away(rel)
+      assert start_error() =~ "#{rel}: file not found"
+      File.rename!(off, path)
+    end
+  end
+
+  test "a damaged item table stops the start", %{tmp_dir: tmp_dir} do
+    use_file(tmp_dir, ports())
+    {path, _off} = move_away("shn/ItemInfoServer.shn")
+    File.write!(path, <<1, 2, 3>>)
+    assert start_error() =~ "shn/ItemInfoServer.shn: truncated SHN file"
+  end
+
+  test "an enum value outside its set stops the start and names file and row", %{tmp_dir: tmp_dir} do
+    use_file(tmp_dir, ports())
+    {path, off} = move_away("shn/ItemInfo.shn")
+
+    # Class of data row 1 set to 99; the file is written unencrypted (header flag 0).
+    {:ok, plain} = GameData.Shn.decrypt(File.read!(off))
+    <<_::binary-size(0x30), cols::little-32, _::binary>> = plain
+    at = 0x34 + cols * 56 + 104
+    <<a::binary-size(^at), _class::little-32, b::binary>> = plain
+    <<head::binary-size(0x1C), _flag::32, tail::binary>> = a <> <<99::little-32>> <> b
+    File.write!(path, head <> <<0::32>> <> tail)
+
+    assert start_error() =~ ~s|shn/ItemInfo.shn row 1: column "Class": 99 is not a value of the enum|
+  end
+
   test "a missing table of the Client data check stops the start and names the file", %{tmp_dir: tmp_dir} do
     use_file(tmp_dir, ports())
     path = GameData.DataFile.path(System.fetch_env!("PINATA_TEST_DATA_DIR"), "shn/View/MapViewInfo.shn")

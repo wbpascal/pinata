@@ -40,4 +40,5 @@ Each in place of a release command of the other pages:
 | `mix pinata.character.place < <file>` | `bin/pinata eval "Persistence.Release.place_characters()" < <file>` | sets the stored map and position of characters from `name,map,x,y` lines (see [`accounts.md`](accounts.md), "Placing characters") |
 | `MIX_ENV=test mix pinata.load --scenario world\|crowd --players <n> …` | none | developer task: the load run against a running server (see [`../technical/load-run.md`](../technical/load-run.md)) |
 | `mix pinata.account.block <name>`, `mix pinata.account.unblock <name>` | `bin/pinata eval "Persistence.Release.block(~s(<name>))"`, `unblock` alike | block and unblock an account |
+| `mix pinata.tables_doc` | none | writes `docs/technical/tables.md` from the schema modules. Run it after changing a schema module; `mix check` fails on a stale file |
 | `mix pinata.packets_doc` | none | writes `docs/technical/packets.md` from the packet definitions. Run it after changing a packet definition; `mix check` fails on a stale file |
