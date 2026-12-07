@@ -277,6 +277,10 @@ _Avoid_: delete time, expiry date, duration
 The server removes an item instance from its box because its end time has passed. No player asked for it.
 _Avoid_: vanish (that is a ground item), destroy (that is a request), time out
 
+**KQ item**:
+An item a character may hold only on a Kingdom Quest map. The server removes it from inventory and equipment when its holder enters any other map. No player asked for it, and it has no end time.
+_Avoid_: quest item, event item, destroy or expire (for its removal)
+
 **Soul stone**:
 A healing charge a character buys from an NPC and spends for HP or SP. A character has a number of each kind; they are not item instances and lie in no box.
 _Avoid_: stone (alone), potion (for a soul stone)
