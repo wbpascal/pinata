@@ -2,6 +2,7 @@ defmodule Persistence.Supervisor do
   @moduledoc """
   Root supervisor of `Persistence`. It starts the repo chosen by `database.url`, then the migration step
   (`Persistence.Migrations`), which ends the start of the node when PostgreSQL has pending migrations.
+  Before the repo it passes the setting `game_log.enabled` to `Persistence.GameLog`.
   """
 
   use Supervisor
@@ -10,6 +11,7 @@ defmodule Persistence.Supervisor do
   def start_link(settings) do
     case Persistence.Repo.configure(settings.database.url) do
       {:ok, repo} ->
+        :ok = Persistence.GameLog.configure(settings.game_log.enabled)
         Supervisor.start_link(__MODULE__, repo, name: __MODULE__)
 
       {:error, message} ->

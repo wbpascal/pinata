@@ -34,6 +34,9 @@ sequenceDiagram
     end
 ```
 
+`load_character/3` writes the game log row `world_entered` in its transaction ([`persistence.md`](../persistence.md),
+"Game log"); a refused entry after it leaves the row without a `world_left` row.
+
 ## First burst: `Zone.MapEntry.login/1`
 
 | Step | Packets | Kind | Milestone |

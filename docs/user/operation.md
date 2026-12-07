@@ -150,6 +150,76 @@ The Zone node saves a character's map, position, HP and SP:
 
 A crashed map process disconnects its players without a save: what happened since their last save (at most 10 minutes) is lost. A second login of an account waits until the first session has ended and its character is saved, 5 s at most; after that it is refused with an `error` line (see "Server log").
 
+## Game log
+
+The game log records the actions that change stored state, one row per action, in the database table `game_log` (see `GLOSSARY.md`). Each row is written in the same database transaction as its action: an action that failed has no row, and an action whose row cannot be written fails as on any database failure (an `error` line `Persistence: the database failed in …`). The setting `game_log.enabled` (see [`settings.md`](settings.md)) switches the writing off; rows already written stay. There is no viewer: read the table with SQL, on SQLite with `sqlite3 data/pinata.db`, on PostgreSQL with `psql`.
+
+The table layout is a documented interface: a change to it gets a changelog line.
+
+| Column | Type | What |
+|---|---|---|
+| `id` | integer | the row number, rising in the order the rows were written |
+| `logged_at` | date and time | the time of the action, UTC, in whole seconds; on SQLite text of the form `2026-12-07T19:29:22Z` |
+| `type` | text | the event type (table below) |
+| `account_id` | integer | the account that acted |
+| `character_id` | integer | the character that acted |
+| `actor_account_id` | integer | the account of a GM who acted on someone else's character (not written yet) |
+| `map` | text | the map of the action |
+| `item_key` | integer | the key of the item (not written yet) |
+| `item_id` | integer | the item type (not written yet) |
+| `count` | integer | the number of items (not written yet) |
+| `cen_delta` | integer | the change of the character's money (not written yet) |
+| `cen_after` | integer | the character's money after the action (not written yet) |
+| `other_character_id` | integer | the other character of a trade or a gift (not written yet) |
+| `details` | JSON | what else belongs to the event; `jsonb` on PostgreSQL, JSON text on SQLite |
+
+A column that does not apply to an event type is null. Two indexes serve the usual questions: `(character_id, id)` and `(item_key, id)`. The table has no foreign keys: the rows of a deleted character stay.
+
+| Type | Written when | Columns |
+|---|---|---|
+| `character_created` | a character is created | `account_id`, `character_id`, `details` `{"slot": n}` |
+| `character_deleted` | a character is deleted | `account_id`, `character_id` (the deleted id), `details` `{"slot": n}` |
+| `world_entered` | a character enters the world from character select | `account_id`, `character_id`, `map` (the stored map it enters) |
+| `world_left` | a character leaves the world: back to character select, quit, a lost connection, a second login, a stop of the server | `account_id`, `character_id`, `map` (the saved map), `details` `{"play_minutes": n}` |
+
+Later versions add types (items, money, trades). Never logged: chat, map changes, emotes and refused requests; refusals are in the server log. A `world_entered` row has no `world_left` row when the entry fails after the character was loaded, when the map process or the node crashes, and when the client never arrives on the new map after a map change to another node.
+
+Example queries. Everything of one character:
+
+```sql
+SELECT id, logged_at, type, map, details FROM game_log WHERE character_id = 42 ORDER BY id
+```
+
+Everything that happened to one item:
+
+```sql
+SELECT id, logged_at, type, character_id, count, details FROM game_log WHERE item_key = 1234 ORDER BY id
+```
+
+Everything of one day (UTC):
+
+```sql
+SELECT id, logged_at, type, character_id FROM game_log WHERE logged_at >= '2026-12-01T00:00:00Z' AND logged_at < '2026-12-02T00:00:00Z' ORDER BY id
+```
+
+### Growth and deleting old rows
+
+An estimate, not measured: about 250 bytes per row with its indexes, and one event per active player every 5 s once combat and items exist. This version writes far fewer rows: four per character at most per session.
+
+| Active players | Rows per day | Size per day | Size per 30 days |
+|---|---|---|---|
+| 10 | 173,000 | 43 MB | 1.3 GB |
+| 100 | 1.7 million | 430 MB | 13 GB |
+| 1,000 | 17 million | 4.3 GB | 130 GB |
+
+The server never deletes rows and has no retention setting. Delete the rows older than a date with:
+
+```sql
+DELETE FROM game_log WHERE logged_at < '2026-06-01T00:00:00Z'
+```
+
+A public server must schedule this statement (for example a daily cron job); otherwise the table grows until the disk is full. On SQLite the file does not shrink after a delete; the freed space is reused.
+
 ## Client data check
 
 Always on, with no setting. On `0x1801` the client sends a checksum of each of 49 of its tables (`ItemInfo.shn`, `MapViewInfo.shn`, ...; the list is in the technical documentation, `flows/enter-world.md`). A node with the Zone part hashes its own copies at start. A client whose copy of one of them differs is refused and sees "The client has been illegally manipulated…"; the server writes one `warning` line with the table and both hashes. So a changed table must be shipped to the clients, and the Zone nodes must be started again, since they hash the tables only at start.

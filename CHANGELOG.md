@@ -4,6 +4,14 @@
 
 A character has an inventory: items can be moved, split, stacked, sorted, worn, dropped, picked up and used, and an item with an end time expires. Merchants sell and buy for cen, with a buy-back list and soul stones, and the storage keeper opens the account storage. Every action that changes an item or cen is written to a game log in the database. Maps have no mobs yet, and stats and skills do not work.
 
+### New
+
+- The game log: creating and deleting a character and entering and leaving the world each write a row to the database table `game_log`, in the transaction of the action; `docs/user/operation.md`, "Game log", documents the columns, the event types and example queries. The setting `game_log.enabled` (default `true`) switches it off (#182).
+
+### Moving from the previous version
+
+- One migration creates the table `game_log`. SQLite: nothing to do. PostgreSQL: run `bin/pinata eval "Persistence.Release.migrate()"` before the nodes start. The server never deletes game log rows: a public server schedules the `DELETE` statement of `docs/user/operation.md`, "Game log" (#182).
+
 ## 0.2.0 – Enter the world (2026-11-27)
 
 A character enters the world: the client loads the map, walks and runs, takes gates and town portals to other maps, sees other players and the standing NPCs, and chats (normal, shout, whisper). Logging out, a lost connection and a second login of the account save the character, and a character can be renamed on the character list. Maps have no mobs yet, and items and skills do not work.

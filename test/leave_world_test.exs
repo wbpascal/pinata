@@ -440,11 +440,14 @@ defmodule LeaveWorldTest do
   end
 
   test "0x0C18 {0} closes the Zone connection and saves", %{cid: cid} do
+    Persistence.Repo.active().query!("DELETE FROM game_log")
     {wm, zone, _wm_handle, _handle} = checked_entry(cid)
     wm = wm |> wm_burst() |> send!(<<0x18, 0x0C, 0>>)
     closed!(wm)
     closed!(zone)
     wait_until(fn -> saved?(cid) end)
+    types = "SELECT type FROM game_log WHERE character_id = #{cid} ORDER BY id"
+    wait_until(fn -> Persistence.Repo.active().query!(types).rows == [["world_entered"], ["world_left"]] end)
   end
 
   test "a closed Zone socket saves and the session stays open", %{cid: cid} do

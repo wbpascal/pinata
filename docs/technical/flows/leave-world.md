@@ -66,7 +66,8 @@ connection writes `connection closed: listener stopped` and runs the leave path 
 - **What is saved.** `login_map`, `login_x`, `login_y`, `hp`, `sp` from the player on the map, and `kq_date` (the
   time of the save, as the original's `p_Char_SaveLocation`; the character list shows it). A leave also adds the
   whole minutes since the accepted map entry to `play_minutes` and sets `logout_at`. One `update_all` of these
-  columns ([`persistence.md`](../persistence.md), "Save").
+  columns ([`persistence.md`](../persistence.md), "Save"). The save of a leave also writes the game log row
+  `world_left` in the same transaction; the auto-save writes none.
 - **Auto-save.** From `0x1803` on, the Zone connection saves its player every 10 minutes (a real timer,
   `Process.send_after/3`, re-armed at each save). It reads the player from the map instance (`player/2`) and saves
   without play minutes and logout time.

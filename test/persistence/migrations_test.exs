@@ -80,6 +80,38 @@ defmodule Persistence.MigrationsTest do
       assert :ok = Application.start(:pinata)
       assert {:ok, [%{name: "Oldie"}]} = Persistence.list_characters(0, 7)
       assert {:ok, %{name: "Oldie", login_map: "Rou", admin_level: 0}} = Persistence.load_character(0, 7, 1)
+      assert %{rows: [["world_entered"]]} = game_log_types()
+    end
+  end
+
+  test "a database of version 0.2.0 upgrades", %{tmp_dir: tmp_dir, url: url} do
+    if String.starts_with?(url, "sqlite:") do
+      db_url = "sqlite:" <> Path.join(tmp_dir, "v0_2_0.db")
+      System.put_env("DATABASE_URL", db_url)
+      {:ok, repo} = Persistence.Repo.configure(db_url)
+      migrations = Application.app_dir(:pinata, "priv/repo/migrations")
+
+      {:ok, _, _} =
+        Ecto.Migrator.with_repo(repo, fn repo ->
+          # the last migration that version 0.2.0 contains
+          Ecto.Migrator.run(repo, migrations, :up, to: 20_261_126_000_000)
+
+          repo.query!("""
+          INSERT INTO accounts (id, name, name_key, password_hash, password_salt, password_iterations)
+          VALUES (7, 'Old', 'old', x'00', x'00', 1)
+          """)
+
+          repo.query!("""
+          INSERT INTO characters (id, world_id, account_id, slot, name, name_key, login_map, race, class, gender,
+                                  hair, hair_color, face, kq_date, tutorial_state)
+          VALUES (1, 0, 7, 0, 'Oldie', 'oldie', 'Rou', 0, 1, 0, 0, 0, 0, '2026-11-21T00:00:00Z', 0)
+          """)
+        end)
+
+      unload_migrations()
+      assert :ok = Application.start(:pinata)
+      assert {:ok, %{name: "Oldie", login_map: "Rou", admin_level: 0}} = Persistence.load_character(0, 7, 1)
+      assert %{rows: [["world_entered"]]} = game_log_types()
     end
   end
 
@@ -95,9 +127,11 @@ defmodule Persistence.MigrationsTest do
 
     for module <-
           [Migrations.CreateAccounts, Migrations.CreateCharacters] ++
-            [Migrations.AddCharacterPlayTime, Migrations.AddCharacterAdminLevel] do
+            [Migrations.AddCharacterPlayTime, Migrations.AddCharacterAdminLevel, Migrations.CreateGameLog] do
       :code.purge(module)
       :code.delete(module)
     end
   end
+
+  defp game_log_types, do: Persistence.Repo.active().query!("SELECT type FROM game_log WHERE character_id = 1")
 end

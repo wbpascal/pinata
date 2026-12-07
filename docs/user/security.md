@@ -48,6 +48,7 @@ With `telemetry.otlp_enabled` the node opens outbound connections to the OTLP en
 
 - Run it as a user of its own without administrator rights.
 - Move to each new version; `CHANGELOG.md` names the fixes.
+- **Schedule the deletion of old game log rows** on a public server: the server never deletes them, and the table grows until the disk is full (see [`operation.md`](operation.md), "Game log").
 
 ## Limits of the client protocol
 

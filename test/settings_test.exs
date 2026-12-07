@@ -33,8 +33,16 @@ defmodule SettingsTest do
              connection: %{max_packets_per_second: 100, max_unsent_bytes: 1_048_576},
              log: %{level: :info},
              telemetry: %{otlp_enabled: false, trace_ratio: 0.01},
-             data: %{strict_references: true}
+             data: %{strict_references: true},
+             game_log: %{enabled: true}
            }
+  end
+
+  test "game_log.enabled", %{tmp_dir: tmp_dir} do
+    multi = %{"PINATA_PARTS" => "login", "DATABASE_URL" => "postgres://u:p@h/d"}
+    assert {:ok, %{game_log: %{enabled: true}}} = Settings.load(multi)
+    assert {:ok, %{game_log: %{enabled: false}}} = load(tmp_dir, "[game_log]\nenabled = false\n")
+    assert {:error, [<<"game_log.enabled: ", _::binary>>]} = load(tmp_dir, "[game_log]\nenabled = \"no\"\n")
   end
 
   test "log.level takes the four names", %{tmp_dir: tmp_dir} do

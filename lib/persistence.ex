@@ -10,6 +10,7 @@ defmodule Persistence do
   alias Persistence.Account
   alias Persistence.Character
   alias Persistence.Equipment
+  alias Persistence.GameLog
   alias Persistence.Item
   alias Persistence.Password
   alias Persistence.Repo
@@ -142,31 +143,42 @@ defmodule Persistence do
     end)
   end
 
-  @doc "The character of the map login (Zone): its stored state and its equipment (`Persistence.Equipment`)."
+  @doc """
+  The character of the entry into the world (Zone): its stored state and its equipment (`Persistence.Equipment`).
+  The entry calls it once; a map change does not. It writes the game log row `world_entered` in its transaction.
+  """
   @spec load_character(non_neg_integer(), pos_integer(), pos_integer()) ::
           {:ok, loaded_character()} | {:error, :not_found | :database}
   def load_character(world_id, account_id, id) do
     repo = Repo.active()
+    now = DateTime.from_unix!(Clock.system_time(:second))
 
     transact(repo, "load_character", fn ->
       query = from(c in Character, where: c.world_id == ^world_id and c.account_id == ^account_id and c.id == ^id)
 
       case repo.one(query) do
-        nil ->
-          {:error, :not_found}
-
-        character ->
-          equipment =
-            from(i in Item, where: i.character_id == ^id and i.storage == @equipped, order_by: i.slot)
-            |> repo.all()
-            |> Equipment.new()
-
-          {:ok, character |> Map.take(@loaded_keys) |> Map.put(:equipment, equipment)}
+        nil -> {:error, :not_found}
+        character -> loaded(repo, character, now)
       end
     end)
   end
 
-  @doc "Creates a character with its starting items, skills and shortcuts in one transaction."
+  defp loaded(repo, character, now) do
+    equipment =
+      from(i in Item, where: i.character_id == ^character.id and i.storage == @equipped, order_by: i.slot)
+      |> repo.all()
+      |> Equipment.new()
+
+    entered = %{account_id: character.account_id, character_id: character.id, map: character.login_map}
+
+    with :ok <- GameLog.write(repo, :world_entered, now, entered),
+         do: {:ok, character |> Map.take(@loaded_keys) |> Map.put(:equipment, equipment)}
+  end
+
+  @doc """
+  Creates a character with its starting items, skills and shortcuts in one transaction, with the game log row
+  `character_created`.
+  """
   @spec create_character(new_character()) :: {:ok, character()} | {:error, :slot_in_use | :name_taken | :database}
   def create_character(attrs) do
     repo = Repo.active()
@@ -178,6 +190,7 @@ defmodule Persistence do
         kq_map: "",
         kq_x: 0,
         kq_y: 0,
+        # kq_date is also the logged_at of the game log row.
         kq_date: DateTime.from_unix!(Clock.system_time(:second)),
         tutorial_step: 0
       })
@@ -232,7 +245,10 @@ defmodule Persistence do
           for %{storage: @equipped} = i <- related.items, do: %{slot: i.slot, item_id: i.item_id, upgrade: 0}
         )
 
-      {:ok, character |> Map.take(@character_keys) |> Map.put(:equipment, equipment)}
+      created = %{account_id: character.account_id, character_id: id, details: %{"slot" => character.slot}}
+
+      with :ok <- GameLog.write(repo, :character_created, character.kq_date, created),
+           do: {:ok, character |> Map.take(@character_keys) |> Map.put(:equipment, equipment)}
     else
       {:error, :database}
     end
@@ -247,24 +263,37 @@ defmodule Persistence do
 
   @doc """
   Deletes the character in a slot of an account and world, with its items, skills and shortcuts (the foreign keys
-  cascade), in one transaction (D02-B4 fixed). `:guild_master` is for the guild milestone; nothing returns it yet.
+  cascade), in one transaction (D02-B4 fixed), with the game log row `character_deleted`. `:guild_master` is for the
+  guild milestone; nothing returns it yet.
   """
   @spec delete_character(non_neg_integer(), pos_integer(), non_neg_integer()) ::
           :ok | {:error, :not_found | :guild_master | :database}
   def delete_character(world_id, account_id, slot) do
     repo = Repo.active()
+    now = DateTime.from_unix!(Clock.system_time(:second))
 
     result =
       transact(repo, "delete_character", fn ->
-        query = from(c in Character, where: c.world_id == ^world_id and c.account_id == ^account_id and c.slot == ^slot)
+        query =
+          from(c in Character,
+            where: c.world_id == ^world_id and c.account_id == ^account_id and c.slot == ^slot,
+            select: c.id
+          )
 
-        case repo.delete_all(query) do
-          {1, _} -> {:ok, :deleted}
-          {0, _} -> {:error, :not_found}
+        case repo.one(query) do
+          nil -> {:error, :not_found}
+          id -> delete_by_id(repo, id, %{account_id: account_id, character_id: id, details: %{"slot" => slot}}, now)
         end
       end)
 
     with {:ok, :deleted} <- result, do: :ok
+  end
+
+  defp delete_by_id(repo, id, logged, now) do
+    case repo.delete_all(from(c in Character, where: c.id == ^id)) do
+      {1, _} -> with :ok <- GameLog.write(repo, :character_deleted, now, logged), do: {:ok, :deleted}
+      {0, _} -> {:error, :not_found}
+    end
   end
 
   @doc "Sets the tutorial state of the character in a slot from 0 to 2 (skipped)."
@@ -288,6 +317,8 @@ defmodule Persistence do
     with {:ok, :skipped} <- result, do: :ok
   end
 
+  @type save_kind :: :auto | {:leave, non_neg_integer()} | {:map_change, non_neg_integer()}
+
   @type saved_character :: %{
           map: String.t(),
           x: non_neg_integer(),
@@ -298,10 +329,11 @@ defmodule Persistence do
 
   @doc """
   Saves the map, position, HP and SP of a character in the world (Zone) and sets its KQ date (`kq_date`, the
-  last save time the character list shows) to now. A leave (`{:leave, minutes}`) also adds the
-  play minutes and sets the logout time; an auto-save (`:auto`) does not. Other columns are not touched.
+  last save time the character list shows) to now. A leave (`{:leave, minutes}`) and the save of a map change that
+  reconnects (`{:map_change, minutes}`) also add the play minutes and set the logout time; an auto-save (`:auto`)
+  does not. Only the leave writes a game log row (`world_left`). Other columns are not touched.
   """
-  @spec save_character(non_neg_integer(), pos_integer(), saved_character(), :auto | {:leave, non_neg_integer()}) ::
+  @spec save_character(non_neg_integer(), pos_integer(), saved_character(), save_kind()) ::
           :ok | {:error, :not_found | :database}
   def save_character(world_id, id, saved, kind) do
     repo = Repo.active()
@@ -313,17 +345,38 @@ defmodule Persistence do
       case kind do
         :auto -> [set: set]
         {:leave, minutes} -> [set: [logout_at: now] ++ set, inc: [play_minutes: minutes]]
+        {:map_change, minutes} -> [set: [logout_at: now] ++ set, inc: [play_minutes: minutes]]
       end
 
     result =
       transact(repo, "save_character", fn ->
-        case repo.update_all(from(c in Character, where: c.world_id == ^world_id and c.id == ^id), changes) do
-          {1, _} -> {:ok, :saved}
+        query = from(c in Character, where: c.world_id == ^world_id and c.id == ^id)
+
+        case repo.update_all(query, changes) do
+          {1, _} -> saved(repo, query, kind, saved.map, now)
           {0, _} -> {:error, :not_found}
         end
       end)
 
     with {:ok, :saved} <- result, do: :ok
+  end
+
+  defp saved(_repo, _query, :auto, _map, _now), do: {:ok, :saved}
+  defp saved(_repo, _query, {:map_change, _minutes}, _map, _now), do: {:ok, :saved}
+
+  defp saved(repo, query, {:leave, minutes}, map, now) do
+    if GameLog.enabled?(), do: left(repo, query, minutes, map, now), else: {:ok, :saved}
+  end
+
+  defp left(repo, query, minutes, map, now) do
+    case repo.one(select(query, [c], {c.id, c.account_id})) do
+      nil ->
+        {:error, :not_found}
+
+      {id, account_id} ->
+        left = %{account_id: account_id, character_id: id, map: map, details: %{"play_minutes" => minutes}}
+        with :ok <- GameLog.write(repo, :world_left, now, left), do: {:ok, :saved}
+    end
   end
 
   @doc """

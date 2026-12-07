@@ -85,6 +85,6 @@ Built like the list record ([`character-list.md`](character-list.md)) with two d
 
 ## Differences from the original
 
-- The character server and the game log are not involved; the checks of both run in one process.
+- The character server and the original's game log server are not involved; the checks of both run in one process. `create_character/1` writes the game log row `character_created` in its transaction ([`persistence.md`](../persistence.md), "Game log").
 - The highest level for class 26 is read from the database, not from a copy of the avatar list of the session.
 - `0x1402`, `0x1403`, `0x1405` and `0x140D` (server links) are not sent.
