@@ -39,7 +39,7 @@ The order in which the Elixir server is built. Terms (Milestone, Capture checkpo
 |---|---|---|---|---|
 | 1 | fixed | Login to character select: login, world select, character list / create / delete | login-logout, login-errors, create-char, 37, 37b | – |
 | 2 | fixed | Enter the world: map entry, walking, portals, sight of other players, NPCs standing, normal / shout / whisper chat, logout, session loss, character rename | login-logout, idle_in_world, walk-run-portals, 14, 37b, 38, 52, 45 | none (scenario 54 is not recorded; its milestone 2 steps 1, 2 and 6 go on the manual real-client check) |
-| 3 | fixed | Items and NPC economy: inventory, equip, drop / pick-up, use, NPC menus, shop, buy-back, soul stones, storage | 21 (b, c, d), 46, buy-equip-storage-sell | 53 |
+| 3 | fixed | Items and NPC economy: inventory, equip, drop / pick-up, use, NPC menus, shop, buy-back, soul stones, storage | 21 (b, c, d), 46, buy-equip-storage-sell, 53 (with 55) | – |
 | 4 | fixed | Combat: mobs, spawns, attack, exp, level-up, drops, death / revive, skills, abstates, stat points. Includes the real-client check at levels 151 and 255 | travel-attack-die-revive, 24 | 39, 51 |
 | 5 | provisional | Quests, class change, upgrades | – | 23, 22 |
 | 6 | provisional | Social: party, friends, titles, trade, booth, block list, options, megaphone | – | 15, 17, 20, 36 |
@@ -49,7 +49,7 @@ The order in which the Elixir server is built. Terms (Milestone, Capture checkpo
 | 10 | provisional | Kingdom Quest and instance dungeons | – | 30, 31 |
 | 11 | provisional | Long tail: mini-house, wedding, dice / gamble / cards, gathering / production, holy promise, prison, guild tournament | – | 28, 29, 35, 40, 44, 33 |
 
-Scenarios 45, 46 and 52 are validated in `protocol/capture-validation.md` (§27, §26, §28).
+Scenarios 45, 46, 52, 53 and 55 are validated in `protocol/capture-validation.md` (§27, §26, §28, §29 to §31).
 
 The rename item "Name Change (Premium)" stores a rename right that resets relations; milestone 3 clears nothing, because
 no relation exists yet. The milestone that builds a relation adds its clear to the rename: friends and block list
