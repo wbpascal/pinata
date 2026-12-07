@@ -4,16 +4,32 @@ defmodule Replay.Masks do
 
   A mask `{module, path, reason}` excludes a field from the byte comparison. A handle `{module, path, namespace,
   reason}` is a field whose value the server picks anew in each run; the harness maps the captured value to the
-  received one. A path is a field name or a list of names through nested structs and arrays. Every entry needs a
-  reason. Ranges are whole bytes, a `bits` field masks its whole byte.
+  received one. A field path is a field name or a list of names through nested structs and arrays. Every entry needs
+  a reason. Ranges are whole bytes, a `bits` field masks its whole byte.
+
+  A mask path is a field path or one of three forms: `{:bits, field_path, mask}` excludes only the bits set in `mask`
+  of a one-byte field, `{:last, n}` the last `n` bytes of the payload, `{:from, fun}` everything from the offset
+  `fun.(payload)` to the end. A handle path is always a field path.
 
   The handle namespace `:object` is bound per map (the map of a connection comes from `map_names/0`); `0xFFFF` in
-  a 2-byte `:object` field means "no object" and passes unmapped. Every other namespace is global.
+  a 2-byte `:object` field means "no object" and passes unmapped. Every other namespace is global. Ground items and
+  the player or mob that dropped one are object handles. Item keys have no entry: no client packet carries one, the
+  item packets hold `{itemid, attr}` only. The buy-back handle of 0x305C has none either: it counts from 0 in sale
+  order and is compared exactly.
+
+  Masks and handles of packets that `lib/proto/` does not define yet sit on the stand-ins of `Replay.Unbuilt`.
   """
 
-  @type path :: atom() | [atom()]
+  import Bitwise
+
+  @type field_path :: atom() | [atom()]
+  @type path ::
+          field_path()
+          | {:bits, field_path(), 1..255}
+          | {:last, pos_integer()}
+          | {:from, (binary() -> non_neg_integer())}
   @type mask :: {module(), path(), reason :: String.t()}
-  @type handle :: {module(), path(), namespace :: atom(), reason :: String.t()}
+  @type handle :: {module(), field_path(), namespace :: atom(), reason :: String.t()}
 
   # The other entries of ADR 0008 (uninitialised memory with its bug id) are added by the
   # issue that defines each packet; the 0x0C0C and 0x1003 addresses and the 0x0C14 and 0x1110 entries are masks.
@@ -69,7 +85,17 @@ defmodule Replay.Masks do
            "uninitialised memory (P02-B29): the original leaves bits 2 to 7 of the flag as its shared buffer held them, the rebuild sends 0; the mask covers the whole byte, so the GM colour bit is not compared"},
           {Proto.Packets.ActWhispersuccessAck, :item_link_count,
            "uninitialised memory (W04-B4): the original never writes the count of the empty-whisper echo, the rebuild sends 0; the mask covers the count of every 0x200F, which test/whisper_test.exs checks instead"}
-        ]
+        ] ++ item_masks()
+
+  defp item_masks,
+    do: [
+      {Proto.Packets.CharClientItemCmd, {:bits, :flag, 0xFE},
+       "uninitialised memory (no bug id; Z12 §6, capture-validation batch 1): the original writes only bit 0 of the flag, bits 1 to 7 keep the shared send buffer; the rebuild sends 0"},
+      {Replay.Unbuilt.ItemSellItemInsertCmd, {:from, &Replay.Items.sell_tail/1},
+       "uninitialised memory (P02-B16): the original sends a fixed 105 bytes, the bytes behind the item's attribute keep the shared send buffer; the rebuild sends 0"},
+      {Replay.Unbuilt.MenuOpenstorageCmd, {:last, 1},
+       "uninitialised memory (P02-B17): the original adds one unwritten byte behind the items of a storage page; the rebuild sends 0"}
+    ]
 
   defp card_collection_masks do
     for mod <- [
@@ -89,8 +115,9 @@ defmodule Replay.Masks do
     end
   end
 
-  # Handles (identifiers, item keys) are added by the issue that defines each packet; the login token, the world key
-  # (0x0C0C / 0x0C0F) and the 0x0C14 session handle are handles.
+  # Handles (identifiers, object handles) are added by the issue that defines each packet; the login token, the world
+  # key (0x0C0C / 0x0C0F) and the 0x0C14 session handle are handles. Item keys have no entry (no client packet carries
+  # one), the buy-back handle of 0x305C neither (it counts from 0 in sale order and is compared exactly).
   @doc "Handles that apply to every replay."
   @spec handles() :: [handle()]
   def handles,
@@ -115,7 +142,21 @@ defmodule Replay.Masks do
         {Proto.Packets.ActNpcclickCmd, :npc_handle, :object,
          "object handle: the client sends back a handle it was shown"},
         {Proto.Packets.MenuServermenuReq, :npc_handle, :object, "object handle: the NPC the menu belongs to"}
-      ] ++ brief_handles() ++ sight_handles()
+      ] ++ brief_handles() ++ sight_handles() ++ ground_item_handles()
+
+  defp ground_item_handles,
+    do: [
+      {Replay.Unbuilt.BriefinfoDropeditemCmd, :handle, :object,
+       "object handle: the map instance gives a ground item the next free handle"},
+      {Replay.Unbuilt.BriefinfoDropeditemCmd, :drop_mob_handle, :object,
+       "object handle: the player or mob that dropped the item"},
+      {Replay.Unbuilt.BriefinfoItemonfieldCmd, [:items, :handle], :object,
+       "object handle: the ground items in sight at map entry"},
+      {Replay.Unbuilt.BriefinfoItemonfieldCmd, [:items, :drop_mob_handle], :object,
+       "object handle: the player or mob that dropped the item"},
+      {Replay.Unbuilt.ItemPickReq, :handle, :object,
+       "object handle: the client sends back the handle of a ground item it was shown"}
+    ]
 
   defp sight_handles,
     do: [
@@ -154,10 +195,13 @@ defmodule Replay.Masks do
   end
 
   @doc "The server packets whose field is the map name a connection is on."
-  @spec map_names() :: [{module(), path()}]
+  @spec map_names() :: [{module(), field_path()}]
   def map_names, do: [{Proto.Packets.CharClientBaseCmd, :map}]
 
-  @doc "Raises `ArgumentError` for an empty reason or a first path element that is not a field of the packet."
+  @doc """
+  Raises `ArgumentError` for an empty reason, a malformed path or a first path element that is not a field of the
+  packet; a handle path must be a field path.
+  """
   @spec validate!([mask() | handle()]) :: :ok
   def validate!(entries) do
     Enum.each(entries, fn entry ->
@@ -166,16 +210,60 @@ defmodule Replay.Masks do
       if not (is_binary(reason) and reason != ""),
         do: raise(ArgumentError, "mask or handle #{inspect(mod)} #{inspect(path)} needs a reason")
 
-      [name | _] = List.wrap(path)
+      if tuple_size(entry) == 4 and is_tuple(path),
+        do: raise(ArgumentError, "#{inspect(mod)} #{inspect(path)}: a handle path is a field path")
 
-      if not List.keymember?(mod.__packet__().layout, name, 0),
-        do: raise(ArgumentError, "#{inspect(mod)} has no field #{inspect(name)}")
+      check_path!(mod, path)
     end)
   end
 
+  defp check_path!(mod, {:bits, path, mask}) when is_integer(mask) and mask in 1..255 and not is_tuple(path),
+    do: check_path!(mod, path)
+
+  defp check_path!(_mod, {:last, n}) when is_integer(n) and n > 0, do: :ok
+  defp check_path!(_mod, {:from, fun}) when is_function(fun, 1), do: :ok
+
+  defp check_path!(mod, path) when is_atom(path) or (is_list(path) and path != []) do
+    [name | _] = List.wrap(path)
+
+    if not List.keymember?(mod.__packet__().layout, name, 0),
+      do: raise(ArgumentError, "#{inspect(mod)} has no field #{inspect(name)}")
+
+    :ok
+  end
+
+  defp check_path!(mod, path), do: raise(ArgumentError, "#{inspect(mod)}: malformed path #{inspect(path)}")
+
   @doc "The `{offset, size}` byte ranges of a path in a payload (several for a path through an array)."
   @spec ranges(module(), path(), binary()) :: [{non_neg_integer(), non_neg_integer()}]
+  def ranges(_mod, {:last, n}, payload), do: [{max(byte_size(payload) - n, 0), min(n, byte_size(payload))}]
+
+  def ranges(_mod, {:from, fun}, payload) do
+    off = min(fun.(payload), byte_size(payload))
+    [{off, byte_size(payload) - off}]
+  end
+
+  def ranges(mod, {:bits, path, _mask}, payload), do: ranges(mod, path, payload)
   def ranges(mod, path, payload), do: walk(mod, List.wrap(path), payload, 0)
+
+  @doc "The payload with the bytes (or, for `{:bits, path, mask}`, the bits) of the path set to 0."
+  @spec zero(module(), path(), binary()) :: binary()
+  def zero(mod, {:bits, _path, mask} = path, payload) do
+    for {off, size} <- ranges(mod, path, payload), reduce: payload do
+      acc ->
+        if size != 1, do: raise(ArgumentError, "#{inspect(mod)} #{inspect(path)}: bits need a one-byte field")
+        <<pre::binary-size(^off), byte, post::binary>> = acc
+        <<pre::binary, band(byte, bxor(mask, 0xFF)), post::binary>>
+    end
+  end
+
+  def zero(mod, path, payload) do
+    for {off, size} <- ranges(mod, path, payload), reduce: payload do
+      acc ->
+        <<pre::binary-size(^off), _::binary-size(^size), post::binary>> = acc
+        pre <> :binary.copy(<<0>>, size) <> post
+    end
+  end
 
   defp walk(mod, [name | rest], payload, base) do
     {^name, off, size, sub} =

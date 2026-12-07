@@ -38,7 +38,12 @@ defmodule Replay do
   trip after each, until the packet is there or the clock ran `late_ms` ahead (tick-driven packets whose ticks the
   original ran a little later than the capture's line). After every client packet of a Zone
   connection (except a client `0x0804`) the harness runs a heartbeat round trip; the server packets it reads are
-  buffered and compared at their own transcript lines.
+  buffered and compared at their own transcript lines. After the built packet of an `:instead` deferral (on any
+  connection kind) the harness runs a strict heartbeat round trip and drops the server packets it reads: the
+  replacement's own answers are not compared.
+
+  `unsent/3` and `assert_sent/3` check that no client packet of an opcode list is taken out or replaced by a
+  deferral.
   """
 
   alias Replay.Failure
@@ -148,6 +153,47 @@ defmodule Replay do
     end
   end
 
+  @doc """
+  The indices of the client packets with one of `opcodes` that are not sent as captured: a deferral takes them out
+  (`:unsent`, a `:mobs` exclusion) or replaces them (`:instead`). Options as for `run/2`: `deferrals:` (default `[]`),
+  `stop:` (default `:end`), `map_names:` (default `[]`). Packets behind the stop point or a replay cut are not counted.
+  """
+  @spec unsent(Transcript.t(), [0..0xFFFF], keyword()) :: [pos_integer()]
+  def unsent(%Transcript{} = transcript, opcodes, opts) do
+    opts = Keyword.validate!(opts, deferrals: [], stop: :end, map_names: [])
+    played = Enum.filter(transcript.packets, &played?(&1, opts[:stop], transcript.start))
+    deferrals = Replay.Deferrals.global() ++ opts[:deferrals]
+    :ok = Replay.Deferrals.validate!(deferrals, transcript.packets)
+    kept = Replay.Deferrals.apply(played, deferrals, Masks.map_names() ++ opts[:map_names])
+    sent = for p <- kept, p.dir == :client, not Map.get(p, :instead, false), into: MapSet.new(), do: p.index
+
+    for p <- played,
+        p.dir == :client,
+        p.opcode in opcodes,
+        not MapSet.member?(sent, p.index),
+        do: p.index
+  end
+
+  @doc "Fails the test when `unsent/3` is not empty; the message lists each index with its opcode."
+  @spec assert_sent(Transcript.t(), [0..0xFFFF], keyword()) :: :ok
+  def assert_sent(%Transcript{} = transcript, opcodes, opts) do
+    case unsent(transcript, opcodes, opts) do
+      [] ->
+        :ok
+
+      indices ->
+        opcode = Map.new(transcript.packets, &{&1.index, &1.opcode})
+
+        lines =
+          for index <- indices, do: "#{index} #{opcode_text(Map.fetch!(opcode, index))}"
+
+        ExUnit.Assertions.flunk(
+          Enum.join(["client packets of #{transcript.capture} that a deferral leaves out or replaces:" | lines], "
+")
+        )
+    end
+  end
+
   # -- walking the packets
 
   defp walk([], state, _ctx), do: {:ok, state}
@@ -171,6 +217,14 @@ defmodule Replay do
   # A heartbeat round trip: the server has handled the packet before the clock moves on. Automatic after every client
   # packet of a Zone connection; `sync_after:` asks for it elsewhere, where the server sends nothing and the replay
   # leaves out the answer of a later issue.
+  # The answers of an :instead packet are read and dropped; bodies buffered earlier stay.
+  defp round_trip_if_due(state, %{dir: :client, instead: true} = packet, ctx) do
+    kept = Map.get(state.pending, packet.conn, [])
+
+    with {:ok, state} <- round_trip(state, packet, ctx, true),
+         do: {:ok, %{state | pending: Map.put(state.pending, packet.conn, kept)}}
+  end
+
   defp round_trip_if_due(state, %{dir: :client} = packet, ctx) do
     asked? = packet.index in ctx.sync_after
     zone? = String.starts_with?(packet.conn, "zone#") and packet.opcode != 0x0804
@@ -331,6 +385,12 @@ defmodule Replay do
 
   defp step(%{dir: :server} = packet, state, ctx) do
     with {:ok, state} <- late(packet, state, ctx, 0), do: received(packet, state, ctx)
+  end
+
+  # an :instead packet is sent as built, without the handle rewrite
+  defp step(%{dir: :client, instead: true} = packet, state, ctx) do
+    with {:ok, client} <- send_or_missing(Map.fetch!(state.clients, packet.conn), packet, packet.payload, ctx),
+         do: {:ok, put_client(state, packet.conn, client)}
   end
 
   defp step(%{dir: :client} = packet, state, ctx) do
@@ -536,10 +596,7 @@ defmodule Replay do
 
   defp zero(payload, entries) do
     for {mod, path} <- entries, reduce: payload do
-      acc ->
-        for {off, size} <- Masks.ranges(mod, path, acc), reduce: acc do
-          acc -> replace(acc, off, size, :binary.copy(<<0>>, size))
-        end
+      acc -> Masks.zero(mod, path, acc)
     end
   end
 
