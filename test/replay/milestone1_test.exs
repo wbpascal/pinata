@@ -1,6 +1,7 @@
 defmodule Replay.Milestone1Test do
   # The harness swaps the global clock source, so it cannot run async.
   use ExUnit.Case, async: false
+  import TestDriver, only: [wait_until: 1, wait_until: 2]
 
   @moduletag capture_log: true
 
@@ -92,13 +93,5 @@ defmodule Replay.Milestone1Test do
           do: {Proto.Packets.UserLoginworldAck, [:avatars, field], reason}
 
     replay("26_11_16_37b_char-select-rename-refusals", :char_select_rename_refusals, 26, masks: masks)
-  end
-
-  defp wait_until(fun, tries \\ 50) do
-    cond do
-      fun.() -> :ok
-      tries == 0 -> flunk("condition not reached")
-      true -> Process.sleep(20) && wait_until(fun, tries - 1)
-    end
   end
 end

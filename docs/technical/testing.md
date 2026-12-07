@@ -63,7 +63,7 @@ In the two-client captures (scenarios 14, 45, 52) the connections are numbered i
 
 ## Test code layout
 
-`test/support/` holds test-only code: `TestClock`, `TestClient`, `TestPorts`, `Replay` and the `Replay.*` modules, and the load run (`Load`, `Load.Player`, `Load.Placement` and the script `load.exs` of `mix pinata.load`, see [`load-run.md`](load-run.md)). `test/test_helper.exs` loads it. It is not part of the application, so the `boundary` compiler and Dialyzer do not see it.
+`test/support/` holds test-only code: `TestClock`, `TestClient`, `TestDriver`, `TestPorts`, `Replay` and the `Replay.*` modules, and the load run (`Load`, `Load.Player`, `Load.Placement` and the script `load.exs` of `mix pinata.load`, see [`load-run.md`](load-run.md)). `test/test_helper.exs` loads it. It is not part of the application, so the `boundary` compiler and Dialyzer do not see it.
 
 The telemetry tests are in `test/pinata/`: `figures_test.exs` (buckets, percentiles, merge, the printed text), `figures_peers_test.exs` (`Pinata.Figures.collect/0` over the three peer nodes) and `otel_test.exs`. `otel_test.exs` restarts the OpenTelemetry applications of the test VM and changes its `OTEL_TRACES_EXPORTER`, `OTEL_METRIC_READERS` and `OTEL_EXPORTER_OTLP_ENDPOINT` variables, so it is `async: false`; it restores both when it ends.
 
@@ -101,6 +101,52 @@ client = TestClient.connect(~c"127.0.0.1", port)
 {:ok, client} = TestClient.send_packet(client, %Proto.Packets.MiscHeartbeatReq{})
 client = TestClient.expect(client, %Proto.Packets.MiscHeartbeatAck{})
 ```
+
+## Test driver
+
+`TestDriver` (`test/support/test_driver.ex`) brings a player into the world over real sockets, on top of `TestClient`. `TestClient` stays the frame-level module: it knows packets, not the path of a client.
+
+`in_world(endpoints, account, character, opts)` plays the path of the 2016 client:
+
+1. Login: version check, login request, XTrap, the world list `0x0C0A`, the selection of world 0.
+2. World login on the WorldManager with the key of `0x0C0C`, up to the character list `0x0C14`. The Login connection stays open, as the client leaves it.
+3. The character login `0x1001` for slot 0 and the three option pushes.
+4. The map login `0x1801` on `127.0.0.1` at the port of `0x1003`, up to `0x1802`.
+5. `0x1803` and the wait until the burst after it is read.
+
+It returns a map with `wm` (the WorldManager connection), `zone` (the Zone connection), `wm_handle` (the session handle of `0x0C14`), `handle` (the object handle of `0x1802`), `port` (the Zone port of `0x1003`), `first` (the bodies up to `0x1802`), `second` (the bodies of the burst after `0x1803`) and, with `create:`, `id` (the character id). `endpoints` is a map with `login` and `wm` (`{host, port}`); `endpoints()` gives those of the test application.
+
+Each option changes what the client sends or reads, and so what the server sends. A test picks the form its expectations were written for:
+
+| Option | Default | What |
+|---|---|---|
+| `create:` | none | a map of character attributes: the account (password "pw") and its character in slot 0 are created first, a level-1 fighter at the start point of RouN unless the map says otherwise |
+| `complete:` | `true` | send `0x1803`; with `false` the player stays in the loading step |
+| `sync:` | `:heartbeat` | `:heartbeat` sends `0x0804` after the last packet of the driver and reads up to the `0x0805`; `:burst` sends no heartbeat and reads up to the last packet of the burst (`0x1802`, or `0x245F` after `0x1803`) |
+| `wm_burst:` | `false` | read the WorldManager connection up to `0x182A`, the end of its burst after `0x1803` |
+
+The stages are public for tests that stop on the way or check a stage byte for byte:
+
+| Function | What |
+|---|---|
+| `login(endpoints, account)` | a Login connection up to the read `0x0C05`; the login answer is the next packet |
+| `select(endpoints, account)` | `login/2`, the world list and the selection of world 0: `{key, login_client}` |
+| `world_login(endpoints, account)` | `select/2` and the world login: `{wm_client, wm_handle}` after the character list |
+| `char_login(wm, slot)` | sends `0x1001`: `{next_body, wm}` |
+| `map_entry(endpoint, wm_handle, character, opts)` | a Zone connection with `0x1801` sent; options `complete:` and `sync:` as above |
+| `complete(zone)` | `0x1803`, a heartbeat, and the burst up to the `0x0805` (after a `0x1809`) |
+
+and the helpers every end-to-end test needs:
+
+| Function | What |
+|---|---|
+| `connect(endpoint)` | opens a connection to `{host, port}` (or a bare port on `127.0.0.1`) and reads the seed `0x0807` |
+| `wait_until(fun, tries)` | calls `fun` every 20 ms until it returns a truthy value; fails the test after `tries` sleeps (default 100) |
+| `map_login(wm_handle, name)` | the body of the captured `0x1801` (idle capture) with this session handle and character name (default "Test1235") |
+| `account(account, character, attrs)` | creates the account and its character, the values of `create:` |
+| `endpoints()` | the Login and WorldManager endpoints of the test application |
+
+A test file does not define its own `connect`, `wait_until`, `map_login` or `in_world`; it imports them (`import TestDriver, only: [...]`). The two exceptions are `test/start_test.exs` and `test/net/connection_test.exs`: they open a raw socket below `TestClient` to test the framing. The load run (`Load.Player`) does not use the driver either: it runs against the release with its own pacing.
 
 ## Replay harness
 

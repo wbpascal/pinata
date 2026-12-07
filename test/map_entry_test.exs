@@ -2,19 +2,9 @@ defmodule MapEntryTest do
   # End-to-end over real sockets: the map-entry bursts of a fresh character, the login-time requests and the
   # dropping of known but unbuilt packets. Expected bytes are written out from docs/technical/flows/map-entry.md.
   use ExUnit.Case, async: false
+  import TestDriver, only: [connect: 1, world_login: 1, char_login: 2, map_login: 1, wait_until: 1]
 
   @moduletag capture_log: true
-
-  alias Proto.Packets.UserClientVersionCheckReq
-  alias Proto.Packets.UserLoginworldAck
-  alias Proto.Packets.UserLoginworldReq
-  alias Proto.Packets.UserUsLoginReq
-  alias Proto.Packets.UserWorldselectAck
-  alias Proto.Packets.UserWorldselectReq
-  alias Proto.Packets.UserXtrapReq
-
-  @key "20151116141627"
-  @idle "26_11_15_idle_in_world"
 
   setup do
     wait_until(fn -> match?({:ok, _}, WorldManager.World.zone_of(0, "RouN")) end)
@@ -44,13 +34,7 @@ defmodule MapEntryTest do
     %{cid: character.id}
   end
 
-  # -- helpers (as in enter_world_test.exs)
-
-  defp connect({host, port}) do
-    client = TestClient.connect(host, port)
-    {:ok, <<0x07, 0x08, _::binary>>, client} = TestClient.recv_raw(client)
-    client
-  end
+  # -- helpers
 
   defp send!(client, body) when is_binary(body) do
     {:ok, client} = TestClient.send_raw(client, body)
@@ -75,51 +59,11 @@ defmodule MapEntryTest do
   # "Nothing": a heartbeat whose 0x0805 is the next packet.
   defp nothing!(client), do: client |> send!(<<0x04, 0x08>>) |> recv!(<<0x05, 0x08>>)
 
-  defp select(name) do
-    client = connect(TestPorts.endpoint(:login))
-    client = client |> send!(%UserClientVersionCheckReq{version_key: @key}) |> recv!(<<0x67, 0x0C, 1, 0>>)
-
-    client =
-      client
-      |> send!(%UserUsLoginReq{user_name: name, password: "pw", spawnapps: <<0::160>>})
-      |> send!(%UserXtrapReq{key_length: 0, key: ""})
-      |> recv!(<<0x05, 0x0C, 1>>)
-
-    assert {:ok, <<0x0A, 0x0C, _::binary>>, client} = TestClient.recv_raw(client)
-    client = send!(client, %UserWorldselectReq{world_no: 0})
-    assert {:ok, %UserWorldselectAck{world_status: 6, validate: key}, client} = TestClient.recv(client)
-    {key, client}
-  end
-
-  defp world_login do
-    {key, _login} = select("admin")
-    client = TestPorts.endpoint(:wm) |> connect() |> send!(%UserLoginworldReq{user_name: "admin", validate: key})
-    assert {:ok, %UserLoginworldAck{worldmanager: handle}, client} = TestClient.recv(client)
-    {client, handle}
-  end
-
-  defp char_login(client, slot) do
-    client = send!(client, <<0x01, 0x10, slot>>)
-    assert {:ok, body, client} = TestClient.recv_raw(client)
-    {body, client}
-  end
-
-  defp capture(opcode, dir) do
-    transcript = "replay/transcripts/#{@idle}.txt" |> Path.expand(__DIR__) |> Replay.Transcript.read!()
-    Enum.find(transcript.packets, &(&1.opcode == opcode and &1.dir == dir)).payload
-  end
-
-  # the captured 0x1801 (character "Test1235") with this handle
-  defp map_login(handle) do
-    <<_handle::16, rest::binary>> = capture(0x1801, :client)
-    <<0x01, 0x18, handle::little-16, rest::binary>>
-  end
-
   defp ack_1003, do: <<0x03, 0x10, "127.0.0.1", 0::56, TestPorts.app().zone::little-16>>
 
   # world login, 0x1001 and the Zone connection that has sent 0x1801
   defp entering do
-    {wm, handle} = world_login()
+    {wm, handle} = world_login("admin")
     {body, wm} = char_login(wm, 0)
     assert body == ack_1003()
     wm = TestClient.option_pushes!(wm)
@@ -241,8 +185,8 @@ defmodule MapEntryTest do
     client
   end
 
-  # returns the WorldManager session handle
-  defp in_world(cid) do
+  # the entry with both Zone bursts checked byte for byte; returns the WorldManager session handle
+  defp checked_entry(cid) do
     {wm, zone, wm_handle} = entering()
     {handle, zone} = first_burst(zone, cid)
     zone = zone |> send!(<<0x03, 0x18>>) |> expect_all(second_burst(handle))
@@ -278,18 +222,10 @@ defmodule MapEntryTest do
 
   defp seconds(datetime), do: :calendar.datetime_to_gregorian_seconds(datetime)
 
-  defp wait_until(fun, tries \\ 50) do
-    cond do
-      fun.() -> :ok
-      tries == 0 -> flunk("condition not reached")
-      true -> Process.sleep(20) && wait_until(fun, tries - 1)
-    end
-  end
-
   # -- tests
 
   test "a fresh character: both Zone bursts and the WorldManager burst, byte for byte", %{cid: cid} do
-    {wm, zone, _handle} = in_world(cid)
+    {wm, zone, _handle} = checked_entry(cid)
     wm |> wm_burst() |> nothing!()
     nothing!(zone)
   end
@@ -317,7 +253,7 @@ defmodule MapEntryTest do
   end
 
   test "the login-time requests of the Zone", %{cid: cid} do
-    {_wm, zone, _handle} = in_world(cid)
+    {_wm, zone, _handle} = checked_entry(cid)
 
     zone
     |> send!(<<0x2C, 0x30, 0::16>>)
@@ -329,7 +265,7 @@ defmodule MapEntryTest do
   end
 
   test "known but unbuilt packets are dropped with one debug line, unknown ones close", %{cid: cid} do
-    {wm, zone, _handle} = in_world(cid)
+    {wm, zone, _handle} = checked_entry(cid)
     wm = wm_burst(wm)
     # 0x2003, the legacy move, stays unbuilt (Z02-B1)
     unbuilt = <<0x03, 0x20, 0::64>>
@@ -358,7 +294,7 @@ defmodule MapEntryTest do
   end
 
   test "an entry failure after the ticket answers 0x1804 {0x142, 0xFF} and closes with a warning" do
-    {wm, handle} = world_login()
+    {wm, handle} = world_login("admin")
     {body, _wm} = char_login(wm, 0)
     assert body == ack_1003()
     Persistence.Repo.active().query!("ALTER TABLE characters RENAME TO characters_off")
@@ -414,7 +350,7 @@ defmodule MapEntryTest do
     blocked = %{real | bits: :binary.copy(<<0xFF>>, byte_size(real.bits))}
     :sys.replace_state(map, &%{&1 | block_data: blocked})
     on_exit(fn -> :sys.replace_state(map, &%{&1 | block_data: real}) end)
-    {wm, handle} = world_login()
+    {wm, handle} = world_login("admin")
     {body, _wm} = char_login(wm, 0)
     assert body == ack_1003()
 
@@ -430,7 +366,7 @@ defmodule MapEntryTest do
   end
 
   test "a closed Zone connection leaves the map; a new entry on the map succeeds", %{cid: cid} do
-    {wm, zone, wm_handle} = in_world(cid)
+    {wm, zone, wm_handle} = checked_entry(cid)
     TestClient.close(zone)
     {:ok, map} = Zone.MapInstance.whereis(0, "RouN")
     wait_until(fn -> map_size(:sys.get_state(map).players) == 0 end)

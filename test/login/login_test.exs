@@ -1,5 +1,6 @@
 defmodule Login.LoginTest do
   use ExUnit.Case, async: false
+  import TestDriver, only: [connect: 1]
 
   @moduletag capture_log: true
 
@@ -26,12 +27,6 @@ defmodule Login.LoginTest do
     pid = start_supervised!({Net.Listener, {"Login", Login.Handler, 0, settings}}, id: make_ref())
     {:ok, {_address, port}} = ThousandIsland.listener_info(pid)
     port
-  end
-
-  defp connect(port) do
-    client = TestClient.connect(~c"127.0.0.1", port)
-    {:ok, <<0x07, 0x08, _::binary>>, client} = TestClient.recv_raw(client)
-    client
   end
 
   defp send!(client, packet) do

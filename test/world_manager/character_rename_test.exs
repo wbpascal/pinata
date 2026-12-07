@@ -1,5 +1,6 @@
 defmodule WorldManager.CharacterRenameTest do
   use ExUnit.Case, async: false
+  import TestDriver, only: [connect: 1]
 
   @moduletag capture_log: true
 
@@ -20,12 +21,6 @@ defmodule WorldManager.CharacterRenameTest do
     Persistence.Repo.active().query!("DELETE FROM accounts")
     {:ok, id} = Persistence.create_account("admin", "pw")
     %{id: id}
-  end
-
-  defp connect({host, port}) do
-    client = TestClient.connect(host, port)
-    {:ok, <<0x07, 0x08, _::binary>>, client} = TestClient.recv_raw(client)
-    client
   end
 
   defp send!(client, packet) do

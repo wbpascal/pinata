@@ -1,23 +1,16 @@
 defmodule EnterWorldTest do
   use ExUnit.Case, async: false
+  import TestDriver, only: [connect: 1, world_login: 1, char_login: 2, map_login: 1, wait_until: 1]
 
   @moduletag capture_log: true
 
   alias Proto.Packets.CharLoginfailAck
   alias Proto.Packets.MapLoginfailAck
   alias Proto.Packets.UserAvatarListReq
-  alias Proto.Packets.UserClientVersionCheckReq
   alias Proto.Packets.UserLoginworldAck
-  alias Proto.Packets.UserLoginworldReq
   alias Proto.Packets.UserNormallogoutCmd
-  alias Proto.Packets.UserUsLoginReq
-  alias Proto.Packets.UserWorldselectAck
-  alias Proto.Packets.UserWorldselectReq
-  alias Proto.Packets.UserXtrapReq
 
-  @key "20151116141627"
   @tutorial "26_11_21_52_stale-tutorial-rename-kickout-shn"
-  @idle "26_11_15_idle_in_world"
 
   setup do
     # after a test that restarted the application the Zone part joins its world again a moment later
@@ -26,12 +19,6 @@ defmodule EnterWorldTest do
     Persistence.Repo.active().query!("DELETE FROM accounts")
     {:ok, id} = Persistence.create_account("admin", "pw")
     %{id: id}
-  end
-
-  defp connect({host, port}) do
-    client = TestClient.connect(host, port)
-    {:ok, <<0x07, 0x08, _::binary>>, client} = TestClient.recv_raw(client)
-    client
   end
 
   defp send!(client, body) when is_binary(body) do
@@ -49,30 +36,6 @@ defmodule EnterWorldTest do
     client
   end
 
-  defp select(name) do
-    client = connect(TestPorts.endpoint(:login))
-    client = client |> send!(%UserClientVersionCheckReq{version_key: @key}) |> recv!(<<0x67, 0x0C, 1, 0>>)
-
-    client =
-      client
-      |> send!(%UserUsLoginReq{user_name: name, password: "pw", spawnapps: <<0::160>>})
-      |> send!(%UserXtrapReq{key_length: 0, key: ""})
-      |> recv!(<<0x05, 0x0C, 1>>)
-
-    assert {:ok, <<0x0A, 0x0C, _::binary>>, client} = TestClient.recv_raw(client)
-    client = send!(client, %UserWorldselectReq{world_no: 0})
-    assert {:ok, %UserWorldselectAck{world_status: 6, validate: key}, client} = TestClient.recv(client)
-    {key, client}
-  end
-
-  # the client after the character list (0x0C14) has been read, and the session handle
-  defp world_login(name \\ "admin") do
-    {key, _login} = select(name)
-    client = TestPorts.endpoint(:wm) |> connect() |> send!(%UserLoginworldReq{user_name: name, validate: key})
-    assert {:ok, %UserLoginworldAck{worldmanager: handle}, client} = TestClient.recv(client)
-    {client, handle}
-  end
-
   defp capture(name, opcode, dir) do
     transcript = "replay/transcripts/#{name}.txt" |> Path.expand(__DIR__) |> Replay.Transcript.read!()
     Enum.find(transcript.packets, &(&1.opcode == opcode and &1.dir == dir)).payload
@@ -80,22 +43,10 @@ defmodule EnterWorldTest do
 
   defp ack_1003, do: <<0x03, 0x10, "127.0.0.1", 0::56, TestPorts.app().zone::little-16>>
 
-  defp char_login(client, slot) do
-    client = send!(client, <<0x01, 0x10, slot>>)
-    assert {:ok, body, client} = TestClient.recv_raw(client)
-    {body, client}
-  end
-
   defp list(client) do
     client = send!(client, %UserAvatarListReq{unset: 0})
     assert {:ok, %UserLoginworldAck{avatars: avatars}, client} = TestClient.recv(client)
     {avatars, client}
-  end
-
-  # the captured 0x1801 of the idle capture (character "Test1235") with this handle
-  defp map_login(handle) do
-    <<_handle::16, rest::binary>> = capture(@idle, 0x1801, :client)
-    <<0x01, 0x18, handle::little-16, rest::binary>>
   end
 
   defp zone_login(body) do
@@ -125,18 +76,10 @@ defmodule EnterWorldTest do
 
   defp entered(id) do
     Factory.character(id, %{slot: 0, name: "Test1235"})
-    {client, handle} = world_login()
+    {client, handle} = world_login("admin")
     {body, client} = char_login(client, 0)
     assert body == ack_1003()
     {TestClient.option_pushes!(client), handle}
-  end
-
-  defp wait_until(fun, tries \\ 50) do
-    cond do
-      fun.() -> :ok
-      tries == 0 -> flunk("condition not reached")
-      true -> Process.sleep(20) && wait_until(fun, tries - 1)
-    end
   end
 
   test "0x1001 for a character on a running map answers 0x1003 with the Zone node's address", %{id: id} do
@@ -145,7 +88,7 @@ defmodule EnterWorldTest do
 
   test "0x1001 is answered with 0x1003, then the empty option pushes 0x7032, 0x7033, 0x7034", %{id: id} do
     Factory.character(id, %{slot: 0, name: "Test1235"})
-    {client, _handle} = world_login()
+    {client, _handle} = world_login("admin")
     {body, client} = char_login(client, 0)
     assert body == ack_1003()
     assert {:ok, <<0x32, 0x70, 0, 0>>, client} = TestClient.recv_raw(client)
@@ -155,7 +98,7 @@ defmodule EnterWorldTest do
 
   test "slot 6 and an empty slot", %{id: id} do
     Factory.character(id, %{slot: 0})
-    {client, _handle} = world_login()
+    {client, _handle} = world_login("admin")
     {body, client} = char_login(client, 6)
     assert body == <<0x02, 0x10, 0x43, 0x01>>
     {body, _client} = char_login(client, 1)
@@ -164,7 +107,7 @@ defmodule EnterWorldTest do
 
   test "a map that does not run answers 0x145 with an info line", %{id: id} do
     Factory.character(id, %{slot: 0, login_map: "GuildT01"})
-    {client, _handle} = world_login()
+    {client, _handle} = world_login("admin")
 
     log =
       TestLog.capture(fn ->
@@ -178,7 +121,7 @@ defmodule EnterWorldTest do
 
   test "tutorial state 0: a skip saves state 2 and enters on the stored map", %{id: id} do
     Factory.character(id, %{slot: 3, name: "Tut", tutorial_state: 0})
-    {client, _handle} = world_login()
+    {client, _handle} = world_login("admin")
     <<slot>> = capture(@tutorial, 0x1001, :client)
     assert slot == 3
     {body, client} = char_login(client, slot)
@@ -191,7 +134,7 @@ defmodule EnterWorldTest do
 
   test "tutorial state 0: \"yes\" answers 0x145, keeps the state and asks again", %{id: id} do
     Factory.character(id, %{slot: 3, name: "Tut", tutorial_state: 0})
-    {client, _handle} = world_login()
+    {client, _handle} = world_login("admin")
     {<<0x10, 0x11, 0>>, client} = char_login(client, 3)
     client = client |> send!(<<0x11, 0x11, 0>>) |> recv!(<<0x02, 0x10, 0x45, 0x01>>)
     assert {[avatar], client} = list(client)
@@ -203,14 +146,14 @@ defmodule EnterWorldTest do
 
   test "0x1111 without a question gets no answer", %{id: id} do
     Factory.character(id, %{slot: 0})
-    {client, _handle} = world_login()
+    {client, _handle} = world_login("admin")
     client = client |> send!(<<0x11, 0x11, 1>>) |> send!(<<0x0D, 0x08>>)
     assert {:ok, <<0x0E, 0x08, _::binary>>, _client} = TestClient.recv_raw(client)
   end
 
   test "a skip whose character changed in the meantime answers 0x145", %{id: id} do
     Factory.character(id, %{slot: 3, name: "Tut", tutorial_state: 0})
-    {client, _handle} = world_login()
+    {client, _handle} = world_login("admin")
     {<<0x10, 0x11, 0>>, client} = char_login(client, 3)
     Persistence.Repo.active().query!("UPDATE characters SET tutorial_state = 1")
     client |> send!(<<0x11, 0x11, 1>>) |> recv!(<<0x02, 0x10, 0x45, 0x01>>)
@@ -223,7 +166,7 @@ defmodule EnterWorldTest do
 
   test "a database failure on 0x1001 answers 0x145 with a warning", %{id: id} do
     Factory.character(id, %{slot: 0})
-    {client, _handle} = world_login()
+    {client, _handle} = world_login("admin")
     tables_off()
     log = TestLog.capture(fn -> recv!(send!(client, <<0x01, 0x10, 0>>), <<0x02, 0x10, 0x45, 0x01>>) end)
     assert log =~ "[warning] WorldManager: character login failed, database failure"
@@ -231,7 +174,7 @@ defmodule EnterWorldTest do
 
   test "a database failure on a skip answers 0x145 with a warning", %{id: id} do
     Factory.character(id, %{slot: 3, name: "Tut", tutorial_state: 0})
-    {client, _handle} = world_login()
+    {client, _handle} = world_login("admin")
     {<<0x10, 0x11, 0>>, client} = char_login(client, 3)
     tables_off()
     log = TestLog.capture(fn -> recv!(send!(client, <<0x11, 0x11, 1>>), <<0x02, 0x10, 0x45, 0x01>>) end)
@@ -290,7 +233,7 @@ defmodule EnterWorldTest do
 
   test "ticket refusals: unknown handle, no 0x1001, used ticket", %{id: id} do
     Factory.character(id, %{slot: 0, name: "Test1235"})
-    {client, handle} = world_login()
+    {client, handle} = world_login("admin")
     refused(map_login(rem(handle + 1000, 0x10000)), <<0x04, 0x18, 0x41, 0x01, 0xFF>>)
     refused(map_login(handle), <<0x04, 0x18, 0x41, 0x01, 0xFF>>)
     {body, _client} = char_login(client, 0)

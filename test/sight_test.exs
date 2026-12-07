@@ -2,6 +2,7 @@ defmodule SightTest do
   # End-to-end over real sockets: the entry exchange, 0x1C01, 0x1805 and dimensions between two test clients on
   # RouN, and the batches and the crowd shrink with stub players entered straight into the map instance.
   use ExUnit.Case, async: false
+  import TestDriver, only: [in_world: 4, endpoints: 0, wait_until: 1]
 
   @moduletag capture_log: true
 
@@ -11,17 +12,8 @@ defmodule SightTest do
   alias Proto.Packets.BriefinfoLogincharacterCmd
   alias Proto.Packets.BriefinfoMobCmd
   alias Proto.Packets.BriefinfoRegenmobCmd
-  alias Proto.Packets.MapLoginReq
   alias Proto.Packets.MapLogoutCmd
-  alias Proto.Packets.UserClientVersionCheckReq
-  alias Proto.Packets.UserLoginworldAck
-  alias Proto.Packets.UserLoginworldReq
-  alias Proto.Packets.UserUsLoginReq
-  alias Proto.Packets.UserWorldselectAck
-  alias Proto.Packets.UserWorldselectReq
-  alias Proto.Packets.UserXtrapReq
 
-  @key "20151116141627"
   @a_pos {6477, 9844}
   @b_pos {6500, 9800}
 
@@ -44,13 +36,7 @@ defmodule SightTest do
     %{map: map}
   end
 
-  # -- helpers (as in map_entry_test.exs)
-
-  defp connect({host, port}) do
-    client = TestClient.connect(host, port)
-    {:ok, <<0x07, 0x08, _::binary>>, client} = TestClient.recv_raw(client)
-    client
-  end
+  # -- helpers
 
   defp send!(client, body) when is_binary(body) do
     {:ok, client} = TestClient.send_raw(client, body)
@@ -83,44 +69,10 @@ defmodule SightTest do
     if op(body) == opcode, do: {Enum.reverse([body | acc]), client}, else: until!(client, opcode, [body | acc])
   end
 
-  defp checksums do
-    transcript = "replay/transcripts/26_11_15_idle_in_world.txt" |> Path.expand(__DIR__) |> Replay.Transcript.read!()
-    %{payload: payload} = Enum.find(transcript.packets, &(&1.opcode == 0x1801 and &1.dir == :client))
-    binary_part(payload, 22, 1568)
-  end
-
-  # login, world login, 0x1001 and the map login of the account's character; the WorldManager client is kept in the
-  # process dictionary (its end would end the session)
+  # the account's character in the world, and what it saw in its second burst
   defp enter(account, name) do
-    login = connect(TestPorts.endpoint(:login))
-    login = login |> send!(%UserClientVersionCheckReq{version_key: @key}) |> recv!(<<0x67, 0x0C, 1, 0>>)
-
-    login =
-      login
-      |> send!(%UserUsLoginReq{user_name: account, password: "pw", spawnapps: <<0::160>>})
-      |> send!(%UserXtrapReq{key_length: 0, key: ""})
-      |> recv!(<<0x05, 0x0C, 1>>)
-
-    assert {:ok, <<0x0A, 0x0C, _::binary>>, login} = TestClient.recv_raw(login)
-    login = send!(login, %UserWorldselectReq{world_no: 0})
-    assert {:ok, %UserWorldselectAck{world_status: 6, validate: key}, _login} = TestClient.recv(login)
-
-    wm = TestPorts.endpoint(:wm) |> connect() |> send!(%UserLoginworldReq{user_name: account, validate: key})
-    assert {:ok, %UserLoginworldAck{worldmanager: wm_handle}, wm} = TestClient.recv(wm)
-    wm = send!(wm, <<0x01, 0x10, 0>>)
-    assert {:ok, <<0x03, 0x10, _::binary>>, wm} = TestClient.recv_raw(wm)
-    wm = TestClient.option_pushes!(wm)
-    Process.put({:wm, account}, wm)
-
-    zone =
-      TestPorts.endpoint(:zone)
-      |> connect()
-      |> send!(%MapLoginReq{wm_handle: wm_handle, char_name: name, checksums: checksums()})
-
-    {first, zone} = until!(zone, 0x1802)
-    <<_op::16, handle::little-16, _::binary>> = List.last(first)
-    {second, zone} = zone |> send!(<<0x03, 0x18>>) |> until!(0x245F)
-    {%{zone: zone, handle: handle}, sight(second)}
+    p = in_world(endpoints(), account, name, sync: :burst)
+    {p, sight(p.second)}
   end
 
   # the packets between 0x583A and 0x105B of the second burst, decoded
@@ -184,14 +136,6 @@ defmodule SightTest do
     {:ok, %{handle: handle}} = Zone.MapInstance.enter(map, stub(name, pos, conn))
     {:ok, _packets} = Zone.MapInstance.login_complete(map, handle)
     handle
-  end
-
-  defp wait_until(fun, tries \\ 100) do
-    cond do
-      fun.() -> :ok
-      tries == 0 -> flunk("condition not reached")
-      true -> Process.sleep(20) && wait_until(fun, tries - 1)
-    end
   end
 
   defp inform(b, handle),

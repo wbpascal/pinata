@@ -2,13 +2,14 @@ defmodule LoadTest do
   # The code of the CI job load-smoke (docs/technical/load-run.md, "CI smoke run") against the test application:
   # prepare, place on Rou (not the start map RouN), run with 3 players over real sockets.
   use ExUnit.Case, async: false
+  import TestDriver, only: [wait_until: 2]
 
   @moduletag capture_log: true
 
   import ExUnit.CaptureIO
 
   setup do
-    wait_until(fn -> match?({:ok, _}, WorldManager.World.zone_of(0, "Rou")) end)
+    wait_until(fn -> match?({:ok, _}, WorldManager.World.zone_of(0, "Rou")) end, 250)
     :ok = TestSessions.wait_none()
     Persistence.Repo.active().query!("DELETE FROM accounts")
     md5 = Base.encode16(:crypto.hash(:md5, "load"), case: :lower)
@@ -19,14 +20,6 @@ defmodule LoadTest do
     {:ok, options} = Load.parse(~w(--scenario crowd --players 3 --map Rou --data-dir #{data_dir}))
     options = %{options | port: TestPorts.app().login, chat_ms: 500, ping_ms: 500}
     %{options: options, data_dir: data_dir, path: file}
-  end
-
-  defp wait_until(fun, tries \\ 100) do
-    cond do
-      fun.() -> :ok
-      tries == 0 -> flunk("condition not reached")
-      true -> Process.sleep(50) && wait_until(fun, tries - 1)
-    end
   end
 
   test "prepare, place and run 3 players", %{options: options, data_dir: data_dir, path: file} do
