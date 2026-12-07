@@ -23,7 +23,7 @@ defmodule Zone.MapEntryTest do
       hair_color: 0,
       face: 0,
       admin_level: 0,
-      equipment: []
+      equipment: Persistence.Equipment.new([])
     }
 
     struct!(
@@ -36,7 +36,7 @@ defmodule Zone.MapEntryTest do
         walk_speed: 33,
         run_speed: 127,
         map_type: 0,
-        equipment: [],
+        equipment: Persistence.Equipment.new([]),
         address: "172.16.42.231",
         last_good: {6477, 9844},
         handle: 8000
@@ -76,7 +76,7 @@ defmodule Zone.MapEntryTest do
   end
 
   test "login_complete/2: the second burst in wire order" do
-    p = player(%{equipment: [%{slot: 8, item_id: 35_740, upgrade: 0, class: 10}]})
+    p = player(%{equipment: Persistence.Equipment.new([%{slot: 8, item_id: 35_740, upgrade: 0}])})
     packets = Zone.MapEntry.login_complete(p, [])
 
     assert opcodes(packets) ==
@@ -123,27 +123,6 @@ defmodule Zone.MapEntryTest do
 
     assert hex(Enum.find(packets, &match?(%Proto.Packets.CharAdminLevelInformCmd{}, &1))) == "c61064"
     assert Enum.at(Zone.MapEntry.login(player(%{admin_level: 100})), 0).admin_level == 100
-  end
-
-  test "one worn item per class group" do
-    equipment = [
-      %{slot: 10, item_id: 1250, upgrade: 2, class: 5},
-      %{slot: 11, item_id: 1500, upgrade: 1, class: 7},
-      %{slot: 12, item_id: 35_740, upgrade: 0, class: 26},
-      %{slot: 13, item_id: 7000, upgrade: 0, class: 4},
-      %{slot: 14, item_id: 9999, upgrade: 0, class: :unknown}
-    ]
-
-    briefs = player(%{equipment: equipment}) |> Zone.MapEntry.login_complete([]) |> Enum.slice(32, 4)
-
-    assert Enum.map(briefs, &hex/1) == [
-             # weapon: upgrade, slot (Z18-B10: written), no licence mob
-             "051c401fe20402" <> "0a" <> "ffffff",
-             "031c401fdc05010b",
-             "021c401f9c8b0c",
-             # the amulet sends nothing; an unknown class shows an empty slot
-             "041c401f0e"
-           ]
   end
 
   test "placeholder answers of the login-time requests" do

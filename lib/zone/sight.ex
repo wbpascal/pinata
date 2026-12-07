@@ -11,6 +11,7 @@ defmodule Zone.Sight do
   A delivery `{player, packets}` is a list of packets for the connection of one player, in order.
   """
 
+  alias Persistence.Equipment
   alias Proto.Packets.BriefinfoBriefinfodeleteCmd
   alias Proto.Packets.BriefinfoCharacterCmd
   alias Proto.Packets.BriefinfoLogincharacterCmd
@@ -38,9 +39,6 @@ defmodule Zone.Sight do
     {0, 0, 0, 0, 0, 0},
     {1, 0, 0, 0, 1, 1}
   }
-
-  # the order of WorldManager.Avatar (Equ_Head to Equ_AccShield), which Zone may not reference
-  @equip_slots [1, 24, 12, 7, 10, 19, 21, 22, 20, 8, 27, 28, 26, 11, 13, 9, 17, 18, 25, 29]
 
   # the crowd figure counts the objects within 500 units; 29 or more shrink the radius (cbd_DistanceSquar @ FUN_0043e740)
   @crowd_range 500
@@ -71,7 +69,6 @@ defmodule Zone.Sight do
   """
   @spec brief(Zone.Player.t()) :: BriefinfoLogincharacterCmd.t()
   def brief(%Zone.Player{character: c} = p) do
-    worn = Map.new(p.equipment, &{&1.slot, &1})
     {emoticon_id, emoticon_frame} = p.emoticon
 
     %BriefinfoLogincharacterCmd{
@@ -88,13 +85,13 @@ defmodule Zone.Sight do
       hairtype: c.hair,
       haircolor: c.hair_color,
       faceshape: c.face,
-      equip: for(slot <- @equip_slots, do: item_id(worn, slot)),
-      upgrade_righthand: upgrade(worn, 12),
-      upgrade_lefthand: upgrade(worn, 10),
-      upgrade_leg: upgrade(worn, 19),
-      upgrade_body: upgrade(worn, 7),
+      equip: for(slot <- Equipment.look_slots(), do: Equipment.item_id(p.equipment, slot)),
+      upgrade_righthand: Equipment.upgrade(p.equipment, 12),
+      upgrade_lefthand: Equipment.upgrade(p.equipment, 10),
+      upgrade_leg: Equipment.upgrade(p.equipment, 19),
+      upgrade_body: Equipment.upgrade(p.equipment, 7),
       upgrade_unused: 0,
-      upgrade_shoes: upgrade(worn, 21),
+      upgrade_shoes: Equipment.upgrade(p.equipment, 21),
       shapedata_rest: <<0, 0>>,
       polymorph: 0xFFFF,
       emoticon_id: emoticon_id,
@@ -114,20 +111,6 @@ defmodule Zone.Sight do
       kq_team_type: 2,
       is_use_item_minimon: 0
     }
-  end
-
-  defp item_id(worn, slot) do
-    case worn do
-      %{^slot => %{item_id: id}} -> id
-      %{} -> 0xFFFF
-    end
-  end
-
-  defp upgrade(worn, slot) do
-    case worn do
-      %{^slot => %{upgrade: u}} -> Bitwise.band(u, 0xF)
-      %{} -> 0
-    end
   end
 
   @doc """

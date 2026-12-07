@@ -25,7 +25,7 @@ defmodule WorldManager.AvatarTest do
       kq_date: ~U[2026-11-13 11:57:15Z],
       tutorial_state: 2,
       tutorial_step: 0,
-      equipment: []
+      equipment: Persistence.Equipment.new([])
     }
 
     avatar = WorldManager.Avatar.from_character(character)

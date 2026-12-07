@@ -1,6 +1,6 @@
 # Flow: map entry
 
-From an accepted `0x1801` at the Zone (see [`enter-world.md`](enter-world.md)) to the WorldManager burst after `0x1803` (`Zone.Handler`, `Persistence.load_character/3`, `Zone.Player`, `Zone.MapInstance`, `Zone.MapEntry`, `Zone.MapEntry.Placeholders`, `Cluster.Sessions.map_login_done/1`, `WorldManager.Handler`, `WorldManager.Placeholders`, `WorldManager.ServerTime`). The burst is the ordered step lists of `Zone.MapEntry` (issue 88): each step is a function from the player to its packets. A step is *real* (data of milestone 2), *empty* (a placeholder: the packet at its original position with the data of a character that has none, tagged with the milestone that owns it), or *absent* (not sent; a comment marks its position). Wire order: `docs/protocol/capture-validation.md` §5.1.
+From an accepted `0x1801` at the Zone (see [`enter-world.md`](enter-world.md)) to the WorldManager burst after `0x1803` (`Zone.Handler`, `Persistence.load_character/3`, `Zone.Player`, `Zone.MapInstance`, `Zone.MapEntry`, `Zone.Equipment`, `Zone.MapEntry.Placeholders`, `Cluster.Sessions.map_login_done/1`, `WorldManager.Handler`, `WorldManager.Placeholders`, `WorldManager.ServerTime`). The burst is the ordered step lists of `Zone.MapEntry` (issue 88): each step is a function from the player to its packets. A step is *real* (data of milestone 2), *empty* (a placeholder: the packet at its original position with the data of a character that has none, tagged with the milestone that owns it), or *absent* (not sent; a comment marks its position). Wire order: `docs/protocol/capture-validation.md` §5.1.
 
 ```mermaid
 sequenceDiagram
@@ -59,7 +59,7 @@ sequenceDiagram
 | Step | Packets | Kind | Milestone |
 |---|---|---|---|
 | `card_collection` | `0x10E4`, `0x10E7`, `0x10EA`, each `{0, 0}` | empty | 11 |
-| `equipment_briefs` | `0x1C04` for slots 1 to 29, then per worn item in slot order by `ItemInfo.Class`: 5 → `0x1C05 {handle, item, upgrade, slot, 0xFFFF, 0xFF}`; 6, 7, 8 → `0x1C03`; 10, 26, 37 → `0x1C02`; 4, 38 → nothing; any other class or no `ItemInfo` row → `0x1C04` | real | 2 |
+| `equipment_briefs` | `0x1C04` for slots 1 to 29, then per worn item in slot order by `ItemInfo.Class` (`Zone.Equipment.briefs/2`): 5 → `0x1C05 {handle, item, upgrade, slot, 0xFFFF, 0xFF}`; 6, 7, 8 → `0x1C03`; 10, 26, 37 → `0x1C02`; 4, 38 → nothing; any other class or no `ItemInfo` row → `0x1C04` | real | 2 |
 | `kq_team_type` | `0x583A {2}` | empty | 10 |
 | sight exchange | `0x1C09` / `0x1C07` batches of the standing NPCs and the players in sight (`Zone.Sight.entry/2`, [`sight.md`](sight.md)); the others in sight get `0x1C06` | real | 2 (mobs: 4) |
 | – | abstates `0x242A` / `0x1C18` (345, 291 with its reset after 5 s, 728) | absent | 4 |

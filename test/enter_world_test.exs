@@ -424,7 +424,7 @@ defmodule EnterWorldTest do
           walk_speed: 0,
           run_speed: 0,
           map_type: 0,
-          equipment: %{},
+          equipment: Persistence.Equipment.new([]),
           address: "",
           last_good: {0, 0}
         )

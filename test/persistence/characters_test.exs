@@ -31,8 +31,13 @@ defmodule Persistence.CharactersTest do
     assert {:ok, [first, second]} = Persistence.list_characters(0, id)
     assert Enum.sort(Map.keys(first)) == Enum.sort(@keys)
     assert [first.name, second.name] == ["A", "B"]
-    assert first.equipment == [%{slot: 3, item_id: 4, upgrade: 0}, %{slot: 12, item_id: 5, upgrade: 2}]
-    assert second.equipment == [%{slot: 1, item_id: 7, upgrade: 0}]
+
+    assert Persistence.Equipment.worn(first.equipment) == [
+             %{slot: 3, item_id: 4, upgrade: 0},
+             %{slot: 12, item_id: 5, upgrade: 2}
+           ]
+
+    assert Persistence.Equipment.worn(second.equipment) == [%{slot: 1, item_id: 7, upgrade: 0}]
     assert {:ok, []} = Persistence.list_characters(0, id + 100)
   end
 
@@ -124,7 +129,7 @@ defmodule Persistence.CharactersTest do
 
       assert {:ok, c} = Persistence.create_character(attrs(id))
       assert {:ok, [^c]} = Persistence.list_characters(0, id)
-      assert c.equipment == [%{slot: 12, item_id: 62_923, upgrade: 0}]
+      assert Persistence.Equipment.worn(c.equipment) == [%{slot: 12, item_id: 62_923, upgrade: 0}]
       assert c.kq_date == ~U[2026-11-15 09:06:40Z]
       assert {count(Item), count(Skill), count(Shortcut)} == {2, 2, 1}
 
@@ -259,7 +264,11 @@ defmodule Persistence.CharactersTest do
                hair_color: 5,
                face: 6,
                admin_level: 100,
-               equipment: [%{slot: 10, item_id: 1250, upgrade: 3}, %{slot: 25, item_id: 30_817, upgrade: 0}]
+               equipment:
+                 Persistence.Equipment.new([
+                   %{slot: 10, item_id: 1250, upgrade: 3},
+                   %{slot: 25, item_id: 30_817, upgrade: 0}
+                 ])
              }
     end
 
