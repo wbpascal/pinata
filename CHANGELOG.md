@@ -9,7 +9,7 @@ A character has an inventory: items can be moved, split, stacked, sorted, worn, 
 - A node with the WorldManager or the Zone part reads the item tables of the data directory at start-up (`ItemInfo.shn` with more columns, `ItemInfoServer.shn`, `BelongTypeInfo.shn`, `UseClassTypeInfo.shn`) and does not start when one is missing or damaged, when an item has no `ItemInfoServer` row, or when `Class`, `Type`, `Equip` or `ItemFunc` of an item holds a value outside the original's set; the error names the file and the row (#181).
 - The game log: creating and deleting a character and entering and leaving the world each write a row to the database table `game_log`, in the transaction of the action; `docs/user/operation.md`, "Game log", documents the columns, the event types and example queries. The setting `game_log.enabled` (default `true`) switches it off (#182).
 - Creating a character writes one game log row `item_created` per starting item, with its item key, item ID and count (#183).
-- A character that enters the world has its inventory and its equipment: the client shows the stored items with their counts, upgrades and end times, and the cen of the character. An item instance whose item is missing from the game data stays in the database and is not shown; a `warning` line gives the count at every map login (#185).
+- A character that enters the world has its inventory and its equipment: the client shows the stored items with their counts, upgrades and end times. An item instance whose item is missing from the game data stays in the database and is not shown; a `warning` line gives the count at every map login (#185).
 
 ### Moving from the previous version
 

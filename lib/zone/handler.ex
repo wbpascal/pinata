@@ -430,7 +430,6 @@ defmodule Zone.Handler do
 
   defp left({:error, :not_on_map}, _p), do: []
 
-  # The one close for a dead map instance; terminate/1 then has nothing to leave.
   defp skipped_lines(%Zone.Presence{character_id: id}, items) do
     %{unknown: unknown, invalid: invalid} = Zone.Items.skipped(items)
 
@@ -442,6 +441,7 @@ defmodule Zone.Handler do
   defp skipped_line(id, n, what),
     do: [{:log, :warning, "map login: character #{id}: #{n} item instances #{what} not sent"}]
 
+  # The one close for a dead map instance; terminate/1 then has nothing to leave.
   defp lost(state),
     do: {%{state | step: :left, presence: :none, menu: :none}, [{:close, :warning, "map instance lost"}]}
 
