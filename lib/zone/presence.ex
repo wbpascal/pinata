@@ -121,8 +121,9 @@ defmodule Zone.Presence do
   end
 
   @doc """
-  The stay in the world ended without a leave save (the map instance was lost): writes the game log row
-  `world_lost` with the reason. A failed write is logged by `Persistence` and changes nothing here.
+  The stay in the world ended without a leave save (the map instance was lost or the
+  session refused the map change): writes the game log row `world_lost` with the reason. A failed
+  write is logged by `Persistence` and changes nothing here.
   """
   @spec lost(t(), Persistence.lost_reason()) :: :ok
   def lost(%__MODULE__{} = p, reason) do
