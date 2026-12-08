@@ -125,20 +125,21 @@ defmodule WorldManager.CharacterCreate do
     check(ok?, :failed)
   end
 
-  # The first weapon (ItemInfo class 5) is equipped, everything else goes to the inventory in file order.
+  # The first weapon (ItemInfo class `:weapon`) is equipped, everything else goes to the inventory in file order.
   defp items(class) do
     rows = GameData.lookup(GameData.CharDefaultItem, :class, class)
 
     rows
     |> Enum.reduce_while({:ok, [], 0, false}, fn row, {:ok, acc, next, equipped?} ->
-      case GameData.follow(row, :item_id) do
-        {:ok, %{class: 5, equip: equip}} when not equipped? and equip in [10, 12] ->
-          {:cont, {:ok, [%{storage: 8, slot: equip, item_id: row.item_id, lot: row.lot} | acc], next, true}}
+      case GameData.item(row.item_id) do
+        {:ok, {%{class: :weapon, equip: equip}, _server}} when not equipped? and equip in [:lefthand, :righthand] ->
+          slot = GameData.ItemInfo.equip_slot(equip)
+          {:cont, {:ok, [%{storage: 8, slot: slot, item_id: row.item_id, lot: row.lot} | acc], next, true}}
 
-        {:ok, %{class: 5}} when not equipped? ->
+        {:ok, {%{class: :weapon}, _server}} when not equipped? ->
           {:halt, {:error, :failed}}
 
-        {:ok, _info} ->
+        {:ok, _item} ->
           {:cont, {:ok, [%{storage: 9, slot: next, item_id: row.item_id, lot: row.lot} | acc], next + 1, equipped?}}
 
         :error ->
