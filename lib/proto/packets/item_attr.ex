@@ -210,11 +210,11 @@ defmodule Proto.Packets.ItemAttr do
   @max_contents 8
 
   @doc """
-  The stack limit of a class: the largest lot its wire field holds (255, 65,535 or 4,294,967,295); `:error` for a
-  class without a lot.
+  The largest lot the wire field of a class holds (255, 65,535 or 4,294,967,295); `:error` for a class without a
+  lot. This is not `MaxLot`, the game's limit for one item, which is in `GameData.ItemInfo` and lies below it.
   """
-  @spec max_lot(class()) :: {:ok, pos_integer()} | :error
-  def max_lot(class) do
+  @spec max_wire_lot(class()) :: {:ok, pos_integer()} | :error
+  def max_wire_lot(class) do
     case Map.fetch(@layouts, class) do
       {:ok, {Lot, [{:uint, :lot, bits, _default}]}} -> {:ok, (1 <<< bits) - 1}
       _other -> :error
@@ -379,8 +379,10 @@ defmodule Proto.Packets.ItemAttr do
   end
 
   @doc """
-  Encodes an attribute to its wire bytes. A number too big for its field is `{:error, :out_of_range}`, never cut: a
-  lot above `max_lot/1` of its class, for example.
+  Encodes an attribute to its wire bytes. A value of a single-number field of the layout (`lot`, `upgrade`, `amount`,
+  …, the `uint` fields) too big for its field is `{:error, :out_of_range}` and is never cut: a lot above
+  `max_wire_lot/1` of its class, for example. The option and portal tuples, the chest flag, `ride_num` and the year
+  of an end time are not checked here.
   """
   @spec encode(t()) :: {:ok, binary()} | {:error, :out_of_range}
   def encode(%{class: class} = attr) do

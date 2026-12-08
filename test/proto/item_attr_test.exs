@@ -156,10 +156,10 @@ defmodule Proto.ItemAttrTest do
     assert {:ok, <<250, 0, _::binary>>} = ItemAttr.item(250, ItemAttr.default(:weapon))
   end
 
-  test "a lot at the stack limit of its class encodes; one above it is refused, never cut" do
+  test "a lot at the largest value its field holds encodes; one above it is refused, never cut" do
     for {class, bits} <- [bytelot: 8, wordlot: 16, dwrdlot: 32] do
       max = (1 <<< bits) - 1
-      assert ItemAttr.max_lot(class) == {:ok, max}
+      assert ItemAttr.max_wire_lot(class) == {:ok, max}
       at_limit = struct!(ItemAttr.default(class), lot: max)
       assert {:ok, <<^max::little-size(^bits)>> = encoded} = ItemAttr.encode(at_limit)
       assert ItemAttr.decode(class, encoded) == {:ok, at_limit}
@@ -169,7 +169,7 @@ defmodule Proto.ItemAttrTest do
       assert ItemAttr.item(250, above) == {:error, :out_of_range}
     end
 
-    assert ItemAttr.max_lot(:weapon) == :error
+    assert ItemAttr.max_wire_lot(:weapon) == :error
     assert ItemAttr.encode(struct!(ItemAttr.default(:weapon), upgrade: 256)) == {:error, :out_of_range}
   end
 
