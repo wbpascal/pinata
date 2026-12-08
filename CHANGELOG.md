@@ -4,6 +4,10 @@
 
 A character has an inventory: items can be moved, split, stacked, sorted, worn, dropped, picked up and used, and an item with an end time expires. Merchants sell and buy for cen, with a buy-back list and soul stones, and the storage keeper opens the account storage. Every action that changes an item or cen is written to a game log in the database. Maps have no mobs yet, and stats and skills do not work.
 
+### New
+
+- A node with the WorldManager or the Zone part reads the item tables of the data directory at start-up (`ItemInfo.shn` with more columns, `ItemInfoServer.shn`, `BelongTypeInfo.shn`, `UseClassTypeInfo.shn`) and does not start when one is missing or damaged, when an item has no `ItemInfoServer` row, or when `Class`, `Type`, `Equip` or `ItemFunc` of an item holds a value outside the original's set; the error names the file and the row (#181).
+
 ## 0.2.0 – Enter the world (2026-11-27)
 
 A character enters the world: the client loads the map, walks and runs, takes gates and town portals to other maps, sees other players and the standing NPCs, and chats (normal, shout, whisper). Logging out, a lost connection and a second login of the account save the character, and a character can be renamed on the character list. Maps have no mobs yet, and items and skills do not work.
