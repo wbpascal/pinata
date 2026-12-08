@@ -385,25 +385,72 @@ defmodule Persistence do
     end
   end
 
-  @doc "Sets the tutorial state of the character in a slot from 0 to 2 (skipped)."
-  @spec skip_tutorial(non_neg_integer(), pos_integer(), non_neg_integer()) :: :ok | {:error, :not_found | :database}
-  def skip_tutorial(world_id, account_id, slot) do
+  @type tutorial_item :: %{box: 8 | 9, slot: non_neg_integer(), item_id: non_neg_integer(), lot: pos_integer()}
+
+  @doc """
+  Sets the tutorial state of the character in a slot from 0 to 2 (skipped) and stores the tutorial items as item
+  instances (`Persistence.ItemOperation`), with one game log row `item_created` per stored item, in one transaction.
+  An item whose cell is occupied is not stored (D02 §8, "Duplicate Inven Cell ... (Skipped)"); the result lists these.
+  """
+  @spec skip_tutorial(non_neg_integer(), pos_integer(), non_neg_integer(), [tutorial_item()]) ::
+          {:ok, [tutorial_item()]} | {:error, :not_found | :database}
+  def skip_tutorial(world_id, account_id, slot, items) do
     repo = Repo.active()
+    now = DateTime.from_unix!(Clock.system_time(:second))
 
-    result =
-      transact(repo, "skip_tutorial", fn ->
-        query =
-          from(c in Character,
-            where: c.world_id == ^world_id and c.account_id == ^account_id and c.slot == ^slot and c.tutorial_state == 0
-          )
+    transact(repo, "skip_tutorial", fn ->
+      query =
+        from(c in Character,
+          where: c.world_id == ^world_id and c.account_id == ^account_id and c.slot == ^slot and c.tutorial_state == 0
+        )
 
-        case repo.update_all(query, set: [tutorial_state: 2]) do
-          {1, _} -> {:ok, :skipped}
-          {0, _} -> {:error, :not_found}
-        end
-      end)
+      with id when is_integer(id) <- repo.one(select(query, [c], c.id)),
+           {1, _} <- repo.update_all(query, set: [tutorial_state: 2]) do
+        owner = %{world_id: world_id, account_id: account_id, character_id: id}
+        {occupied, free} = Enum.split_with(items, &occupied?(repo, id, &1))
+        give_tutorial_items(repo, now, owner, free, occupied)
+      else
+        _not_found -> {:error, :not_found}
+      end
+    end)
+  end
 
-    with {:ok, :skipped} <- result, do: :ok
+  defp occupied?(repo, id, item) do
+    repo.exists?(from(i in ItemInstance, where: i.character_id == ^id and i.box == ^item.box and i.slot == ^item.slot))
+  end
+
+  defp give_tutorial_items(repo, now, owner, free, occupied) do
+    creates =
+      for i <- free do
+        new = %{box: i.box, slot: i.slot, item_id: i.item_id, lot: i.lot, upgrade: 0, expires_at: nil, attributes: %{}}
+        {:create, Map.merge(owner, new)}
+      end
+
+    log = fn keys ->
+      for {i, key} <- Enum.zip(free, keys) do
+        {:item_created,
+         %{
+           account_id: owner.account_id,
+           character_id: owner.character_id,
+           item_key: key,
+           item_id: i.item_id,
+           count: i.lot,
+           details: %{"box" => i.box, "slot" => i.slot}
+         }}
+      end
+    end
+
+    case ItemOperation.run(repo, now, creates, log) do
+      {:ok, _keys} ->
+        {:ok, occupied}
+
+      {:error, :mismatch} ->
+        Logger.error("Persistence: the database failed in skip_tutorial: a tutorial item cell is occupied")
+        {:error, :database}
+
+      {:error, :database} ->
+        {:error, :database}
+    end
   end
 
   @type save_kind :: :auto | {:leave, non_neg_integer()} | {:map_change, non_neg_integer()}

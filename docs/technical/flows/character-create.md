@@ -64,7 +64,7 @@ A name has 1 to 20 bytes (W01-B4 kept: the original takes 20 bytes, the client f
 | race | the class (`g_ClassRace`: class 0 gives 0, 1 to 10 and 21 to 25 give 1, 11 to 15 and 26 to 27 give 2, 16 to 20 give 3); the race bits of the request are ignored |
 | gender, class, hair, hair colour, face | the request |
 | tutorial state | 2 for class 26, else 0 |
-| items | `ITEM` rows in file order: the first with `ItemInfo.Class` 5 (`weapon`) is equipped (box 8, slot `ItemInfo.Equip`, 10 or 12), the others go to box 9 with slots 0, 1, 2, ... ; `Lot` from the row; each is a row of `item_instances` with its item key and the default attribute of its class |
+| items | `ITEM` rows in file order, placed by `WorldManager.StartingItems` (the tutorial skip uses the same rule): the first with `ItemInfo.Class` 5 (`weapon`) is equipped (box 8, slot `ItemInfo.Equip`, 10 or 12), the others go to box 9 with slots 0, 1, 2, ... ; `Lot` from the row; each is a row of `item_instances` with its item key and the default attribute of its class |
 | skills, shortcuts | `SKILL` and `SHORTCUT` rows of the class (the last row of a slot wins) |
 | `kq_date` | the creation time; no Kingdom Quest map, position 0 |
 

@@ -96,6 +96,9 @@ Lines an administrator acts on:
 | `Login: connection closed: login refused, unknown or expired login token, peer <peer>` | info | the client used a login token that does not exist, was used or is older than 10 s |
 | `GameData: Client data check: 49 tables hashed, <n> ms` | info | a node with the Zone part hashed the client tables at start |
 | `WorldManager: character login refused: map <map> is not running, peer <peer>` | info | a character's stored map runs on no Zone node; the client is told "The Map is under maintenance" |
+| `WorldManager: character list: character <id>: worn item <item_id> in slot <slot> has no game data row, not shown, peer <peer>` | warning | a worn item of a character has no `ItemInfo` / `ItemInfoServer` row in the data directory; the character list and the look in the world leave it out, and the item stays in the database. Restore the data directory if it was edited (same cause as the `Zone: map login` line above) |
+| `WorldManager: tutorial skip: character <id>: item <item_id> not given, box <box> slot <slot> is occupied, peer <peer>` | warning | the character skipped the tutorial but the cell of a tutorial item already holds an item; the item is not given and the skip goes on. `tables/DefaultCharacterData/ITEM.csv` and `tables/TutorialCharacterData/DEFAULT_ITEM.csv` both give the class an item for the same cell: change one of them |
+| `WorldManager: tutorial skip refused: character <id>: a tutorial item of class <class> is unknown or a weapon for no hand, peer <peer>` | warning | a row of the class in `tables/TutorialCharacterData/DEFAULT_ITEM.csv` names an item `ItemInfo.shn` does not have, or a weapon whose `Equip` is not a hand (10 or 12); the skip is refused with an error code and the character stays at the tutorial question. Fix the row |
 | `WorldManager: character login failed, database failure, peer <peer>` / `WorldManager: tutorial skip failed, database failure, peer <peer>` | warning | the database failed; look for the `Persistence` line before it |
 | `Zone: connection closed: Client data check failed: character "<name>", table <table>, server <hash>, client "<hash>", peer <peer>` | warning | the client's copy of a table differs from the server's (see "Client data check" below) |
 | `Zone: map login accepted: character <id>, map <map>, peer <peer>` | info | the client entered the Zone node |
@@ -183,7 +186,7 @@ A column that does not apply to an event type is null. Two indexes serve the usu
 | `character_deleted` | a character is deleted | `account_id`, `character_id` (the deleted id), `details` `{"slot": n}` |
 | `world_entered` | a character enters the world from character select | `account_id`, `character_id`, `map` (the stored map it enters) |
 | `world_left` | a character leaves the world: back to character select, quit, a lost connection, a second login, a stop of the server | `account_id`, `character_id`, `map` (the saved map), `details` `{"play_minutes": n}` |
-| `item_created` | a character is created: one row per starting item | `account_id`, `character_id`, `item_key`, `item_id`, `count`, `details` `{"box": b, "slot": s}` |
+| `item_created` | a character is created: one row per starting item; a character skips the tutorial: one row per tutorial item given | `account_id`, `character_id`, `item_key`, `item_id`, `count`, `details` `{"box": b, "slot": s}` |
 
 Later versions add types (items, money, trades). Never logged: chat, map changes, emotes and refused requests; refusals are in the server log. A `world_entered` row has no `world_left` row when the entry fails after the character was loaded, when the map process or the node crashes, and when the client never arrives on the new map after a map change to another node.
 

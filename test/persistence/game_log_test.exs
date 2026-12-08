@@ -118,6 +118,33 @@ defmodule Persistence.GameLogTest do
       assert length(rows()) == 3
     end
 
+    test "skip_tutorial/4 writes item_created per stored item; :not_found and an occupied cell write none", %{id: id} do
+      weapon = %{box: 8, slot: 12, item_id: 1750, lot: 1}
+      c = Factory.character(id, %{slot: 4, name: "Tut", tutorial_state: 0})
+      assert {:error, :not_found} = Persistence.skip_tutorial(0, id, 5, [weapon])
+      assert rows() == []
+
+      assert {:ok, []} = Persistence.skip_tutorial(0, id, 4, [weapon])
+      key = repo().one!(from(i in ItemInstance, where: i.character_id == ^c.id, select: i.id))
+
+      assert take(rows()) == [
+               row(%{
+                 type: "item_created",
+                 account_id: id,
+                 character_id: c.id,
+                 item_key: key,
+                 item_id: 1750,
+                 count: 1,
+                 details: %{"box" => 8, "slot" => 12}
+               })
+             ]
+
+      d = Factory.character(id, %{slot: 5, name: "Busy", tutorial_state: 0})
+      Factory.item(d.id, 12, 1250)
+      assert {:ok, [^weapon]} = Persistence.skip_tutorial(0, id, 5, [weapon])
+      assert length(rows()) == 1
+    end
+
     test "delete_character/3 writes character_deleted; :not_found writes none", %{id: id} do
       c = Factory.character(id, %{slot: 4, name: "Gone"})
       assert {:error, :not_found} = Persistence.delete_character(0, id, 1)
@@ -172,6 +199,8 @@ defmodule Persistence.GameLogTest do
       assert {:ok, _} = Persistence.load_character(0, id, c.id)
       assert :ok = Persistence.save_character(0, c.id, @saved, {:leave, 3})
       assert :ok = Persistence.delete_character(0, id, 2)
+      Factory.character(id, %{slot: 4, name: "Tut", tutorial_state: 0})
+      assert {:ok, []} = Persistence.skip_tutorial(0, id, 4, [%{box: 8, slot: 12, item_id: 1750, lot: 1}])
       assert rows() == []
     end
   end
@@ -183,6 +212,16 @@ defmodule Persistence.GameLogTest do
       assert_failed(log, "create_character")
       assert Persistence.list_characters(0, id) == {:ok, []}
       assert {count(ItemInstance), count(Skill), count(Shortcut)} == {0, 0, 0}
+    end
+
+    test "skip_tutorial/4", %{id: id} do
+      Factory.character(id, %{slot: 4, name: "Tut", tutorial_state: 0})
+      table_off()
+      item = %{box: 8, slot: 12, item_id: 1750, lot: 1}
+      log = TestLog.capture(fn -> assert {:error, :database} = Persistence.skip_tutorial(0, id, 4, [item]) end)
+      assert_failed(log, "skip_tutorial")
+      assert {:ok, [%{tutorial_state: 0}]} = Persistence.list_characters(0, id)
+      assert count(ItemInstance) == 0
     end
 
     test "delete_character/3", %{id: id} do

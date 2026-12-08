@@ -420,25 +420,43 @@ defmodule Persistence.CharactersTest do
     end
   end
 
-  describe "skip_tutorial/3" do
+  describe "skip_tutorial/4" do
+    @weapon %{box: 8, slot: 12, item_id: 1750, lot: 1}
+
     test "sets tutorial state 0 to 2", %{id: id} do
       Factory.character(id, %{slot: 1, name: "Tut", tutorial_state: 0})
-      assert :ok = Persistence.skip_tutorial(0, id, 1)
+      assert {:ok, []} = Persistence.skip_tutorial(0, id, 1, [])
       assert {:ok, [%{tutorial_state: 2}]} = Persistence.list_characters(0, id)
       refute Persistence.Repo.active().in_transaction?()
     end
 
+    test "stores the tutorial items", %{id: id} do
+      c = Factory.character(id, %{slot: 1, name: "Tut", tutorial_state: 0})
+      assert {:ok, []} = Persistence.skip_tutorial(0, id, 1, [@weapon])
+      assert {:ok, [%{tutorial_state: 2}]} = Persistence.list_characters(0, id)
+      assert Factory.item_instances({:character, c.id}) == [{8, 12, 1750, 1}]
+    end
+
+    test "an occupied cell is not given and listed", %{id: id} do
+      c = Factory.character(id, %{slot: 1, name: "Tut", tutorial_state: 0})
+      Factory.item(c.id, 12, 1250)
+      assert {:ok, [@weapon]} = Persistence.skip_tutorial(0, id, 1, [@weapon])
+      assert {:ok, [%{tutorial_state: 2}]} = Persistence.list_characters(0, id)
+      assert Factory.item_instances({:character, c.id}) == [{8, 12, 1250, 1}]
+    end
+
     test "a state other than 0 and an empty slot are not found", %{id: id} do
-      Factory.character(id, %{slot: 0, name: "Done", tutorial_state: 1})
-      assert {:error, :not_found} = Persistence.skip_tutorial(0, id, 0)
-      assert {:error, :not_found} = Persistence.skip_tutorial(0, id, 2)
+      c = Factory.character(id, %{slot: 0, name: "Done", tutorial_state: 1})
+      assert {:error, :not_found} = Persistence.skip_tutorial(0, id, 0, [@weapon])
+      assert {:error, :not_found} = Persistence.skip_tutorial(0, id, 2, [@weapon])
       assert {:ok, [%{tutorial_state: 1}]} = Persistence.list_characters(0, id)
+      assert Factory.item_instances({:character, c.id}) == []
     end
 
     test "a database failure is an error value", %{id: id} do
       Persistence.Repo.active().query!("ALTER TABLE characters RENAME TO characters_off")
       on_exit(fn -> Persistence.Repo.active().query!("ALTER TABLE characters_off RENAME TO characters") end)
-      assert {:error, :database} = Persistence.skip_tutorial(0, id, 0)
+      assert {:error, :database} = Persistence.skip_tutorial(0, id, 0, [])
     end
   end
 

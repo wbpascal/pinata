@@ -125,30 +125,11 @@ defmodule WorldManager.CharacterCreate do
     check(ok?, :failed)
   end
 
-  # The first weapon (ItemInfo class `:weapon`) is equipped, everything else goes to the inventory in file order.
+  # Placement of the starting items: `WorldManager.StartingItems`.
   defp items(class) do
-    rows = GameData.lookup(GameData.CharDefaultItem, :class, class)
-
-    rows
-    |> Enum.reduce_while({:ok, [], 0, false}, fn row, {:ok, acc, next, equipped?} ->
-      case GameData.item(row.item_id) do
-        {:ok, {%{class: :weapon, equip: equip}, _server}} when not equipped? and equip in [:lefthand, :righthand] ->
-          slot = GameData.ItemInfo.equip_slot(equip)
-          {:cont, {:ok, [%{box: 8, slot: slot, item_id: row.item_id, lot: row.lot} | acc], next, true}}
-
-        {:ok, {%{class: :weapon}, _server}} when not equipped? ->
-          {:halt, {:error, :failed}}
-
-        {:ok, _item} ->
-          {:cont, {:ok, [%{box: 9, slot: next, item_id: row.item_id, lot: row.lot} | acc], next + 1, equipped?}}
-
-        :error ->
-          {:halt, {:error, :failed}}
-      end
-    end)
-    |> case do
-      {:ok, acc, _next, _equipped?} -> {:ok, Enum.reverse(acc)}
-      {:error, _} = error -> error
+    case GameData.CharDefaultItem |> GameData.lookup(:class, class) |> WorldManager.StartingItems.place() do
+      {:ok, items} -> {:ok, items}
+      {:error, :unusable_item} -> {:error, :failed}
     end
   end
 

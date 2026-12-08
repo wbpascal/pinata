@@ -119,8 +119,14 @@ defmodule EnterWorldTest do
     assert log =~ "[info] WorldManager: character login refused: map GuildT01 is not running, peer 127.0.0.1:"
   end
 
-  test "tutorial state 0: a skip saves state 2 and enters on the stored map", %{id: id} do
-    Factory.character(id, %{slot: 3, name: "Tut", tutorial_state: 0})
+  # The tutorial weapon of the Factory default class 1 (item 250) and its cell.
+  defp tutorial_weapon do
+    {:ok, {%{equip: equip}, _server}} = GameData.item(250)
+    {8, GameData.ItemInfo.equip_slot(equip), 250, 1}
+  end
+
+  test "tutorial state 0: a skip gives the weapon of the class, saves state 2 and enters on the stored map", %{id: id} do
+    c = Factory.character(id, %{slot: 3, name: "Tut", tutorial_state: 0})
     {client, _handle} = world_login("admin")
     <<slot>> = capture(@tutorial, 0x1001, :client)
     assert slot == 3
@@ -130,6 +136,27 @@ defmodule EnterWorldTest do
     client = client |> recv!(ack_1003()) |> TestClient.option_pushes!()
     assert {[avatar], _client} = list(client)
     assert {avatar.tutorial_state, avatar.loginmap} == {2, "RouN"}
+
+    {8, slot, 250, 1} = weapon = tutorial_weapon()
+    assert Factory.item_instances({:character, c.id}) == [weapon]
+    assert Enum.at(avatar.equip, Enum.find_index(Persistence.Equipment.look_slots(), &(&1 == slot))) == 250
+  end
+
+  test "a skip whose weapon cell is occupied still enters, gives no second item and writes one line", %{id: id} do
+    c = Factory.character(id, %{slot: 3, name: "Tut", tutorial_state: 0})
+    {8, slot, 250, 1} = tutorial_weapon()
+    Factory.item(c.id, slot, 1250)
+    {client, _handle} = world_login("admin")
+    {<<0x10, 0x11, 0>>, client} = char_login(client, 3)
+
+    log = TestLog.capture(fn -> client |> send!(<<0x11, 0x11, 1>>) |> recv!(ack_1003()) end)
+
+    assert Factory.item_instances({:character, c.id}) == [{8, slot, 1250, 1}]
+
+    line =
+      ~r/\[warning\] WorldManager: tutorial skip: character #{c.id}: item 250 not given, box 8 slot #{slot} is occupied, peer /
+
+    assert [_] = Regex.scan(line, log)
   end
 
   test "tutorial state 0: \"yes\" answers 0x145, keeps the state and asks again", %{id: id} do
@@ -284,6 +311,19 @@ defmodule EnterWorldTest do
 
       assert {^state, [{:log, :warning, "tutorial skip failed, database failure"}, {:send, ^fail}]} =
                WorldManager.Handler.handle_info(state, {:tutorial_skipped, %{}, {:error, :database}})
+
+      unusable = %CharLoginfailAck{error: 0x31E9}
+
+      assert {^state, [{:log, :warning, _line}, {:send, ^unusable}]} =
+               WorldManager.Handler.handle_info(
+                 state,
+                 {:tutorial_skipped, %{id: 7, class: 1}, {:error, :unusable_item}}
+               )
+
+      occupied = [%{box: 8, slot: 12, item_id: 250, lot: 1}]
+
+      assert {^state, [{:log, :warning, _line}, {:perform, {:find_zone, 0, %{id: 7}}}]} =
+               WorldManager.Handler.handle_info(state, {:tutorial_skipped, %{id: 7}, {:ok, occupied}})
     end
 
     test "a kick writes its line before it sends 0x0C18" do

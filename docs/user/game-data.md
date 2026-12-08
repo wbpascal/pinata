@@ -27,6 +27,7 @@ Files that are not listed here are not read yet, and changing them has no effect
 | `tables/DefaultCharacterData/SKILL.csv` | starting skills per class | | [reference](../technical/tables.md#chardefaultskill) |
 | `tables/DefaultCharacterData/QUEST.csv` | starting quests per class | | [reference](../technical/tables.md#chardefaultquest) |
 | `tables/DefaultCharacterData/SHORTCUT.csv` | starting shortcuts per class | | [reference](../technical/tables.md#chardefaultshortcut) |
+| `tables/TutorialCharacterData/DEFAULT_ITEM.csv` | items a character gets when it skips the tutorial, per class | change the tutorial weapon | [reference](../technical/tables.md#tutorialdefaultitem) |
 | `tables/World/Field/FieldList.csv` | the maps that run, chat and shout per map | | [reference](../technical/tables.md#fieldlist) |
 | `tables/World/NPC/ShineNPC.csv` | NPCs on the maps | | [reference](../technical/tables.md#shinenpc) |
 | `tables/World/NPC/LinkTable.csv` | destinations of gates | | [reference](../technical/tables.md#linktable) |
@@ -36,7 +37,7 @@ Files that are not listed here are not read yet, and changing them has no effect
 | `shn/SpamerPenalty.shn` | penalties of the chat spam filter | | [reference](../technical/tables.md#spamerpenalty) |
 | `shn/SpamerPenaltyRule.shn` | the rule of the chat spam filter | | [reference](../technical/tables.md#spamerpenaltyrule) |
 
-A node with the WorldManager part reads the character creation tables and the four item tables; a node with the Zone
+A node with the WorldManager part reads the character creation tables, `tables/TutorialCharacterData/DEFAULT_ITEM.csv` and the four item tables; a node with the Zone
 part reads the map tables, `MapInfo.shn` and the four item tables.
 
 ## Where the client must match
@@ -70,3 +71,12 @@ the same file to every client: a client with another copy is refused when it ent
 
 This version loads the prices; buying and selling at merchants come with the merchant work of this milestone, so a
 changed price has no effect in the game yet.
+
+### Change the tutorial weapon
+
+1. Edit the row of the class in `tables/TutorialCharacterData/DEFAULT_ITEM.csv`: `ItemID` must be an item of
+   `shn/ItemInfo.shn` (and of `shn/ItemInfoServer.shn`). A weapon needs `Equip` 10 or 12 (a hand); otherwise the
+   skip of the tutorial is refused and the character cannot enter the world that way.
+2. Start every node again.
+
+A character that skips the tutorial gets these items afterwards; characters that already skipped it keep what they have.

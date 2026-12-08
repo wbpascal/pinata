@@ -133,35 +133,45 @@ defmodule WorldManager.CharacterListTest do
   test "equipment and upgrades are mapped", %{id: id} do
     c = Factory.character(id)
     upgrades = %{10 => 1, 12 => 2, 7 => 3, 19 => 4, 21 => 5}
-    for slot <- [15 | @equip_slots], do: Factory.item(c.id, slot, 1000 + slot, Map.get(upgrades, slot, 0))
+
+    ids =
+      GameData.ItemInfo
+      |> GameData.all()
+      |> Enum.map(& &1.id)
+      |> Enum.filter(&match?({:ok, _}, GameData.item(&1)))
+      |> Enum.take(21)
+
+    items = Map.new(Enum.zip([15 | @equip_slots], ids))
+    for {slot, item_id} <- items, do: Factory.item(c.id, slot, item_id, Map.get(upgrades, slot, 0))
 
     {<<0x14, 0x0C, _::little-16, 1, record::binary>>, _client} = world_login() |> list()
 
     assert for(<<v::little-16 <- binary_part(record, 0x30, 40)>>, do: v) ==
-             [
-               1001,
-               1024,
-               1012,
-               1007,
-               1010,
-               1019,
-               1021,
-               1022,
-               1020,
-               1008,
-               1027,
-               1028,
-               1026,
-               1011,
-               1013,
-               1009,
-               1017,
-               1018,
-               1025,
-               1029
-             ]
+             Enum.map(@equip_slots, &Map.fetch!(items, &1))
 
     assert binary_part(record, 0x58, 3) == <<0x21, 0x43, 0xF5>>
+  end
+
+  test "a worn item without game data row is left out, with one line", %{id: id} do
+    assert GameData.item(65_535) == :error
+    c = Factory.character(id)
+    Factory.item(c.id, 12, 65_535, 3)
+    Factory.item(c.id, 10, 1250)
+
+    log =
+      TestLog.capture(fn ->
+        {<<0x14, 0x0C, _::little-16, 1, record::binary>>, _client} = world_login() |> list()
+        values = for <<v::little-16 <- binary_part(record, 0x30, 40)>>, do: v
+        assert Enum.at(values, Enum.find_index(@equip_slots, &(&1 == 12))) == 0xFFFF
+        assert Enum.at(values, Enum.find_index(@equip_slots, &(&1 == 10))) == 1250
+        # upgrade nibbles: lefthand, righthand (low, high of the first byte)
+        assert binary_part(record, 0x58, 1) == <<0x00>>
+      end)
+
+    line =
+      ~r/\[warning\] WorldManager: character list: character #{c.id}: worn item 65535 in slot 12 has no game data row, not shown, peer /
+
+    assert [_] = Regex.scan(line, log)
   end
 
   test "other accounts and other worlds are not listed", %{id: id} do

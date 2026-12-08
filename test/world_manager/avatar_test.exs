@@ -34,4 +34,19 @@ defmodule WorldManager.AvatarTest do
     assert avatar.equip == List.duplicate(0xFFFF, 20)
     assert Proto.Packets.Avatar.__packet__().size == 130
   end
+
+  describe "unknown_items/1" do
+    defp with_worn(worn), do: %{equipment: Persistence.Equipment.new(worn)}
+
+    test "known items and an unknown item outside the look slots are not listed" do
+      assert GameData.item(65_535) == :error
+      worn = [%{slot: 12, item_id: 1750, upgrade: 0}, %{slot: 15, item_id: 65_535, upgrade: 0}]
+      assert WorldManager.Avatar.unknown_items(with_worn(worn)) == []
+    end
+
+    test "an unknown item in a look slot is listed" do
+      worn = [%{slot: 12, item_id: 65_535, upgrade: 2}, %{slot: 10, item_id: 1250, upgrade: 0}]
+      assert WorldManager.Avatar.unknown_items(with_worn(worn)) == [%{slot: 12, item_id: 65_535, upgrade: 2}]
+    end
+  end
 end

@@ -15,8 +15,6 @@ defmodule Replay.Setups do
   fields that show the earlier state by index.
   """
 
-  import Ecto.Query
-
   # the attribute bytes of the mushroom house 31000 in every burst
   @mushroom_house <<0xFF, 0xEC, 0xBB, 0x76>>
   @account_b_password "098f6bcd4621d373cade4e832627b4f6"
@@ -294,7 +292,7 @@ defmodule Replay.Setups do
   its 0x0C14 lists, `Test1235` with the stored values its first 0x1038 shows (experience, position, HP, SP, money,
   stones) and the items of the `0x1047` of its login burst (`zone#1`), and the account `testaccountB` without a
   character: B creates `X14B` in the capture (0x1401). The capture gave it character number 8; the highest id here is
-  7, so the next one is 8. Its weapon is seeded before its map login (`second_client_tutorial_weapon/0`).
+  7, so the next one is 8. Its weapon 1750 comes from the tutorial skip in the capture.
   """
   @spec second_client_in_sight() :: :ok
   def second_client_in_sight do
@@ -339,24 +337,6 @@ defmodule Replay.Setups do
 
     {:ok, _b} = Persistence.create_account("testaccountB", "098f6bcd4621d373cade4e832627b4f6")
     :ok
-  end
-
-  @doc """
-  Seed of the exception of ADR 0008 for `26_11_15_14_second-client-in-sight`, run before B's `0x1801` (index 191):
-  the worn item of the `0x1047` of B's login burst (`zone#2`), weapon 1750 in slot 12. The original gives it at the
-  tutorial skip `0x1111 {1}` (`DEFAULT_ITEM` of `TutorialCharacterData.txt`, D02 §8); the rebuild's skip gives no
-  item. `X14B` is created in the capture, so `second_client_in_sight/0` cannot seed it.
-  """
-  @spec second_client_tutorial_weapon() :: :ok
-  def second_client_tutorial_weapon do
-    t = transcript("26_11_15_14_second-client-in-sight")
-
-    id =
-      Persistence.Repo.active().one!(
-        from(c in Persistence.Character, where: c.world_id == 0 and c.name == ^"X14B", select: c.id)
-      )
-
-    seed(for %{box: 8} = seed <- burst(t, "zone#2", id), do: seed)
   end
 
   @doc """

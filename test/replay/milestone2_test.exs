@@ -675,7 +675,7 @@ defmodule Replay.Milestone2Test do
   # 5 (milestone 4), the P02-B27 storm between &dimension 1 and &dimension 0 (computed_deferrals/1), the packets of
   # our dimension exchange the capture does not have (@dimension_deferrals, issue 154), abstates, monsters, the
   # dropped item, the box 12 0x1047 and the 0x3001 of the mushroom house (milestone 11), the regular 0x1035. B's
-  # weapon 1750, which the original gives at the tutorial skip, is seeded before B's 0x1801 (index 191).
+  # weapon 1750 comes from the rebuild's tutorial skip (D02 §8).
   # late_ms: 200 as in walk-run-portals.
   test "26_11_15_14_second-client-in-sight" do
     name = "26_11_15_14_second-client-in-sight"
@@ -698,7 +698,6 @@ defmodule Replay.Milestone2Test do
       late_ms: 200,
       handles: @x14b_number,
       before: %{
-        191 => &Replay.Setups.second_client_tutorial_weapon/0,
         10_773 => fn -> Replay.Topology.all(Application, :put_env, [:pinata, :random_source, TestRandomSpot]) end
       }
     )
