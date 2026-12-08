@@ -6,7 +6,7 @@ defmodule GmCommandTest do
   # The kick is asynchronous: the GM's notice and the 0x1805 of the kicked player can come in either order (the capture
   # has 0x1805 first), so the tests read both without their order.
   use ExUnit.Case, async: false
-  import TestDriver, only: [in_world: 4, complete: 1, connect: 1, map_login: 2, wait_until: 1]
+  import TestDriver, only: [in_world: 4, complete: 1, connect: 1, map_login: 2, wait_until: 1, leave!: 2]
 
   @moduletag capture_log: true
 
@@ -131,6 +131,7 @@ defmodule GmCommandTest do
         az = az |> send!(line(<<"&", 0xBC, 0xFB, 0xBE, 0xEE>>)) |> recv!(@hidden) |> nothing!()
         nothing!(recv!(bz, gone(a.handle)))
         nothing!(az)
+        leave!([a, b], t.call)
       end
 
       test "&linkto <map> <x> <y> on the own map: 0x1809", t do
@@ -179,6 +180,7 @@ defmodule GmCommandTest do
       log = TestLog.capture(fn -> az |> send!(@adminlevel) |> send!(line("&hide")) |> nothing!() end)
       refute log =~ "GM command"
       nothing!(b.zone)
+      leave!([a, b], t.call)
     end
 
     test "an unknown word answers Invalid command and is logged", t do
@@ -214,6 +216,7 @@ defmodule GmCommandTest do
       assert Enum.all?(appears, &match?(<<0x08, 0x1C, _::binary>>, &1))
       bz |> seen!() |> nothing!()
       nothing!(az)
+      leave!([a, b], t.call)
     end
 
     test "&kickout on the same node (scenario 52)", t do
@@ -240,6 +243,7 @@ defmodule GmCommandTest do
       b = in_world(t, "second", "X14B", create: %{login_x: 6500, login_y: 9800})
       a.zone |> seen!() |> send!(line("&kickout Nobody")) |> recv!(notice("Nobody is not in game")) |> nothing!()
       nothing!(b.zone)
+      leave!([a, b], t.call)
     end
 
     test "&kickout of a player between two maps: 0x0C17, its later 0x1801 is refused", t do

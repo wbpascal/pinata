@@ -2,7 +2,7 @@ defmodule SightTest do
   # End-to-end over real sockets: the entry exchange, 0x1C01, 0x1805 and dimensions between two test clients on
   # RouN, and the batches and the crowd shrink with stub players entered straight into the map instance.
   use ExUnit.Case, async: false
-  import TestDriver, only: [in_world: 4, endpoints: 0, wait_until: 1]
+  import TestDriver, only: [in_world: 4, endpoints: 0, wait_until: 1, leave!: 1]
 
   @moduletag capture_log: true
 
@@ -162,6 +162,7 @@ defmodule SightTest do
     assert %BriefinfoLogincharacterCmd{name: "Bobby", x: 6500, y: 9800, mode: 1} = appear
     assert appear.handle == b.handle
     nothing!(zone)
+    leave!([a, b])
   end
 
   test "0x1C01 in sight and out of sight, unknown handle, own handle", %{map: map} do
@@ -184,6 +185,7 @@ defmodule SightTest do
     assert Enum.all?(Enum.drop(bodies, -1), &(op(&1) == 0x1C08))
     assert List.last(bodies) == <<0x0E, 0x1C, b.handle::little-16>>
     %{b | zone: zone} |> inform(a.handle) |> nothing!()
+    leave!([a, b])
   end
 
   test "a player that leaves is announced with 0x1805" do
@@ -215,6 +217,7 @@ defmodule SightTest do
     {packet, _zone} = packet!(a.zone)
     assert %BriefinfoLogincharacterCmd{name: "Bobby"} = packet
     assert packet.handle == b.handle
+    leave!([a, b])
   end
 
   test "players in sight go out in 0x1C07 batches of 28, in walk order", %{map: map} do
@@ -223,6 +226,7 @@ defmodule SightTest do
     {b, sight} = enter("bobby", "Bobby")
     assert [28, 2] = for(%BriefinfoCharacterCmd{chars: c} <- sight, do: length(c))
     assert Enum.map(chars(sight), & &1.handle) == Zone.Grid.walk_order(stubs, @b_pos, b.handle)
+    leave!([b])
   end
 
   test "a crowd shrinks the radius of the entry exchange", %{map: map} do
@@ -234,7 +238,7 @@ defmodule SightTest do
     assert length(chars(sight)) == 100
     refute Enum.any?(chars(sight), &(&1.handle == far))
     refute_receive {:cluster, {:packets, _}}, 100
-    _ = b
+    leave!([b])
   end
 
   test "without a crowd the player at 1100 units is in the exchange", %{map: map} do
@@ -244,6 +248,7 @@ defmodule SightTest do
     assert [%{handle: ^far}] = chars(sight)
     handle = b.handle
     assert_receive {:cluster, {:packets, [%BriefinfoLogincharacterCmd{handle: ^handle}]}}
+    leave!([b])
   end
 
   defp flush do

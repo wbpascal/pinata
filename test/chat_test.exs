@@ -4,7 +4,7 @@ defmodule ChatTest do
   # (26_11_21_45_walk-sit-emote-stop-shout-whisper-cast-abort, line 844); no player 0x2002 was captured, its bytes
   # follow docs/pseudocode/zone/Z02-actions.md §3.1.
   use ExUnit.Case, async: false
-  import TestDriver, only: [in_world: 4, wait_until: 1]
+  import TestDriver, only: [in_world: 4, wait_until: 1, leave!: 2]
 
   @moduletag capture_log: true
 
@@ -102,6 +102,7 @@ defmodule ChatTest do
         b = in_world(t, "second", "X45B", create: %{login_x: 6500, login_y: 9800})
         a.zone |> seen!() |> send!(@hello) |> recv!(someone(a.handle, "hello")) |> nothing!()
         b.zone |> recv!(someone(a.handle, "hello")) |> nothing!()
+        leave!([a, b], t.call)
       end
     end
   end
@@ -141,6 +142,7 @@ defmodule ChatTest do
       TestClock.set(1_000_000_000 + 2_001_000)
       a.zone |> send!(@shout14x) |> recv!(@someone14x) |> nothing!()
       b.zone |> recv!(@someone14x) |> nothing!()
+      leave!([a, b], t.call)
     end
 
     test "a shout on a map with the Shout flag off is dropped", t do
@@ -169,6 +171,7 @@ defmodule ChatTest do
       assert s in [9, 10]
       nothing!(zone)
       b.zone |> recv!(line) |> recv!(line) |> nothing!()
+      leave!([a, b], t.call)
     end
 
     test "item links are relayed; a wrong size and 77 links are dropped", t do
@@ -199,6 +202,7 @@ defmodule ChatTest do
       log = TestLog.capture(fn -> Process.get(:zone) |> send!(shout("h", 77, many)) |> nothing!() end)
       assert [_] = Regex.scan(~r/\[info\] Zone: shout dropped: 77 item links, peer /, log)
       nothing!(bz)
+      leave!([a, b], t.call)
     end
 
     test "0x082F answers 0x0830 with ShoutLevel and ShoutDelay", t do

@@ -3,7 +3,7 @@ defmodule MovementTest do
   # bytes of scenario 45 (re-data/captures, transcript test/replay/transcripts/26_11_21_45_*.txt) and of
   # walk-run-portals.
   use ExUnit.Case, async: false
-  import TestDriver, only: [in_world: 4, endpoints: 0, wait_until: 1]
+  import TestDriver, only: [in_world: 4, endpoints: 0, wait_until: 1, leave!: 1]
 
   @moduletag capture_log: true
 
@@ -94,6 +94,7 @@ defmodule MovementTest do
     b_zone |> send!(<<0x12, 0x20>> <> hex("24190000c5220000")) |> nothing!()
     {[stop], _} = bodies!(a_zone)
     assert stop == <<0x13, 0x20>> <> h(b) <> hex("19190000c4220000")
+    leave!([a, b])
   end
 
   test "a walker leaves sight on the tick: 0x1C0E both ways" do
@@ -111,6 +112,7 @@ defmodule MovementTest do
     assert hb == h(b)
     assert {[<<0x0E, 0x1C>> <> ha], _} = bodies!(b_zone)
     assert ha == h(a)
+    leave!([a, b])
   end
 
   test "a runner comes into sight on the tick: 0x1C06 at the position before the step, then the move" do
@@ -125,6 +127,7 @@ defmodule MovementTest do
     assert relay == <<0x1A, 0x20>> <> h(b) <> hex("161900003e2000001719000086200000") <> hex("7f000000")
     {[appear], _} = bodies!(b_zone)
     assert {:ok, %BriefinfoLogincharacterCmd{x: 6392, y: 9856}} = Proto.decode(appear)
+    leave!([a, b])
   end
 
   test "refusals answer 0x201B with the server position" do
