@@ -112,7 +112,10 @@ At start-up `Zone.Maps` writes one `warning` line per merchant without a shop li
 | `debug` | `Zone: NPC menu answer dropped: too far from where the menu opened` | `0x201D {1}` farther than 1000 units |
 | `debug` | `Zone: open NPC closed: out of range` | a move or stop farther than 1000 units from an open or asked NPC |
 
-A map instance found dead closes the connection with `map instance lost` (`Zone.Handler`).
+A map instance found dead closes the connection with `map instance lost` (`Zone.Handler`); one that is alive but
+does not answer a click, an answer or a range check in 5 s closes it with `map instance did not answer`, and the
+leave on the way out saves the player if the map instance answers it
+([`leave-world.md`](leave-world.md)).
 
 ## Differences from the original
 

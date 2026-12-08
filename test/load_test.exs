@@ -10,8 +10,7 @@ defmodule LoadTest do
 
   setup do
     wait_until(fn -> match?({:ok, _}, WorldManager.World.zone_of(0, "Rou")) end, 250)
-    :ok = TestSessions.wait_none()
-    Persistence.Repo.active().query!("DELETE FROM accounts")
+    :ok = TestSessions.empty_accounts()
     md5 = Base.encode16(:crypto.hash(:md5, "load"), case: :lower)
     for i <- 1..3, do: {:ok, _} = Persistence.create_account("load000#{i}", md5)
     data_dir = System.fetch_env!("PINATA_TEST_DATA_DIR")

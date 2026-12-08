@@ -8,10 +8,14 @@ defmodule Zone.Flow do
 
   `packet/2` gets a state whose step the handler's dispatch clause has checked and returns the new state and the
   effects of `Net.Handler`, among them `{:perform, {tag, request}}`. `perform/1` runs the request in the connection
-  process and returns the flow's `t:result/0`, or `{:error, :map_lost}` when it found the map instance dead: the
-  handler answers that one itself (one close, `map instance lost`) and `result/2` never receives it. `result/2` turns
-  every other result into the new state and the effects. The request and result types are the flow's own
-  `t:request/0` and `t:result/0`.
+  process and returns the flow's `t:result/0`, or `{:error, :map_lost}` when it found the map instance dead, or
+  `{:error, :map_timeout}` when the map instance did not answer in 5 s: the handler answers both itself (one close,
+  `map instance lost`; `map instance did not answer`, after which the leave of `Zone.Handler.terminate/1` saves the
+  player) and `result/2` never receives them. `perform/1` of a map change may also return
+  `{:error, {:removal_timeout, outcome}}` (`t:Zone.Presence.removal_timeout/0`: the removal got no answer and the
+  connection saved the leave itself), which the handler answers as well (the leave line, then
+  `map instance did not answer`). `result/2` turns every other result into the new state and the
+  effects. The request and result types are the flow's own `t:request/0` and `t:result/0`.
   """
 
   @type effects :: [Net.Handler.effect()]

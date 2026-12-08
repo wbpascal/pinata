@@ -1,6 +1,8 @@
 defmodule Zone.MapInstance do
   @moduledoc """
-  One process per map instance (ADR 0009), registered in `Zone.MapRegistry` under `{world number, map name}`.
+  One process per map instance (ADR 0009), registered in `Zone.MapRegistry` under `{world number, map name}`. Every
+  call of the API waits 5 s at most for the answer (the application environment key `:map_call_ms`, which only tests
+  set); the caller then exits with a timeout (`Zone.Presence` tells it apart from a dead map instance).
 
   The state holds the sight radius (`MapInfo.Sight`; 0 for a map without a row), the NPCs placed from `ShineNPC`
   (`Zone.Npc`, in file order, with their handles) and the shown ones by handle, the grid of every object position
@@ -49,8 +51,9 @@ defmodule Zone.MapInstance do
   stands within 1000 units of a shown NPC of a mob name (the town portal check); `relocate/3` moves a player inside
   the map instance for `0x1809`: `0x1805` to the players in sight, the new position, mode 0, mover and chat state
   reset, the handle kept. `enter/3` takes a player from another map instance of this node under the handle it has
-  (a `0x1809` between two instances), or refuses with `:handle_taken`. Every arrival (`enter/2`, `enter/3`,
-  `relocate/3`) is placed by `Zone.Placement` on the nearest free cell of the wanted point, else of the regen point
+  (a `0x1809` between two instances), or refuses with `:handle_taken`; a connection whose `enter/3` got no answer in
+  time sends `discard/3`, which is behind the enter in the mailbox and takes a late player out again. Every arrival
+  (`enter/2`, `enter/3`, `relocate/3`) is placed by `Zone.Placement` on the nearest free cell of the wanted point, else of the regen point
   (an `info` line), else refused with `:no_free_cell`; the placed point is stored, put in the grid and returned.
 
   Actions (`docs/technical/flows/actions.md`): `action/3` relays an emote (`0x2021`) or an emote stop (`0x2023`) to
@@ -148,7 +151,7 @@ defmodule Zone.MapInstance do
   """
   @spec enter(pid(), Zone.Player.t()) ::
           {:ok, Zone.Player.t()} | {:error, :no_block_data | :full | :no_free_cell}
-  def enter(pid, %Zone.Player{} = player), do: GenServer.call(pid, {:enter, player})
+  def enter(pid, %Zone.Player{} = player), do: call(pid, {:enter, player})
 
   @doc """
   As `enter/2`, but under a handle the player already has (a `0x1809` from another map instance of this node);
@@ -157,19 +160,27 @@ defmodule Zone.MapInstance do
   @spec enter(pid(), Zone.Player.t(), 8000..9499) ::
           {:ok, Zone.Player.t()} | {:error, :no_block_data | :full | :handle_taken | :no_free_cell}
   def enter(pid, %Zone.Player{} = player, handle) when handle in @first_handle..@last_handle,
-    do: GenServer.call(pid, {:enter, player, handle})
+    do: call(pid, {:enter, player, handle})
 
   @doc "The player of the handle has loaded the map (`0x1803`): mode 1, and the answer packets of `Zone.MapEntry`."
   @spec login_complete(pid(), 8000..9499) :: {:ok, in_reply()} | {:error, :not_entered}
-  def login_complete(pid, handle), do: GenServer.call(pid, {:login_complete, handle})
+  def login_complete(pid, handle), do: call(pid, {:login_complete, handle})
 
   @doc "Removes the player of the handle and returns it as it was on the map; `:error` for an unknown handle."
   @spec leave(pid(), 8000..9499) :: {:ok, Zone.Player.t()} | :error
-  def leave(pid, handle), do: GenServer.call(pid, {:leave, handle})
+  def leave(pid, handle), do: call(pid, {:leave, handle})
+
+  @doc """
+  Removes the player under the handle if it belongs to the connection `conn`; does not wait. A connection whose
+  `enter/3` got no answer in time sends it: it is behind the enter in the mailbox, so a late entry is taken out
+  again (flow: `docs/technical/flows/map-change.md`).
+  """
+  @spec discard(pid(), 8000..9499, pid()) :: :ok
+  def discard(pid, handle, conn) when is_pid(conn), do: GenServer.cast(pid, {:discard, handle, conn})
 
   @doc "The current player of the handle, its mover stepped to now (mode 1)."
   @spec player(pid(), 8000..9499) :: {:ok, Zone.Player.t()} | :error
-  def player(pid, handle), do: GenServer.call(pid, {:player, handle})
+  def player(pid, handle), do: call(pid, {:player, handle})
 
   @doc """
   The player of the handle stands at a new point: the appear and disappear packets go to the players concerned.
@@ -177,7 +188,7 @@ defmodule Zone.MapInstance do
   """
   @spec step(pid(), 8000..9499, Zone.Grid.point()) :: :ok | {:error, :not_entered}
   def step(pid, handle, {x, y}) when is_integer(x) and x >= 0 and is_integer(y) and y >= 0,
-    do: GenServer.call(pid, {:step, handle, {x, y}})
+    do: call(pid, {:step, handle, {x, y}})
 
   @doc """
   A walk (`0x2017`) or run (`0x2019`) request from `from` to `to`. Refused with `0x201B {server position}` when
@@ -190,7 +201,7 @@ defmodule Zone.MapInstance do
   def move(pid, handle, kind, {fx, fy} = from, {tx, ty} = to)
       when kind in [:walk, :run] and is_integer(fx) and fx >= 0 and is_integer(fy) and fy >= 0 and is_integer(tx) and
              tx >= 0 and is_integer(ty) and ty >= 0,
-      do: GenServer.call(pid, {:move, handle, kind, from, to})
+      do: call(pid, {:move, handle, kind, from, to})
 
   @doc """
   A stop request (`0x2012`) at `loc`: when `loc` lies within 200 units and has a free cell, the mover ends and
@@ -198,7 +209,7 @@ defmodule Zone.MapInstance do
   """
   @spec stop(pid(), 8000..9499, Zone.Grid.point()) :: in_mailbox() | {:error, :not_entered}
   def stop(pid, handle, {x, y} = loc) when is_integer(x) and x >= 0 and is_integer(y) and y >= 0,
-    do: GenServer.call(pid, {:stop, handle, loc})
+    do: call(pid, {:stop, handle, loc})
 
   @doc """
   An action of the player of the handle, already checked by the caller. `{:emote, id}` sends `0x2021` to the player
@@ -214,35 +225,35 @@ defmodule Zone.MapInstance do
   player in mode 0 is ignored.
   """
   @spec action(pid(), 8000..9499, action()) :: in_mailbox() | {:error, :not_entered}
-  def action(pid, handle, {:emote, id} = action) when id in 0..255, do: GenServer.call(pid, {:action, handle, action})
+  def action(pid, handle, {:emote, id} = action) when id in 0..255, do: call(pid, {:action, handle, action})
 
   def action(pid, handle, {:emote_stop, id, frame} = action) when id in 0..255 and frame in 0..0xFFFF,
-    do: GenServer.call(pid, {:action, handle, action})
+    do: call(pid, {:action, handle, action})
 
-  def action(pid, handle, :jump), do: GenServer.call(pid, {:action, handle, :jump})
+  def action(pid, handle, :jump), do: call(pid, {:action, handle, :jump})
 
-  def action(pid, handle, {:stance, s} = action) when s in [1, 2], do: GenServer.call(pid, {:action, handle, action})
+  def action(pid, handle, {:stance, s} = action) when s in [1, 2], do: call(pid, {:action, handle, action})
 
-  def action(pid, handle, action) when action in [:hide, :show], do: GenServer.call(pid, {:action, handle, action})
+  def action(pid, handle, action) when action in [:hide, :show], do: call(pid, {:action, handle, action})
 
   def action(pid, handle, {:dimension, n} = action) when is_integer(n),
-    do: GenServer.call(pid, {:action, handle, action})
+    do: call(pid, {:action, handle, action})
 
   @doc """
   A random point of the map whose cell is free (`&linkto` without argument); `:error` without block data (no player
   entered yet) or when 100 draws found none.
   """
   @spec free_spot(pid()) :: {:ok, Zone.Grid.point()} | :error
-  def free_spot(pid), do: GenServer.call(pid, :free_spot)
+  def free_spot(pid), do: call(pid, :free_spot)
 
   @doc "Sets the dimension and the sub-layer of the player of the handle; sends nothing."
   @spec set_layer(pid(), 8000..9499, integer(), 0..5) :: :ok | {:error, :not_entered}
   def set_layer(pid, handle, dimension, sub_layer) when is_integer(dimension) and sub_layer in 0..5,
-    do: GenServer.call(pid, {:set_layer, handle, dimension, sub_layer})
+    do: call(pid, {:set_layer, handle, dimension, sub_layer})
 
   @doc "The answer to `0x1C01` of the player of `requester` for an object handle; `[]` when it is not on the map."
   @spec inform(pid(), 8000..9499, non_neg_integer()) :: in_reply()
-  def inform(pid, requester, handle), do: GenServer.call(pid, {:inform, requester, handle})
+  def inform(pid, requester, handle), do: call(pid, {:inform, requester, handle})
 
   @doc """
   A chat line of the player of the handle (`Zone.Chat`): returns the packets for the speaker's own connection (its
@@ -251,18 +262,18 @@ defmodule Zone.MapInstance do
   """
   @spec chat(pid(), 8000..9499, :normal | :shout, Zone.Chat.line()) :: in_reply()
   def chat(pid, handle, kind, line) when kind in [:normal, :shout],
-    do: GenServer.call(pid, {:chat, handle, kind, line})
+    do: call(pid, {:chat, handle, kind, line})
 
   @doc """
   The NPC the player of the handle clicked (`0x200A`) and the player's position: the player is in mode 1 (its mover
   stepped to now) and stands within 1000 units of a shown NPC with this handle; else `:error`.
   """
   @spec npc(pid(), 8000..9499, non_neg_integer()) :: {:ok, Zone.Npc.t(), Zone.Grid.point()} | :error
-  def npc(pid, handle, npc_handle), do: GenServer.call(pid, {:npc, handle, npc_handle})
+  def npc(pid, handle, npc_handle), do: call(pid, {:npc, handle, npc_handle})
 
   @doc "Whether the player of the handle (mode 1, mover stepped to now) stands within 1000 units of a shown NPC of the mob name."
   @spec near_npc?(pid(), 8000..9499, binary()) :: boolean()
-  def near_npc?(pid, handle, mob_name), do: GenServer.call(pid, {:near_npc?, handle, mob_name})
+  def near_npc?(pid, handle, mob_name), do: call(pid, {:near_npc?, handle, mob_name})
 
   @doc """
   Moves the player of the handle to a point of the same map instance (`0x1809`): `0x1805` to the players in sight
@@ -274,7 +285,10 @@ defmodule Zone.MapInstance do
   @spec relocate(pid(), 8000..9499, Zone.Grid.point()) ::
           {:ok, Zone.Player.t()} | {:error, :not_on_map | :no_free_cell}
   def relocate(pid, handle, {x, y} = point) when is_integer(x) and x >= 0 and is_integer(y) and y >= 0,
-    do: GenServer.call(pid, {:relocate, handle, point})
+    do: call(pid, {:relocate, handle, point})
+
+  # 5 s as GenServer.call/2; tests shorten it (as :auto_save_ms of Zone.Handler)
+  defp call(pid, request), do: GenServer.call(pid, request, Application.get_env(:pinata, :map_call_ms, 5_000))
 
   @impl GenServer
   def init({world_id, name, data_dir}) do
@@ -471,6 +485,14 @@ defmodule Zone.MapInstance do
 
       %{} ->
         {:reply, [], state}
+    end
+  end
+
+  @impl GenServer
+  def handle_cast({:discard, handle, conn}, state) do
+    case state.players do
+      %{^handle => %Zone.Player{conn: ^conn}} -> {:noreply, remove(state, &(&1 == handle))}
+      %{} -> {:noreply, state}
     end
   end
 

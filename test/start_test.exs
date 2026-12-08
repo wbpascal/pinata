@@ -10,6 +10,8 @@ defmodule Pinata.StartTest do
   @supervisors [Persistence.Supervisor, Cluster.Root, Login.Supervisor, WorldManager.Supervisor, Zone.Supervisor]
 
   setup do
+    # a Zone connection of the previous test saves while it ends
+    :ok = TestSessions.wait_none()
     :ok = Application.stop(:pinata)
     config = System.fetch_env!("PINATA_CONFIG")
 
@@ -109,7 +111,7 @@ defmodule Pinata.StartTest do
     use_file(tmp_dir, "[game_log]\nenabled = false\n\n" <> ports())
     assert :ok = Application.start(:pinata)
     repo = Persistence.Repo.active()
-    repo.query!("DELETE FROM accounts")
+    :ok = TestSessions.empty_accounts()
     repo.query!("DELETE FROM game_log")
     {:ok, id} = Persistence.create_account("nolog", "pw")
     c = Factory.character(id)

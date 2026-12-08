@@ -17,7 +17,7 @@ defmodule Login.LoginTest do
   @world_list Base.decode16!("0100494e4954494f0000000000000000000006", case: :lower)
 
   setup do
-    Persistence.Repo.active().query!("DELETE FROM accounts")
+    :ok = TestSessions.empty_accounts()
     :ok
   end
 

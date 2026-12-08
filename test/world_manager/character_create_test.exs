@@ -29,7 +29,7 @@ defmodule WorldManager.CharacterCreateTest do
   @key "20151116141627"
 
   setup do
-    Persistence.Repo.active().query!("DELETE FROM accounts")
+    :ok = TestSessions.empty_accounts()
     {:ok, id} = Persistence.create_account("admin", "pw")
     %{id: id}
   end

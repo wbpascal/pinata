@@ -29,8 +29,7 @@ defmodule Zone.NpcMenuTest do
   @cos_gate {6477, 10_500}
 
   setup do
-    :ok = TestSessions.wait_none()
-    Persistence.Repo.active().query!("DELETE FROM accounts")
+    :ok = TestSessions.empty_accounts()
     {:ok, uid} = Persistence.create_account("npcmenu", "pw")
     map = start_supervised!({Zone.MapInstance, {200, "RouN", System.fetch_env!("PINATA_TEST_DATA_DIR")}}, id: "RouN")
     %{uid: uid, map: map}
@@ -298,5 +297,43 @@ defmodule Zone.NpcMenuTest do
 
     {%{sent: [], closed?: true}, log} = click(%{state | presence: dead}, james)
     assert log =~ "[warning] Zone: connection closed: map instance lost, peer flow-test"
+  end
+
+  test "a map instance that does not answer: every request is :map_timeout, a click closes with one line and keeps its presence",
+       %{map: map} = t do
+    {p, state} = in_world!(t, @smiths)
+    opened = zach_open!(map, state)
+    {:open, open} = opened.npc
+    james = npc(map, "RouSmithJames")
+    # suspended, not killed: alive, but no answer within :map_call_ms
+    Application.put_env(:pinata, :map_call_ms, 50)
+    on_exit(fn -> Application.delete_env(:pinata, :map_call_ms) end)
+    :ok = :sys.suspend(map)
+    on_exit(fn -> if Process.alive?(map), do: :sys.resume(map) end)
+
+    for request <- [
+          {:click, p, 0, :none},
+          {:click, p, 0, {:open, open}},
+          {:answer, p, james, open.at},
+          {:range, p, {:open, open}}
+        ] do
+      assert Zone.NpcMenu.perform(request) == {:error, :map_timeout}
+    end
+
+    {%{sent: [], closed?: true, state: closed}, log} = click(opened, james)
+    assert [_] = Regex.scan(~r/\[warning\] Zone: connection closed: map instance did not answer, peer flow-test/, log)
+    refute log =~ "map instance lost"
+    assert {closed.step, closed.presence, closed.npc} == {:in_world, p, opened.npc}
+    :ok = :sys.resume(map)
+  end
+
+  test "a removal that got no answer clears the open NPC", %{map: map} = t do
+    {_p, state} = in_world!(t, @smiths)
+    opened = zach_open!(map, state)
+
+    assert {closed, [{:log, :error, _save_line}, {:close, :warning, "map instance did not answer"}]} =
+             Zone.Handler.handle_info(opened, {:map_change, {:error, {:removal_timeout, {:error, {:save, :database}}}}})
+
+    assert {closed.step, closed.presence, closed.menu, closed.npc} == {:left, :none, :none, :none}
   end
 end

@@ -23,8 +23,7 @@ defmodule MapChangeTest do
   setup do
     wait_until(fn -> match?({:ok, _}, WorldManager.World.zone_of(0, "RouN")) end)
     wait_until(fn -> match?({:ok, _}, WorldManager.World.zone_of(0, "RouVal01")) end)
-    :ok = TestSessions.wait_none()
-    Persistence.Repo.active().query!("DELETE FROM accounts")
+    :ok = TestSessions.empty_accounts()
     :ok
   end
 
@@ -190,7 +189,10 @@ defmodule MapChangeTest do
              )
 
     assert on_map?("RouN", p.handle)
-    close_all([p.wm, p.zone])
+    closing = close_all([p.wm, p.zone])
+    # the row is gone, so the save of the leave fails too
+    assert [_] =
+             Regex.scan(~r/\[error\] Zone: save at leave failed: character #{cid}, character not found, peer/, closing)
   end
 
   test "a failing save refuses the gate without a packet and with an error line" do
@@ -205,7 +207,10 @@ defmodule MapChangeTest do
 
     assert log =~ "[error] Zone: map change refused: save failed: character #{cid}, character not found, peer"
     assert on_map?("RouN", p.handle)
-    close_all([p.wm, zone])
+    closing = close_all([p.wm, zone])
+    # the row is gone, so the save of the leave fails too
+    assert [_] =
+             Regex.scan(~r/\[error\] Zone: save at leave failed: character #{cid}, character not found, peer/, closing)
   end
 
   test "a town portal to RouVal01: 0x19C1, 0x180A, the new connection enters the reserved map and position" do
@@ -428,7 +433,6 @@ defmodule MapChangeTest do
     {_burst, a_zone} = a_zone |> send!(<<0x03, 0x18>>) |> until!(0x245F)
     assert {[<<0x26, 0x58, 0::16>>, <<0x2A, 0x18, 0>>], a_wm} = until!(a.wm, 0x182A)
     close_all([a_wm, a_zone, b.wm, b_zone])
-    # under PINATA_TEST_TOPOLOGY=multi close_all/1 waits for the peers' sessions, not for this node's
     wait_until(fn -> row(cid).login_map == "RouCos03" end)
     r = row(cid)
     assert {r.login_map, r.login_x, r.login_y} == {"RouCos03", 7514, 15_412}

@@ -13,8 +13,7 @@ defmodule Zone.GmCommandFlowTest do
   @hidden <<0x2A, 0x24>> <> Base.decode16!("2001000000ea56fa", case: :lower)
 
   setup do
-    :ok = TestSessions.wait_none()
-    Persistence.Repo.active().query!("DELETE FROM accounts")
+    :ok = TestSessions.empty_accounts()
     {:ok, uid} = Persistence.create_account("gm", "pw")
     map = start_supervised!({Zone.MapInstance, {200, "RouN", System.fetch_env!("PINATA_TEST_DATA_DIR")}}, id: "RouN")
 
@@ -169,5 +168,21 @@ defmodule Zone.GmCommandFlowTest do
 
     {%{sent: [], closed?: true}, log} = run(state(p, 100), "&hide")
     assert log =~ "[warning] Zone: connection closed: map instance lost, peer flow-test"
+  end
+
+  test "a map instance that does not answer: :map_timeout, the connection closes with one line", %{map: map, p: p} do
+    # suspended, not killed: alive, but no answer within :map_call_ms
+    Application.put_env(:pinata, :map_call_ms, 50)
+    on_exit(fn -> Application.delete_env(:pinata, :map_call_ms) end)
+    :ok = :sys.suspend(map)
+    on_exit(fn -> if Process.alive?(map), do: :sys.resume(map) end)
+
+    assert Zone.GmCommand.perform({:action, p, :hide}) == {:error, :map_timeout}
+
+    {%{sent: [], closed?: true, state: closed}, log} = run(state(p, 100), "&hide")
+    assert [_] = Regex.scan(~r/\[warning\] Zone: connection closed: map instance did not answer, peer flow-test/, log)
+    refute log =~ "map instance lost"
+    assert closed.presence.handle == p.handle
+    :ok = :sys.resume(map)
   end
 end
