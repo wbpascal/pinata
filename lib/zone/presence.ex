@@ -33,13 +33,13 @@ defmodule Zone.Presence do
   `Zone.MapInstance.discard/3`, which is behind the enter in the target's mailbox and takes the late player out again.
 
   Delivery: `Zone.MapInstance` names the mode of each operation in its spec. In reply mode
-  (`t:Zone.MapInstance.in_reply/0`: `login_complete/1`, `inform/2`, `chat/3`) the packets for the caller come in the
-  reply. In mailbox mode (`t:Zone.MapInstance.in_mailbox/0`: `move/4`, `stop/2`, `action/2`) the map instance sent
+  (`t:Zone.MapInstance.in_reply/0`: `login_complete/1`, `inform/2`, `chat/3`, `heal/3`) the packets for the caller
+  come in the reply. In mailbox mode (`t:Zone.MapInstance.in_mailbox/0`: `move/4`, `stop/2`, `action/2`) the map instance sent
   them to the connection before it replied; the one drain of this module takes them from the mailbox right after the
   call, so they are sent before the connection reads its next frame. Both return `{:ok, packets}`.
 
   Every function runs in the connection process (`Zone.Handler.perform/1`, which also runs `perform/1` of the flow
-  modules `Zone.Link` and `Zone.GmCommand`, and `Zone.Handler.terminate/1`).
+  modules `Zone.Link`, `Zone.GmCommand`, `Zone.NpcMenu` and `Zone.ItemUse`, and `Zone.Handler.terminate/1`).
   """
 
   @enforce_keys [:map, :handle, :world_no, :character_id, :name, :admin_level, :entered_at]
@@ -117,6 +117,16 @@ defmodule Zone.Presence do
     case guarded(fn -> Zone.MapInstance.login_complete(p.map, p.handle) end) do
       {:ok, {:ok, packets}} -> {:ok, packets}
       {:ok, {:error, :not_entered}} -> {:error, :not_entered}
+      {:error, reason} = unanswered when reason in [:map_lost, :map_timeout] -> unanswered
+    end
+  end
+
+  @doc "The heal of an item use (`Zone.MapInstance.heal/4`): the `0x240E` / `0x240F` for the player; reply mode."
+  @spec heal(t(), non_neg_integer(), non_neg_integer()) :: {:ok, [struct()]} | {:error, :not_on_map | unanswered()}
+  def heal(%__MODULE__{} = p, hp, sp) do
+    case guarded(fn -> Zone.MapInstance.heal(p.map, p.handle, hp, sp) end) do
+      {:ok, {:ok, packets}} -> {:ok, packets}
+      {:ok, {:error, :not_entered}} -> {:error, :not_on_map}
       {:error, reason} = unanswered when reason in [:map_lost, :map_timeout] -> unanswered
     end
   end

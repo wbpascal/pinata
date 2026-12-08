@@ -506,6 +506,52 @@ defmodule Persistence do
     end
   end
 
+  @type used_item :: %{
+          world_id: non_neg_integer(),
+          account_id: pos_integer(),
+          character_id: pos_integer(),
+          key: pos_integer(),
+          slot: integer(),
+          item_id: 0..0xFFFF,
+          lot: pos_integer(),
+          map: String.t()
+        }
+
+  @doc """
+  Takes one piece of an inventory item instance (box 9) that a character used: the lot goes down by one, an
+  instance of lot 1 is deleted (`Persistence.ItemOperation`, ADR 0015). The instance must still have the given key,
+  owner, slot and lot, else `{:error, :mismatch}` and nothing changes. Writes one game log row `item_used` (count 1,
+  `details` `{"lot_after": n}`, 0 when the instance was deleted) in the same transaction.
+  """
+  @spec use_item(used_item()) :: :ok | {:error, :mismatch | :database}
+  def use_item(%{key: key, slot: slot, item_id: item_id, lot: lot, map: map} = used) when lot > 0 do
+    repo = Repo.active()
+    now = DateTime.from_unix!(Clock.system_time(:second))
+    owner = Map.take(used, [:world_id, :account_id, :character_id])
+    expected = Map.merge(owner, %{key: key, box: @inventory, slot: slot, lot: lot})
+    statement = if lot == 1, do: {:delete, expected}, else: {:change, expected, %{lot: lot - 1}}
+
+    log = fn _created ->
+      [
+        {:item_used,
+         %{
+           account_id: owner.account_id,
+           character_id: owner.character_id,
+           map: map,
+           item_key: key,
+           item_id: item_id,
+           count: 1,
+           details: %{"lot_after" => lot - 1}
+         }}
+      ]
+    end
+
+    case transact(repo, "use_item", fn -> ItemOperation.run(repo, now, [statement], log) end) do
+      {:ok, _keys} -> :ok
+      {:error, reason} when reason in [:mismatch, :database] -> {:error, reason}
+    end
+  end
+
   @type save_kind :: :auto | {:leave, non_neg_integer()} | {:map_change, non_neg_integer()}
 
   @type saved_character :: %{

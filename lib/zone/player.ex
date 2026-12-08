@@ -33,6 +33,13 @@ defmodule Zone.Player do
   `{emoticon_id, emoticon_frame}` of `0x1C06`: `{0xFF, 0}` for a new player (the original's constructor), cleared to
   `{0xFF, 0xFFFF}` after `0x1803`, an accepted move, a jump and a stance change; `{id, 0}` after an emote `0x2020`,
   `{id, frame}` after an emote stop `0x2022`.
+
+  HP and SP (`docs/technical/flows/item-use.md`): `max_hp` and `max_sp` are the maxima the map entry sends
+  (`0x1802`, the `0x1035` flags 0x10 and 0x11) and the ceiling of a heal (`Zone.MapInstance.heal/4`). Until milestone
+  4 computes real maxima they are the stored HP and SP of the character at its first map entry of the connection
+  chain (`new/5`); a map change carries them with the parked player, a new login takes the stored values again.
+  `hp_order` is the `hpchangeorder` of the last `0x240E` (Z09 §2.4): 1 after every arrival (the `0x240E` of the
+  map-entry burst sends order 1), one more for each `0x240E` of a heal, wrapping at 16 bits.
   """
 
   @enforce_keys [
@@ -46,7 +53,9 @@ defmodule Zone.Player do
     :map_type,
     :equipment,
     :address,
-    :last_good
+    :last_good,
+    :max_hp,
+    :max_sp
   ]
   defstruct @enforce_keys ++
               [
@@ -61,7 +70,8 @@ defmodule Zone.Player do
                 sub_layer: 0,
                 mover: :none,
                 move: :none,
-                chat: %{ring: [], block_until: :none, probation_until: :none, next_shout: :none}
+                chat: %{ring: [], block_until: :none, probation_until: :none, next_shout: :none},
+                hp_order: 1
               ]
 
   @type t :: %__MODULE__{
@@ -87,7 +97,10 @@ defmodule Zone.Player do
           last_good: Zone.Grid.point(),
           mover: :none | Zone.Mover.t(),
           move: :none | Proto.Packets.ActSomeonemovewalkCmd.t() | Proto.Packets.ActSomeonemoverunCmd.t(),
-          chat: Zone.Chat.state()
+          chat: Zone.Chat.state(),
+          max_hp: non_neg_integer(),
+          max_sp: non_neg_integer(),
+          hp_order: 0..0xFFFF
         }
 
   @doc """
@@ -121,7 +134,9 @@ defmodule Zone.Player do
          equipment: equipment,
          address: address,
          conn: conn,
-         admin_level: character.admin_level
+         admin_level: character.admin_level,
+         max_hp: character.hp,
+         max_sp: character.sp
        }}
     else
       _missing -> {:error, :game_data}
@@ -130,7 +145,7 @@ defmodule Zone.Player do
 
   @doc """
   The reset every arrival on a point shares (`arrive/4`, `Zone.MapInstance.relocate/3`): the point, mode 0, dimension
-  and sub-layer 0, no mover, no move, a fresh chat state. Handle, direction, stance and emote state are kept.
+  and sub-layer 0, no mover, no move, a fresh chat state, `hp_order` 1. Handle, maxima, direction, stance and emote state are kept.
   """
   @spec reset(t(), Zone.Grid.point()) :: t()
   def reset(%__MODULE__{} = player, {x, y}) do
@@ -146,7 +161,8 @@ defmodule Zone.Player do
         sub_layer: fresh.sub_layer,
         mover: fresh.mover,
         move: fresh.move,
-        chat: fresh.chat
+        chat: fresh.chat,
+        hp_order: fresh.hp_order
     }
   end
 

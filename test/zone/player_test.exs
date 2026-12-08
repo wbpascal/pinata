@@ -26,6 +26,8 @@ defmodule Zone.PlayerTest do
 
     %Zone.Player{
       character: character,
+      max_hp: character.hp,
+      max_sp: character.sp,
       world_no: 200,
       map: "Rou",
       x: 500,
@@ -73,5 +75,28 @@ defmodule Zone.PlayerTest do
     assert {p.handle, p.dir} == {:none, 90}
     assert {p.map, p.map_type, p.address, p.conn} == {"RouVal01", field.kq, "10.0.0.2", conn}
     assert {p.stance, p.emoticon} == {2, {7, 0}}
+  end
+
+  test "new/5: max_hp and max_sp are the stored HP and SP, hp_order 1" do
+    entry = %Cluster.Reservation.Entry{
+      kind: :first_entry,
+      world_no: 200,
+      user_no: 1,
+      character_id: 1,
+      name: "P",
+      map: "RouN"
+    }
+
+    character = %{player().character | hp: 633, sp: 738}
+
+    assert {:ok, p} = Zone.Player.new(character, Persistence.Equipment.new([]), entry, "10.0.0.1", self())
+    assert {p.max_hp, p.max_sp, p.hp_order} == {633, 738, 1}
+  end
+
+  test "arrive/4 keeps max_hp and max_sp and resets hp_order" do
+    before = %{player() | max_hp: 900, max_sp: 800, hp_order: 7}
+    entry = %{kind: :map_change, map: "RouVal01", x: 1100, y: 1200}
+    assert {:ok, p} = Zone.Player.arrive(before, entry, "10.0.0.2", self())
+    assert {p.max_hp, p.max_sp, p.hp_order} == {900, 800, 1}
   end
 end

@@ -23,3 +23,39 @@ defmodule Proto.Packets.ItemEquipchangeCmd do
   field :location, :u8
   field :item, :rest
 end
+
+defmodule Proto.Packets.ItemUseReq do
+  @moduledoc """
+  0x3015 NC_ITEM_USE_REQ, client to server: use the item of a cell (Z04 §6.1). `slot` (official `invenslot`) is the
+  slot in the box `box` (official `invenType`: 9 inventory, 8 equipment).
+  """
+  use Proto.Packet, opcode: 0x3015
+  # official: invenslot
+  field :slot, :u8
+  # official: invenType
+  field :box, :u8
+end
+
+defmodule Proto.Packets.ItemUseAck do
+  @moduledoc """
+  0x3016 NC_ITEM_USE_ACK, server to client: the answer to `0x3015` (Z04 §6.1). `error` is 0x700 for a use, else the
+  refusal code; `item` (official `useditem`) the item ID of the cell, 0xFFFF before the cell was found; `box`
+  (official `invenType`) the box of the request.
+  """
+  use Proto.Packet, opcode: 0x3016
+  field :error, :u16
+  # official: useditem
+  field :item, :u16
+  # official: invenType
+  field :box, :u8
+end
+
+defmodule Proto.Packets.ItemUseabortCmd do
+  @moduledoc "0x3019 NC_ITEM_USEABORT_CMD, empty, client to server: the client aborts an item use (Z04 §6.2)."
+  use Proto.Packet, opcode: 0x3019
+end
+
+defmodule Proto.Packets.ItemUsecompleteCmd do
+  @moduledoc "0x301A NC_ITEM_USECOMPLETE_CMD, empty, server to client: an item use is complete (Z04 §6.2)."
+  use Proto.Packet, opcode: 0x301A
+end

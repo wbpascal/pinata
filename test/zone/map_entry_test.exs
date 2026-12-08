@@ -27,6 +27,8 @@ defmodule Zone.MapEntryTest do
     struct!(
       %Zone.Player{
         character: character,
+        max_hp: character.hp,
+        max_sp: character.sp,
         world_no: 0,
         map: "RouN",
         x: 6477,
