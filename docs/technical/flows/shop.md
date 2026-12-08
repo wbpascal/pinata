@@ -75,7 +75,7 @@ The first failing check answers `0x3004` with its code, after one `debug` line
 | 4 | the level is below `BuyDemandLv` | `0x211` | a message (the level needed) |
 | 5 | the item is not on the merchant's shop list | `0x203` | nothing |
 | 6 | the good is not sold for cen (`Zone.Shop.price/1`: a row in `ItemMoney.shn`, `BuyGToken`, `BuyFame`, `BuyGBCoin`, no `BuyPrice`) | `0x203` | nothing |
-| 7 | the lot is 0 | `0x203` | nothing |
+| 7 | the lot of a stackable good is 0 | `0x203` | nothing |
 | 8 | `BuyPrice` × lot is above the cen | `0x203` | nothing |
 | 9 | a bind item while the inventory holds one | `0x20D` | a message (a bind item is owned) |
 | 10 | the class cannot be created (`Zone.Items.fresh/2`) | `0x203` | nothing |
@@ -142,8 +142,10 @@ purchase whose stored cen or cell differs from the item state closes the connect
 - The fame `0x106F` and the gamble coins `0xBC04` after a purchase are not sent (Pinata has neither); the buy-back
   list `0x305C` after a sale comes with issue 198.
 - The lot is capped at `MaxLot` before the price check (the original checks the uncapped lot).
-- A lot 0, an unknown item ID, and a sale of an empty cell, an unknown item or an unreadable instance are answered
-  (`0x203`, `0x383`); the original sent nothing.
+- A lot 0 of a stackable good and a sale with lot 0 are refused (`0x203`, `0x383`); the original wrote a purchase
+  or sale of nothing (Z04 §2.1, §2.4). A lot 0 of a good that does not stack buys one.
+- An unknown item ID, and a sale of an empty cell, an unknown item or an unreadable instance are answered (`0x203`,
+  `0x383`); the original sent nothing.
 
 ## Game log
 

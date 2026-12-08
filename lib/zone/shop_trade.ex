@@ -18,7 +18,7 @@ defmodule Zone.ShopTrade do
 
   Purchase, first failing check answers `0x3004` with its code: wrong mode `0x204`; no open merchant in range
   `0x203`; unknown item `0x203`; level below `BuyDemandLv` `0x211`; not on the shop list `0x203`; not sold for cen
-  (`Zone.Shop.price/1`) `0x203`; lot 0 `0x203`; too expensive `0x203`; a second bind item `0x20D`; a class that
+  (`Zone.Shop.price/1`) `0x203`; a lot 0 of a stackable item `0x203`; too expensive `0x203`; a second bind item `0x20D`; a class that
   cannot be created (`Zone.Items.fresh/2`) `0x203`; inventory full `0x20A`. The lot of a stackable item is capped at
   `MaxLot` before the price check (any other item counts as one), and goes onto the first stack with room for all
   of it, else into the first empty cell.
@@ -38,9 +38,10 @@ defmodule Zone.ShopTrade do
   Differences from the original: Z04-B1 fixed (a sale without an open merchant is answered with `0x3005 {0x382}`,
   not `0x3004 {0x203}`); Z04-B6 kept (the client shows nothing for `0x203`, `0x204` and `0x206`); the fame `0x106F`
   and the gamble coins `0xBC04` after a purchase and the buy-back list `0x305C` after a sale are not sent; the lot
-  is capped before the price check; a lot 0, an unknown item and a sale of an empty cell, an unknown item or an
-  unreadable instance are answered (the original sent nothing); goods of a class `Zone.Items.fresh/2` cannot create
-  are refused.
+  is capped before the price check; a lot 0 of a stackable item and a sale of lot 0 are refused (`0x203`, `0x383`)
+  where the original wrote a purchase or sale of nothing, and a lot 0 of an item that does not stack buys one; an
+  unknown item ID and a sale of an empty cell, an unknown item or an unreadable instance are answered (the original
+  sent nothing); goods of a class `Zone.Items.fresh/2` cannot create are refused.
   """
 
   @behaviour Zone.Flow
@@ -144,8 +145,8 @@ defmodule Zone.ShopTrade do
   defp trade(:buy, live, npc, items, item_id, lot) do
     merchant =
       case Zone.NpcMenu.open_in_range(npc, live) do
-        {:ok, %{mob_name: name}} -> {:ok, name}
-        :error -> :none
+        {:ok, %{role: {:merchant, _kind}, mob_name: name}} -> {:ok, name}
+        _none_or_other_role -> :none
       end
 
     item =

@@ -412,6 +412,17 @@ defmodule Zone.ShopTradeTest do
     assert Factory.cen(id) == 50
   end
 
+  test "an open NPC that is not a merchant answers 0x203", %{map: map} = t do
+    {id, state} = in_world!(t, @smiths, %{money: 100_000})
+    state = open!(map, state, "RouSmithJames")
+    {:open, open} = state.npc
+    state = %{state | npc: {:open, %{open | role: :storage}}}
+
+    {%{sent: [%ItemBuyAck{code: 0x203}], closed?: false}, log} = buy(state, 751)
+    assert log =~ "[debug] Zone: purchase refused (0x203): no open merchant in range, peer flow-test"
+    assert Factory.cen(id) == 100_000
+  end
+
   test "a full inventory answers 0x20A", %{map: map} = t do
     {_id, state} = in_world!(t, @smiths, %{money: 1000}, for(slot <- 0..47, do: {slot, 3000, 1}))
     state = open!(map, state, "RouSmithJames")
