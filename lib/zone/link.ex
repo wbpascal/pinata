@@ -7,7 +7,7 @@ defmodule Zone.Link do
   `run/4` takes the connection's `Zone.Presence` and the live player the caller just fetched. It asks WorldManager
   for the Zone node of the target map (`Cluster.WorldManager.zone_of/2`), saves the player and removes it from the
   map instance (`Zone.Presence.depart/2`) and parks it in the session as the reservation
-  (`Cluster.Sessions.reserve/2`); the answer is `0x180A` with the node's address and the session handle. A target on
+  (`Cluster.Reservation`, `Cluster.Sessions.reserve/2`); the answer is `0x180A` with the node's address and the session handle. A target on
   the player's own map instance saves and moves the player inside the instance (`Zone.Presence.relocate/3`) and
   answers `0x1809`. A target on another map instance of this node whose `FieldList` machine number is the one of the
   player's map (the original's "same zone", Z01 §7.1) saves (`:auto`), enters the player into the target instance
@@ -111,14 +111,15 @@ defmodule Zone.Link do
     with {:ok, zone} <- tagged(Cluster.WorldManager.zone_of(current.world_no, dest.map), :not_running),
          :reconnect <- local(presence, current, zone, map_index, dest),
          {:ok, parked} <- Zone.Presence.depart(presence, current),
-         reservation = %{
-           character_id: current.character.id,
-           map: dest.map,
-           x: dest.x,
-           y: dest.y,
-           node: zone.node,
-           player: parked
-         },
+         reservation =
+           Cluster.Reservation.map_change(
+             current.character.id,
+             current.character.name,
+             dest.map,
+             {dest.x, dest.y},
+             zone.node,
+             parked
+           ),
          {:ok, handle} <- Cluster.Sessions.reserve(session, reservation) do
       {:other,
        %MapLinkotherCmd{

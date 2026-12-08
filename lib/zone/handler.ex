@@ -63,7 +63,7 @@ defmodule Zone.Handler do
   original's "same zone") also sends `0x1809` on the same connection, the handle kept; the player moves to the target
   instance (`Zone.Presence.hand_over/4`), and a handle in use there falls back to `0x180A`. The change runs in
   `Zone.Link.run/4` with the live player fetched just before. The new connection redeems
-  the reservation as an entry of kind `:map_change`: no database load, the parked player arrives on the reserved map and
+  the reservation as a `Cluster.Reservation.Entry` of kind `:map_change`: no database load, the parked player arrives on the reserved map and
   position (`Zone.Player.arrive/4`).
 
   Actions (flow: `docs/technical/flows/actions.md`): in the world, `0x2020` emote, `0x2022` emote stop, `0x2024`
@@ -128,7 +128,7 @@ defmodule Zone.Handler do
           checksums: [GameData.ClientData.checksum()],
           step: :login | :loading | :in_world | :left,
           session: :none | pid(),
-          entry: :none | Cluster.Sessions.entry(),
+          entry: :none | Cluster.Reservation.Entry.t(),
           presence: :none | Zone.Presence.t(),
           menu: :none | {Zone.Link.dest(), Zone.Grid.point(), binary()},
           auto_save?: boolean()
@@ -262,7 +262,7 @@ defmodule Zone.Handler do
   def handle_packet(state, _packet), do: {state, []}
 
   @impl Net.Handler
-  def handle_info(state, {:redeemed, {:ok, pid, entry}}),
+  def handle_info(state, {:redeemed, {:ok, pid, %Cluster.Reservation.Entry{} = entry}}),
     do:
       {%{state | session: pid, entry: entry},
        [
