@@ -137,11 +137,19 @@ defmodule Persistence.ItemMovesTest do
     assert Persistence.move_item_lot(owner, source, target, 3500, 10) == :ok
     assert cells(c) == [{9, 0, 3500, 50}, {9, 1, 3500, 20}]
 
-    assert [%{type: "item_lot_moved"} = row] = log_rows()
-    assert row.item_key == source.key
-    assert {row.account_id, row.character_id, row.item_id, row.count} == {owner.account_id, c.id, 3500, 10}
-    assert row.details == %{"into_key" => target.key}
-    assert row.map == nil
+    assert log_rows() == [
+             %{
+               type: "item_lot_moved",
+               account_id: owner.account_id,
+               character_id: c.id,
+               item_key: source.key,
+               item_id: 3500,
+               count: 10,
+               map: nil,
+               details: %{"into_key" => target.key},
+               logged_at: ~U[2026-11-15 09:06:40Z]
+             }
+           ]
 
     held = held(c)
     assert Persistence.move_item_lot(owner, held[1], stale(held[0]), 3500, 5) == {:error, :mismatch}
@@ -158,10 +166,19 @@ defmodule Persistence.ItemMovesTest do
     new = repo().get!(Persistence.ItemInstance, key)
     assert {new.upgrade, new.expires_at, new.attributes} == {0, nil, %{}}
 
-    assert [%{type: "item_split"} = row] = log_rows()
-    assert row.item_key == key
-    assert {row.account_id, row.character_id, row.item_id, row.count} == {owner.account_id, c.id, 3500, 4}
-    assert row.details == %{"from_key" => source.key, "box" => 9, "slot" => 9}
+    assert log_rows() == [
+             %{
+               type: "item_split",
+               account_id: owner.account_id,
+               character_id: c.id,
+               item_key: key,
+               item_id: 3500,
+               count: 4,
+               map: nil,
+               details: %{"from_key" => source.key, "box" => 9, "slot" => 9},
+               logged_at: ~U[2026-11-15 09:06:40Z]
+             }
+           ]
 
     assert Persistence.split_item(owner, stale(held(c)[0]), {9, 10}, 3500, 2) == {:error, :mismatch}
     assert Persistence.split_item(owner, held(c)[0], {9, 9}, 3500, 2) == {:error, :mismatch}
