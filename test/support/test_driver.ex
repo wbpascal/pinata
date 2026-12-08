@@ -4,8 +4,8 @@ defmodule TestDriver do
 
   It plays the path of the 2016 client over real sockets: login, world select, world login, character login `0x1001`
   with the option pushes, the map login `0x1801` on the Zone node that `0x1003` names, `0x1803` and the wait for the
-  end of the entry. It also holds the helpers every end-to-end test needs: `connect/1`, `wait_until/2` and
-  `map_login/2`. Test files do not define their own copies of these.
+  end of the entry. It also holds the helpers every end-to-end test needs: `connect/1`, `wait_until/2`,
+  `map_login/2` and `leave!/2`. Test files do not define their own copies of these.
 
   Every account has the password "pw". The Login connection of a world login is left open, as the client leaves it.
   """
@@ -108,6 +108,27 @@ defmodule TestDriver do
       Enum.find(transcript.packets, &(&1.opcode == 0x1801 and &1.dir == :client))
 
     <<0x01, 0x18, wm_handle::little-16, Proto.Packet.pad(name, 20)::binary, sums::binary>>
+  end
+
+  @doc """
+  Ends the players of `in_world/4` one after the other: closes the Zone and WorldManager connections of one player and
+  waits until its session is gone (`TestSessions.count/1` with `call` went down by one), then the next. `call` runs
+  `(part, module, function, args)` on the node of a part, as for `TestSessions.wait_none/1`; the default is the test
+  VM, where the players of `endpoints/0` are, also under `PINATA_TEST_TOPOLOGY=multi`. Each leave
+  thus reaches the others while their clients are still connected. Without it every socket closes at once when the
+  test process exits, and a connection that gets the leave of another player after its own client closed writes
+  `Zone: connection closed: send failed` (`warning`) after the test's log capture, or on a peer node where no capture
+  reaches. A test whose players see each other (or see stub players that an `on_exit` takes out) calls it last, with
+  every player that is still connected.
+  """
+  @spec leave!([t()], (atom(), module(), atom(), list() -> term())) :: :ok
+  def leave!(players, call \\ fn _part, m, f, a -> apply(m, f, a) end) do
+    Enum.each(players, fn %{zone: zone, wm: wm} ->
+      before = TestSessions.count(call)
+      _ = TestClient.close(zone)
+      _ = TestClient.close(wm)
+      wait_until(fn -> TestSessions.count(call) < before end)
+    end)
   end
 
   @doc """

@@ -3,7 +3,7 @@ defmodule ActionsTest do
   # RouN. Bytes of scenario 45 (transcript test/replay/transcripts/26_11_21_45_*.txt, file line = index + 2) and of
   # scenario 14 where captured; 0x2022 / 0x2023 were never captured, their layouts are those of Z02 §4.
   use ExUnit.Case, async: false
-  import TestDriver, only: [in_world: 4, endpoints: 0, wait_until: 1]
+  import TestDriver, only: [in_world: 4, endpoints: 0, wait_until: 1, leave!: 1]
 
   @moduletag capture_log: true
 
@@ -94,7 +94,7 @@ defmodule ActionsTest do
   defp h(%{handle: handle}), do: <<handle::little-16>>
   defp hex(text), do: Base.decode16!(text, case: :lower)
 
-  # C comes into sight of A and B; returns the 0x1C07 elements C got, by handle, and checks that A and B each got C's
+  # C comes into sight of A and B; returns the 0x1C07 elements C got, by handle, and C; checks that A and B each got C's
   # own 0x1C06 of the entry exchange with the emote state of a new player
   defp newcomer(a, b) do
     {c, burst} = enter_burst("carol", "Carol", {6400, 9000})
@@ -115,7 +115,7 @@ defmodule ActionsTest do
       assert brief.handle == c.handle
     end
 
-    Map.new(chars, &{&1.handle, &1})
+    {Map.new(chars, &{&1.handle, &1}), c}
   end
 
   # -- tests
@@ -127,9 +127,10 @@ defmodule ActionsTest do
     assert own == <<0x21, 0x20>> <> h(b) <> <<7>>
     {[seen], a_zone} = bodies!(a.zone)
     assert seen == own
-    elements = newcomer(%{a | zone: a_zone}, %{b | zone: b_zone})
+    {elements, c} = newcomer(%{a | zone: a_zone}, %{b | zone: b_zone})
     assert %{emoticon_id: 7, emoticon_frame: 0, mode: 1} = elements[b.handle]
     assert %{emoticon_id: 0xFF, emoticon_frame: 0xFFFF} = elements[a.handle]
+    leave!([a, b, c])
   end
 
   test "a free emote row 0x2020 {6} goes to both" do
@@ -137,6 +138,7 @@ defmodule ActionsTest do
     {[own], _} = b.zone |> send!(<<0x20, 0x20, 6>>) |> bodies!()
     assert own == <<0x21, 0x20>> <> h(b) <> <<6>>
     assert {[^own], _} = bodies!(a.zone)
+    leave!([a, b])
   end
 
   test "an emote stop 0x2022 goes to both; a newcomer sees the frozen frame" do
@@ -144,8 +146,9 @@ defmodule ActionsTest do
     {[own], b_zone} = b.zone |> send!(<<0x22, 0x20, 23, 300::little-16>>) |> bodies!()
     assert own == <<0x23, 0x20>> <> h(b) <> <<23, 300::little-16>>
     assert {[^own], a_zone} = bodies!(a.zone)
-    elements = newcomer(%{a | zone: a_zone}, %{b | zone: b_zone})
+    {elements, c} = newcomer(%{a | zone: a_zone}, %{b | zone: b_zone})
     assert %{emoticon_id: 23, emoticon_frame: 300} = elements[b.handle]
+    leave!([a, b, c])
   end
 
   test "an accepted run clears the emote state, a stop does not" do
@@ -159,8 +162,9 @@ defmodule ActionsTest do
     # scenario 45, file line 1760
     b_zone = b_zone |> send!(<<0x19, 0x20>> <> hex("28190000c5220000c4180000c2220000")) |> nothing!()
     assert {[<<0x1A, 0x20, _::binary>>], a_zone} = bodies!(a_zone)
-    elements = newcomer(%{a | zone: a_zone}, %{b | zone: b_zone})
+    {elements, c} = newcomer(%{a | zone: a_zone}, %{b | zone: b_zone})
     assert %{emoticon_id: 0xFF, emoticon_frame: 0xFFFF} = elements[b.handle]
+    leave!([a, b, c])
   end
 
   test "a sitter that stops still sits for a newcomer" do
@@ -169,8 +173,9 @@ defmodule ActionsTest do
     {_, a_zone} = bodies!(a.zone)
     b_zone = b_zone |> send!(<<0x12, 0x20, 6428::little-32, 8900::little-32>>) |> nothing!()
     {_, a_zone} = bodies!(a_zone)
-    elements = newcomer(%{a | zone: a_zone}, %{b | zone: b_zone})
+    {elements, c} = newcomer(%{a | zone: a_zone}, %{b | zone: b_zone})
     assert %{emoticon_id: 7, emoticon_frame: 0} = elements[b.handle]
+    leave!([a, b, c])
   end
 
   test "a jump 0x2024 goes to the player in sight only" do
@@ -179,6 +184,7 @@ defmodule ActionsTest do
     b.zone |> send!(<<0x24, 0x20>>) |> nothing!()
     {[seen], _} = bodies!(a.zone)
     assert seen == <<0x25, 0x20>> <> h(b)
+    leave!([a, b])
   end
 
   test "a stance 0x2008 {2} goes to the player in sight only and shows in later appears" do
@@ -187,9 +193,10 @@ defmodule ActionsTest do
     b_zone = b.zone |> send!(hex("082002")) |> nothing!()
     {[seen], a_zone} = bodies!(a.zone)
     assert seen == <<0x09, 0x20>> <> h(b) <> <<2>>
-    elements = newcomer(%{a | zone: a_zone}, %{b | zone: b_zone})
+    {elements, c} = newcomer(%{a | zone: a_zone}, %{b | zone: b_zone})
     assert %{mode: 2} = elements[b.handle]
     assert %{mode: 1} = elements[a.handle]
+    leave!([a, b, c])
   end
 
   test "ignored input: unknown and charged emote ids, an unknown emote stop, stance 3" do
@@ -211,6 +218,7 @@ defmodule ActionsTest do
     nothing!(a.zone)
     {:ok, map} = Zone.MapInstance.whereis(0, "RouN")
     assert %{stance: 1, emoticon: {0xFF, 0xFFFF}} = :sys.get_state(map).players[b.handle]
+    leave!([a, b])
   end
 
   test "the four packets before 0x1803 get no answer and change nothing", %{map: map} do
