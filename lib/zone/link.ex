@@ -16,13 +16,16 @@ defmodule Zone.Link do
   answers `0x1809` on the same connection; a handle in use on the target, or any other failure before the save, falls
   back to the reconnect. The first failing step is the result and nothing after it runs. The map instance places the
   arriving player on a free cell (`Zone.Placement`); `0x1809` carries the placed point, and no free cell refuses the
-  change with `:no_free_cell`. A map instance that is found dead is `{:error, :map_lost}`.
+  change with `:no_free_cell`. A map instance that is found dead is `{:error, :map_lost}`, one that does not answer
+  in 5 s `{:error, :map_timeout}`. A target instance that does not answer the enter of `hand_over/4` in time is sent
+  `Zone.MapInstance.discard/3` and the change falls back to the reconnect.
 
   `Zone.Link` is the map change flow module of the Zone connection (`Zone.Flow`, rule:
   `docs/technical/flow-modules.md`). `Zone.Handler` dispatches to it and holds nothing of the flow; the flow changes
   the state fields `step`, `presence` and `menu`. `packet/2` checks the packet in the step the handler let through,
   `perform/1` runs the request in the connection process (`t:request/0`), `result/2` turns its `t:result/0` into the
-  answer packets and the log line; `{:error, :map_lost}` is answered by the handler (`map instance lost`).
+  answer packets and the log line; `{:error, :map_lost}` and `{:error, :map_timeout}` are answered by the handler
+  (`map instance lost`, `map instance did not answer`).
 
   In the world, `0x200A` on a Gate NPC within 1000 units opens the menu `0x3C01` with the `LinkTable` destination; the
   answer `0x3C02 {0}` within 1000 units of where the menu opened runs the change, any other answer closes the menu.
@@ -78,6 +81,7 @@ defmodule Zone.Link do
           | {:save, :not_found | :database}
           | :no_session
           | :map_lost
+          | :map_timeout
   @type menu :: {dest(), opened_at :: Zone.Grid.point(), gate :: binary()}
   @type origin :: {:gate, gate :: binary(), opened_at :: Zone.Grid.point()} | :town_portal | :gm
   @type from :: %{character_id: pos_integer(), map: binary() | :none}
@@ -99,7 +103,7 @@ defmodule Zone.Link do
           | {:town_portal, Zone.Presence.t(), session :: pid(), index :: non_neg_integer()}
           | {:linkto, Zone.Presence.t(), session :: pid(), args :: [binary()]}
   @type result ::
-          {:error, :map_lost}
+          {:error, Zone.Presence.unanswered()}
           | :no_npc
           | {:log, :debug | :info, String.t()}
           | {:menu, menu(), MenuServermenuReq.t()}
@@ -144,6 +148,7 @@ defmodule Zone.Link do
       {:ok, {npc, point}} -> gate_menu(npc, h, point)
       {:error, :no_npc} -> :no_npc
       {:error, :map_lost} = lost -> lost
+      {:error, :map_timeout} = timeout -> timeout
     end
   end
 
@@ -172,6 +177,7 @@ defmodule Zone.Link do
       {:ok, false} -> {:refused, 0x19C2}
       {:error, :not_on_map} -> {:refused, 0x19C2}
       {:error, :map_lost} = lost -> lost
+      {:error, :map_timeout} = timeout -> timeout
       {:error, code} when is_integer(code) -> {:refused, code}
     end
   end
@@ -185,6 +191,7 @@ defmodule Zone.Link do
       {:error, :no_free_spot} -> {:log, :info, "&linkto ignored: no free spot found"}
       {:error, :not_on_map} -> linked(:gm, from(p, :none), :none, {:error, :not_on_map})
       {:error, :map_lost} = lost -> lost
+      {:error, :map_timeout} = timeout -> timeout
     end
   end
 
@@ -201,7 +208,10 @@ defmodule Zone.Link do
     end
   end
 
-  @doc "The answer to the result of a map change request (never `{:error, :map_lost}`: the handler answers it)."
+  @doc """
+  The answer to the result of a map change request (never `{:error, :map_lost}` or `{:error, :map_timeout}`: the
+  handler answers them).
+  """
   @impl Zone.Flow
   @spec result(Zone.Handler.t(), result()) :: {Zone.Handler.t(), Zone.Flow.effects()}
   def result(state, :no_npc), do: {state, []}
@@ -363,6 +373,7 @@ defmodule Zone.Link do
 
   # the one result every flow shares: the handler closes the connection
   defp linked(_origin, _from, _dest, {:error, :map_lost} = lost), do: lost
+  defp linked(_origin, _from, _dest, {:error, :map_timeout} = timeout), do: timeout
   defp linked(origin, from, dest, outcome), do: {:linked, origin, from, dest, outcome}
 
   # the live player first: its map and position are read at the moment of use

@@ -1,6 +1,7 @@
 defmodule Zone.PresenceTest do
   # Zone.Presence against a map instance and the database; the test process is the connection. No sockets.
   use ExUnit.Case, async: false
+  import TestDriver, only: [wait_until: 1]
 
   alias Proto.Packets.ActMovefailAck
   alias Proto.Packets.ActSomeoneemoticonCmd
@@ -240,5 +241,78 @@ defmodule Zone.PresenceTest do
 
     assert {:ok, ^live} = Zone.Presence.leave_stopped(p, live)
     assert row(cid).logout_at != nil
+  end
+
+  # A map instance that is alive but does not answer: suspended, never killed; calls wait :map_call_ms.
+  defp silent!(map, ms) do
+    Application.put_env(:pinata, :map_call_ms, ms)
+    on_exit(fn -> Application.delete_env(:pinata, :map_call_ms) end)
+    :ok = :sys.suspend(map)
+    on_exit(fn -> if Process.alive?(map), do: :sys.resume(map) end)
+  end
+
+  test "a map instance that does not answer in time: every operation is :map_timeout", %{map: map, entry: entry} do
+    p = enter!(entry)
+    {:ok, _} = Zone.Presence.login_complete(p)
+    {:ok, live} = Zone.Presence.current(p)
+    pt = {live.x, live.y}
+    silent!(map, 50)
+
+    line = %{item_link_count: 0, content: "hi", links: ""}
+
+    for {name, call} <- [
+          current: fn -> Zone.Presence.current(p) end,
+          login_complete: fn -> Zone.Presence.login_complete(p) end,
+          inform: fn -> Zone.Presence.inform(p, p.handle) end,
+          chat: fn -> Zone.Presence.chat(p, :normal, line) end,
+          move: fn -> Zone.Presence.move(p, :walk, pt, pt) end,
+          stop: fn -> Zone.Presence.stop(p, pt) end,
+          action: fn -> Zone.Presence.action(p, :jump) end,
+          npc: fn -> Zone.Presence.npc(p, 0) end,
+          near_npc: fn -> Zone.Presence.near_npc(p, "Gate_Town") end,
+          free_spot: fn -> Zone.Presence.free_spot(p) end,
+          auto_save: fn -> Zone.Presence.auto_save(p) end,
+          leave: fn -> Zone.Presence.leave(p) end,
+          relocate: fn -> Zone.Presence.relocate(p, live, pt) end,
+          depart: fn -> Zone.Presence.depart(p, live) end
+        ] do
+      assert {name, {:error, :map_timeout}} == {name, call.()}
+    end
+
+    # the queued leave runs once the map instance answers again
+    :ok = :sys.resume(map)
+    wait_until(fn -> :sys.get_state(map).players == %{} end)
+  end
+
+  test "hand_over to a target that does not answer: :unavailable, the late player is discarded", %{
+    map: map,
+    entry: entry
+  } do
+    target = target()
+    p = enter!(entry)
+    h = p.handle
+    {:ok, live} = Zone.Presence.current(p)
+    silent!(target, 50)
+
+    assert {:error, :unavailable} = Zone.Presence.hand_over(p, live, "RouVal01", {1000, 1000})
+    assert {:ok, _} = on_map(map, h)
+
+    # the enter and the discard behind it run before the state is read
+    :ok = :sys.resume(target)
+    assert :sys.get_state(target).players == %{}
+    assert {:ok, _} = on_map(map, h)
+  end
+
+  test "hand_over whose old instance does not answer: :map_timeout, the target is empty", %{map: map, entry: entry} do
+    target = target()
+    p = enter!(entry)
+    {:ok, live} = Zone.Presence.current(p)
+    silent!(map, 50)
+
+    assert {:error, :map_timeout} = Zone.Presence.hand_over(p, live, "RouVal01", {1000, 1000})
+    assert :sys.get_state(target).players == %{}
+
+    :ok = :sys.resume(map)
+    wait_until(fn -> :sys.get_state(map).players == %{} end)
   end
 end

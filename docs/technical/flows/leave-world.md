@@ -55,6 +55,11 @@ sequenceDiagram
         I-->>Z: :DOWN
         Note over Z: connection closed: map instance lost (warning), nothing saved
         Note over I: started again empty by Zone.MapSupervisor
+    else the map instance does not answer a request in 5 s
+        Note over Z: connection closed: map instance did not answer (warning)
+        Z->>I: leave(handle)
+        Z->>P: save_character(..., {:leave, minutes})
+        Note over Z: no answer to the leave in 5 s either: save at leave failed (error), nothing saved
     end
 ```
 
@@ -63,6 +68,14 @@ before it closes, so `left the world: ...` comes before `connection closed: map 
 that is lost (the `:DOWN`, or any request of the connection that finds it dead, `Zone.Presence`) closes the
 connection with one `warning` line and saves nothing; a leave that finds it dead writes
 `save at leave failed: character <id>, map instance lost` and goes on as after any failed save at a leave.
+
+A map instance that is alive but does not answer a request of the connection in 5 s (`{:error, :map_timeout}`)
+closes the connection with `connection closed: map instance did not answer` (`warning`). The connection keeps its
+presence, so the leave on the way out (`Zone.Presence.leave/1`, 5 s at most) removes the player and saves it if the
+map instance answers that call (`left the world: ...`). A leave that gets no answer in 5 s, whether on the way out
+or for `0x0C18 {1}`, writes `save at leave failed: character <id>, map instance did not answer` and saves nothing; it
+is not tried again: the removal stays in the map instance's mailbox, and the map instance's monitor of the
+connection removes the player when the connection ends.
 
 A Zone part stopped in order (`Zone.Supervisor` terminated, a node stop) stops its listener first: each Zone
 connection writes `connection closed: listener stopped` and runs the leave path while its map instance still runs.
@@ -103,6 +116,8 @@ connection writes `connection closed: listener stopped` and runs the leave path 
 | leave, row gone or database | `error`, `Zone: save at leave failed: character <id>, <reason>` | the player is removed anyway; `0x0C18 {1}` still goes on to the list |
 | leave, map instance dead | `error`, `Zone: save at leave failed: character <id>, map instance lost` | nothing saved since the last save; `0x0C18 {1}` still goes on to the list |
 | auto-save, map instance dead | `warning`, `Zone: connection closed: map instance lost` | the connection closes; nothing saved since the last save |
+| any request (auto-save too), map instance silent for 5 s | `warning`, `Zone: connection closed: map instance did not answer` | the connection closes; the leave on the way out saves the player if the map instance answers it |
+| leave, map instance silent for 5 s | `error`, `Zone: save at leave failed: character <id>, map instance did not answer` | nothing saved since the last save; `0x0C18 {1}` still goes on to the list |
 | leave, saved | `info`, `Zone: left the world: character <id>, map <map>` | |
 | `0x0C18 {1}` with an open map-login ticket and no Zone connection | `info`, `WorldManager: map-login ticket dropped: back to the character list` | the ticket is void; a later `0x1801` with it is refused (`no map-login ticket`) |
 | WorldManager: the Zone connection does not answer the leave in 5 s | `error`, `WorldManager: the Zone connection did not confirm the leave within 5 s` | the session keeps the Zone connection: `0x1001` answers `0x1002 {0x145}` until it ends |

@@ -10,6 +10,10 @@ A character has an inventory: items can be moved, split, stacked, sorted, worn, 
 - The game log: creating and deleting a character and entering and leaving the world each write a row to the database table `game_log`, in the transaction of the action; `docs/user/operation.md`, "Game log", documents the columns, the event types and example queries. The setting `game_log.enabled` (default `true`) switches it off (#182).
 - Creating a character writes one game log row `item_created` per starting item, with its item key, item ID and count (#183).
 
+### Fixed
+
+- A map that is alive but does not answer a player's request within 5 s no longer counts as crashed: the connection closes with the new `warning` line `Zone: connection closed: map instance did not answer` and the character is saved on the way out when the map answers within another 5 s; before, the line was `map instance lost` and nothing was saved (#219).
+
 ### Moving from the previous version
 
 - One migration creates the table `game_log`. SQLite: nothing to do. PostgreSQL: run `bin/pinata eval "Persistence.Release.migrate()"` before the nodes start. The server never deletes game log rows: a public server schedules the `DELETE` statement of `docs/user/operation.md`, "Game log" (#182).

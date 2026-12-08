@@ -384,6 +384,27 @@ defmodule EnterWorldTest do
       end
     end
 
+    test "a map instance that does not answer closes with one line and keeps the presence" do
+      state = %Zone.Handler{checksums: [], step: :in_world, presence: presence()}
+      e = {:error, :map_timeout}
+
+      messages = [
+        {:login_completed, e},
+        {:informed, e},
+        {:moved, e},
+        {:chatted, e},
+        {:map_change, e},
+        {:gm, e},
+        {:auto_saved, 1, e},
+        {:entered, e}
+      ]
+
+      # terminate/1 is not called here: the presence names the test process as its map instance
+      for msg <- messages do
+        assert Zone.Handler.handle_info(state, msg) == {state, [{:close, :warning, "map instance did not answer"}]}
+      end
+    end
+
     test "a map stopped in order: the snapshot is saved, then the close" do
       state = %Zone.Handler{checksums: [], step: :in_world, presence: presence()}
 

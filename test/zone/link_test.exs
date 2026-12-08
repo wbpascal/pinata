@@ -338,4 +338,33 @@ defmodule Zone.LinkTest do
                {:linked, {:gate, "GateRou1", "RouN"}, p, %{map: "RouVal01"}, {:moved, :presence, :cmd}}
              )
   end
+
+  test "a map instance that does not answer: every request is :map_timeout, the connection closes with one line and keeps its presence",
+       %{map: map} = t do
+    {_cid, p, state} = in_world!(t, @town)
+    menu = {%{map: "RouN", map_client: "RouN", x: 5874, y: 6600}, {5874, 6600}, "GateX"}
+    # suspended, not killed: alive, but no answer within :map_call_ms
+    Application.put_env(:pinata, :map_call_ms, 50)
+    on_exit(fn -> Application.delete_env(:pinata, :map_call_ms) end)
+    :ok = :sys.suspend(map)
+    on_exit(fn -> if Process.alive?(map), do: :sys.resume(map) end)
+
+    for request <- [
+          {:npc_click, p, 0},
+          {:gate, p, self(), menu},
+          {:town_portal, p, self(), 1},
+          {:linkto, p, self(), []},
+          {:linkto, p, self(), ["RouN"]}
+        ] do
+      assert Zone.Link.perform(request) == {:error, :map_timeout}
+    end
+
+    {%{sent: [], closed?: true, state: closed}, log} =
+      run(fn -> Zone.Link.packet(state, %MapTownportalReq{index: 1}) end)
+
+    assert [_] = Regex.scan(~r/\[warning\] Zone: connection closed: map instance did not answer, peer flow-test/, log)
+    refute log =~ "map instance lost"
+    assert {closed.step, closed.presence} == {:in_world, p}
+    :ok = :sys.resume(map)
+  end
 end

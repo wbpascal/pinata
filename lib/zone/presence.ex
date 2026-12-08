@@ -14,8 +14,19 @@ defmodule Zone.Presence do
   - A map change (`depart/2`, `relocate/3`, `hand_over/4`) saves first, then removes or moves the player. A failed
     save refuses the change and the player stays where it was.
 
-  Every call to the map instance goes through one guarded call: a map instance that is dead, dies during the call or
-  does not answer in 5 s yields `{:error, :map_lost}`. The caller writes the one log line.
+  Every call to the map instance goes through one guarded call, which tells two cases apart
+  (`t:unanswered/0`); the caller writes the one log line:
+
+  - A map instance that is dead or dies during the call yields `{:error, :map_lost}`. The connection closes and
+    nothing is saved: the dead instance took the live player with it.
+  - A map instance that is alive but does not answer in 5 s (`Zone.MapInstance`, application environment key
+    `:map_call_ms`) yields `{:error, :map_timeout}`; the request stays in its mailbox. The connection closes but keeps
+    its presence, so the leave of `Zone.Handler.terminate/1` (`leave/1`, one more call of at most 5 s) removes and
+    saves the player if the map instance answers that call.
+
+  A late enter: an `enter/2` of the map entry that timed out needs nothing, the connection closes and the monitor
+  of the map instance removes the late player. An `enter/3` on a map change target that timed out is followed by
+  `Zone.MapInstance.discard/3`, which is behind the enter in the target's mailbox and takes the late player out again.
 
   Delivery: `Zone.MapInstance` names the mode of each operation in its spec. In reply mode
   (`t:Zone.MapInstance.in_reply/0`: `login_complete/1`, `inform/2`, `chat/3`) the packets for the caller come in the
@@ -41,8 +52,14 @@ defmodule Zone.Presence do
         }
 
   @type save_failure :: {:save, :not_found | :database}
+
+  @typedoc """
+  A call the map instance did not answer: it is dead or died during the call (`:map_lost`), or it is alive and did
+  not answer in 5 s (`:map_timeout`).
+  """
+  @type unanswered :: :map_lost | :map_timeout
   @type entry_failure ::
-          :not_found | :database | :no_map | :game_data | :no_block_data | :full | :no_free_cell | :map_lost
+          :not_found | :database | :no_map | :game_data | :no_block_data | :full | :no_free_cell | unanswered()
 
   @doc """
   The map entry of a connection (`conn`, peer `address`): a first entry loads the character from the database, a
@@ -67,73 +84,73 @@ defmodule Zone.Presence do
   end
 
   @doc "The live player on the map instance, its mover stepped to now."
-  @spec current(t()) :: {:ok, Zone.Player.t()} | {:error, :not_on_map | :map_lost}
+  @spec current(t()) :: {:ok, Zone.Player.t()} | {:error, :not_on_map | unanswered()}
   def current(%__MODULE__{} = p) do
     case guarded(fn -> Zone.MapInstance.player(p.map, p.handle) end) do
       {:ok, {:ok, player}} -> {:ok, player}
       {:ok, :error} -> {:error, :not_on_map}
-      {:error, :map_lost} = lost -> lost
+      {:error, reason} = unanswered when reason in [:map_lost, :map_timeout] -> unanswered
     end
   end
 
   @doc "The player has loaded the map (`0x1803`); reply mode."
-  @spec login_complete(t()) :: {:ok, [struct()]} | {:error, :not_entered | :map_lost}
+  @spec login_complete(t()) :: {:ok, [struct()]} | {:error, :not_entered | unanswered()}
   def login_complete(%__MODULE__{} = p) do
     case guarded(fn -> Zone.MapInstance.login_complete(p.map, p.handle) end) do
       {:ok, {:ok, packets}} -> {:ok, packets}
       {:ok, {:error, :not_entered}} -> {:error, :not_entered}
-      {:error, :map_lost} = lost -> lost
+      {:error, reason} = unanswered when reason in [:map_lost, :map_timeout] -> unanswered
     end
   end
 
   @doc "The answer to `0x1C01` for an object handle; reply mode."
-  @spec inform(t(), non_neg_integer()) :: {:ok, [struct()]} | {:error, :map_lost}
+  @spec inform(t(), non_neg_integer()) :: {:ok, [struct()]} | {:error, unanswered()}
   def inform(%__MODULE__{} = p, handle), do: guarded(fn -> Zone.MapInstance.inform(p.map, p.handle, handle) end)
 
   @doc "A chat line of the player; reply mode."
-  @spec chat(t(), :normal | :shout, Zone.Chat.line()) :: {:ok, [struct()]} | {:error, :map_lost}
+  @spec chat(t(), :normal | :shout, Zone.Chat.line()) :: {:ok, [struct()]} | {:error, unanswered()}
   def chat(%__MODULE__{} = p, kind, line), do: guarded(fn -> Zone.MapInstance.chat(p.map, p.handle, kind, line) end)
 
   @doc "A walk or run request; mailbox mode."
-  @spec move(t(), :walk | :run, Zone.Grid.point(), Zone.Grid.point()) :: {:ok, [struct()]} | {:error, :map_lost}
+  @spec move(t(), :walk | :run, Zone.Grid.point(), Zone.Grid.point()) :: {:ok, [struct()]} | {:error, unanswered()}
   def move(%__MODULE__{} = p, kind, from, to),
     do: in_mailbox(fn -> Zone.MapInstance.move(p.map, p.handle, kind, from, to) end)
 
   @doc "A stop request; mailbox mode."
-  @spec stop(t(), Zone.Grid.point()) :: {:ok, [struct()]} | {:error, :map_lost}
+  @spec stop(t(), Zone.Grid.point()) :: {:ok, [struct()]} | {:error, unanswered()}
   def stop(%__MODULE__{} = p, loc), do: in_mailbox(fn -> Zone.MapInstance.stop(p.map, p.handle, loc) end)
 
   @doc "An action of the player (`t:Zone.MapInstance.action/0`); mailbox mode."
-  @spec action(t(), Zone.MapInstance.action()) :: {:ok, [struct()]} | {:error, :map_lost}
+  @spec action(t(), Zone.MapInstance.action()) :: {:ok, [struct()]} | {:error, unanswered()}
   def action(%__MODULE__{} = p, action), do: in_mailbox(fn -> Zone.MapInstance.action(p.map, p.handle, action) end)
 
   @doc "The NPC the player clicked and the player's position; `{:error, :no_npc}` when there is none in reach."
-  @spec npc(t(), non_neg_integer()) :: {:ok, {Zone.Npc.t(), Zone.Grid.point()}} | {:error, :no_npc | :map_lost}
+  @spec npc(t(), non_neg_integer()) :: {:ok, {Zone.Npc.t(), Zone.Grid.point()}} | {:error, :no_npc | unanswered()}
   def npc(%__MODULE__{} = p, npc_handle) do
     case guarded(fn -> Zone.MapInstance.npc(p.map, p.handle, npc_handle) end) do
       {:ok, {:ok, npc, point}} -> {:ok, {npc, point}}
       {:ok, :error} -> {:error, :no_npc}
-      {:error, :map_lost} = lost -> lost
+      {:error, reason} = unanswered when reason in [:map_lost, :map_timeout] -> unanswered
     end
   end
 
   @doc "Whether the player stands within 1000 units of a shown NPC of the mob name."
-  @spec near_npc(t(), binary()) :: {:ok, boolean()} | {:error, :map_lost}
+  @spec near_npc(t(), binary()) :: {:ok, boolean()} | {:error, unanswered()}
   def near_npc(%__MODULE__{} = p, mob_name),
     do: guarded(fn -> Zone.MapInstance.near_npc?(p.map, p.handle, mob_name) end)
 
   @doc "A free point of the player's map (`&linkto` without argument)."
-  @spec free_spot(t()) :: {:ok, Zone.Grid.point()} | {:error, :no_free_spot | :map_lost}
+  @spec free_spot(t()) :: {:ok, Zone.Grid.point()} | {:error, :no_free_spot | unanswered()}
   def free_spot(%__MODULE__{} = p) do
     case guarded(fn -> Zone.MapInstance.free_spot(p.map) end) do
       {:ok, {:ok, point}} -> {:ok, point}
       {:ok, :error} -> {:error, :no_free_spot}
-      {:error, :map_lost} = lost -> lost
+      {:error, reason} = unanswered when reason in [:map_lost, :map_timeout] -> unanswered
     end
   end
 
   @doc "The periodic save of the live player; it stays on the map."
-  @spec auto_save(t()) :: :ok | {:error, save_failure() | :not_on_map | :map_lost}
+  @spec auto_save(t()) :: :ok | {:error, save_failure() | :not_on_map | unanswered()}
   def auto_save(%__MODULE__{} = p) do
     with {:ok, player} <- current(p), do: save(player, :auto)
   end
@@ -142,7 +159,7 @@ defmodule Zone.Presence do
   The leave: the player is removed from the map, then saved with the play minutes and the logout time. Never
   refused: after a failed save the player is off the map. Returns the removed player.
   """
-  @spec leave(t()) :: {:ok, Zone.Player.t()} | {:error, save_failure() | :not_on_map | :map_lost}
+  @spec leave(t()) :: {:ok, Zone.Player.t()} | {:error, save_failure() | :not_on_map | unanswered()}
   def leave(%__MODULE__{} = p) do
     with {:ok, removed} <- remove(p.map, p.handle),
          :ok <- save(removed, {:leave, minutes(p)}),
@@ -160,7 +177,7 @@ defmodule Zone.Presence do
   A failed save refuses the change; the player stays.
   """
   @spec relocate(t(), Zone.Player.t(), Zone.Grid.point()) ::
-          {:ok, Zone.Player.t()} | {:error, save_failure() | :not_on_map | :no_free_cell | :map_lost}
+          {:ok, Zone.Player.t()} | {:error, save_failure() | :not_on_map | :no_free_cell | unanswered()}
   def relocate(%__MODULE__{} = p, %Zone.Player{} = current, point) do
     with :ok <- save(current, :auto), do: move_inside(p, point)
   end
@@ -169,7 +186,7 @@ defmodule Zone.Presence do
     case guarded(fn -> Zone.MapInstance.relocate(p.map, p.handle, point) end) do
       {:ok, {:ok, moved}} -> {:ok, moved}
       {:ok, {:error, reason}} -> {:error, reason}
-      {:error, :map_lost} = lost -> lost
+      {:error, reason} = unanswered when reason in [:map_lost, :map_timeout] -> unanswered
     end
   end
 
@@ -181,7 +198,7 @@ defmodule Zone.Presence do
   the logout time (kind `{:map_change, minutes}`, no game log row), then removed from the map. A failed save refuses
   the change; the player stays. Returns the removed player, the one the reservation parks.
   """
-  @spec depart(t(), Zone.Player.t()) :: {:ok, Zone.Player.t()} | {:error, save_failure() | :not_on_map | :map_lost}
+  @spec depart(t(), Zone.Player.t()) :: {:ok, Zone.Player.t()} | {:error, save_failure() | :not_on_map | unanswered()}
   def depart(%__MODULE__{} = p, %Zone.Player{} = current) do
     with :ok <- save(current, {:map_change, minutes(p)}), do: remove(p.map, p.handle)
   end
@@ -191,11 +208,13 @@ defmodule Zone.Presence do
   is saved (`:auto`), entered into the target instance of `map_name` under its handle at the point, then removed from
   the old instance. Returns the new presence (the target monitored) and the entered player. A failed save or no free
   cell refuses the change; a target that cannot take the player is `{:error, :unavailable}` (the caller falls back to
-  the reconnect).
+  the reconnect). A target that does not answer the enter in 5 s is `{:error, :unavailable}` too, after
+  `Zone.MapInstance.discard/3` took a late player out of it again. An old instance that does not answer the removal is
+  `{:error, :map_timeout}`; the player is taken out of the target again.
   """
   @spec hand_over(t(), Zone.Player.t(), binary(), Zone.Grid.point()) ::
           {:ok, t(), Zone.Player.t()}
-          | {:error, save_failure() | :no_free_cell | :not_on_map | :map_lost | :unavailable}
+          | {:error, save_failure() | :no_free_cell | :not_on_map | unanswered() | :unavailable}
   def hand_over(%__MODULE__{} = p, %Zone.Player{} = current, map_name, {x, y}) do
     with {:ok, target} <- whereis(p.world_no, map_name),
          {:ok, arriving} <-
@@ -211,7 +230,8 @@ defmodule Zone.Presence do
         refused
 
       # the target cannot take the player: the caller falls back to the reconnect (0x180A)
-      {:error, reason} when reason in [:no_map, :game_data, :no_block_data, :full, :handle_taken, :map_lost] ->
+      {:error, reason}
+      when reason in [:no_map, :game_data, :no_block_data, :full, :handle_taken, :map_lost, :map_timeout] ->
         {:error, :unavailable}
     end
   end
@@ -248,16 +268,26 @@ defmodule Zone.Presence do
       {:ok, {:error, reason}} ->
         {:error, reason}
 
-      {:error, :map_lost} = lost ->
-        lost
+      {:error, reason} = unanswered when reason in [:map_lost, :map_timeout] ->
+        unanswered
     end
   end
 
   defp enter_as(target, player, handle) do
     case guarded(fn -> Zone.MapInstance.enter(target, player, handle) end) do
-      {:ok, {:ok, entered}} -> {:ok, entered}
-      {:ok, {:error, reason}} -> {:error, reason}
-      {:error, :map_lost} = lost -> lost
+      {:ok, {:ok, entered}} ->
+        {:ok, entered}
+
+      {:ok, {:error, reason}} ->
+        {:error, reason}
+
+      {:error, :map_lost} = lost ->
+        lost
+
+      # the enter is still in the target's mailbox: the discard behind it takes a late player out again
+      {:error, :map_timeout} = timeout ->
+        :ok = Zone.MapInstance.discard(target, handle, self())
+        timeout
     end
   end
 
@@ -265,7 +295,7 @@ defmodule Zone.Presence do
     case guarded(fn -> Zone.MapInstance.leave(map, handle) end) do
       {:ok, {:ok, player}} -> {:ok, player}
       {:ok, :error} -> {:error, :not_on_map}
-      {:error, :map_lost} = lost -> lost
+      {:error, reason} = unanswered when reason in [:map_lost, :map_timeout] -> unanswered
     end
   end
 
@@ -300,10 +330,12 @@ defmodule Zone.Presence do
     end
   end
 
-  # The one guarded call: a map instance that is dead, dies during the call or does not answer in 5 s is :map_lost.
+  # The one guarded call: a map instance that is dead or dies during the call is :map_lost; one that is alive and
+  # does not answer in time (Zone.MapInstance, 5 s) is :map_timeout. Its request stays in its mailbox.
   defp guarded(call) do
     {:ok, call.()}
   catch
+    :exit, {:timeout, {GenServer, :call, _args}} -> {:error, :map_timeout}
     :exit, _reason -> {:error, :map_lost}
   end
 end

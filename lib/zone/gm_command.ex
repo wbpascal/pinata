@@ -14,7 +14,8 @@ defmodule Zone.GmCommand do
   `Zone.MapInstance.action/3`) and `&kickout <name>`, which finds the session of the name on any node and kicks it
   (`Cluster.Sessions.kick/2`), answering "<name> is banned" (P02-B41 fixed) or "<name> is not in game" (Z11-B6
   fixed); it does not wait for the kick. `&linkto` is handed to the map change flow: `packet/2` returns the effect of
-  `Zone.Link.linkto/3`. A map instance found dead is `{:error, :map_lost}`, which the handler answers.
+  `Zone.Link.linkto/3`. A map instance found dead is `{:error, :map_lost}`, one that does not answer in 5 s
+  `{:error, :map_timeout}`; the handler answers both.
 
   Source: `docs/pseudocode/zone/Z11-gm-commands.md` §1 (`so_ply_AdminCommand` @ FUN_00427a40, the argument split
   `ListIter_AmpCmdArgument` @ FUN_00427550). Fixed original-server bugs: every command line of a character with an
@@ -31,7 +32,7 @@ defmodule Zone.GmCommand do
   @type request ::
           {:action, Zone.Presence.t(), :hide | :show | {:dimension, integer()}}
           | {:kickout, Cluster.Registry.world_id(), name :: binary()}
-  @type result :: {:error, :map_lost} | {:packets, [struct()]} | {:notice, String.t()}
+  @type result :: {:error, Zone.Presence.unanswered()} | {:packets, [struct()]} | {:notice, String.t()}
 
   @line_bytes 100
   @word_bytes 20
@@ -100,6 +101,7 @@ defmodule Zone.GmCommand do
     case Zone.Presence.action(p, action) do
       {:ok, packets} -> {:packets, packets}
       {:error, :map_lost} = lost -> lost
+      {:error, :map_timeout} = timeout -> timeout
     end
   end
 
@@ -114,7 +116,10 @@ defmodule Zone.GmCommand do
     end
   end
 
-  @doc "The answer to the result of a GM command request (never `{:error, :map_lost}`: the handler answers it)."
+  @doc """
+  The answer to the result of a GM command request (never `{:error, :map_lost}` or `{:error, :map_timeout}`: the
+  handler answers them).
+  """
   @impl Zone.Flow
   @spec result(Zone.Handler.t(), result()) :: {Zone.Handler.t(), Zone.Flow.effects()}
   def result(state, {:packets, packets}), do: {state, for(p <- packets, do: {:send, p})}

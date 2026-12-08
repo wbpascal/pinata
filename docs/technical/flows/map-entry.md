@@ -120,6 +120,7 @@ The player enters in mode 0: it receives nothing and is shown to nobody. `0x1803
 |---|---|---|
 | `warning` | Zone | `connection closed: map entry failed: <reason>` (`database failure`, `character not found`, `no map instance`, `a game data row is missing`, `block data unreadable`, `map instance full`, `no free cell`) |
 | `warning` | Zone | `connection closed: map instance lost`: the map instance died during the entry; no `0x1804` is sent |
+| `warning` | Zone | `connection closed: map instance did not answer`: the map instance did not answer the entry in 5 s; no `0x1804` is sent; a late entry is removed by the map instance's monitor of the connection |
 | `warning` | Zone | `connection closed: map login complete failed: not on the map` |
 | `debug` | Zone, WorldManager | `dropped a known but unbuilt packet 0x<opcode>` (see [`protocol.md`](../protocol.md)) |
 

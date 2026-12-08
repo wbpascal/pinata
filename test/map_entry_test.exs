@@ -337,6 +337,32 @@ defmodule MapEntryTest do
     wait_until(fn -> match?({:ok, pid} when pid != map, Zone.MapInstance.whereis(0, "RouN")) end)
   end
 
+  test "a map instance that does not answer the entry closes without 0x1804, one line; the late player is removed" do
+    Application.put_env(:pinata, :map_call_ms, 300)
+    on_exit(fn -> Application.delete_env(:pinata, :map_call_ms) end)
+    {wm, handle} = world_login("admin")
+    {body, _wm} = char_login(wm, 0)
+    assert body == ack_1003()
+    {:ok, map} = Zone.MapInstance.whereis(0, "RouN")
+    # suspended, never killed: the map instance RouN is shared by every socket test
+    :ok = :sys.suspend(map)
+    on_exit(fn -> if Process.alive?(map), do: :sys.resume(map) end)
+
+    log =
+      TestLog.capture(fn ->
+        zone = TestPorts.endpoint(:zone) |> connect() |> send!(map_login(handle))
+        wait_until(fn -> waiting?(map, :enter) end)
+        assert TestClient.recv_raw(zone) == {:error, :closed}
+      end)
+
+    assert [_] = Regex.scan(~r/\[warning\] Zone: connection closed: map instance did not answer, peer/, log)
+    refute log =~ "map entry failed"
+    refute log =~ "map instance lost"
+    :ok = :sys.resume(map)
+    wait_until(fn -> :sys.get_state(map).players == %{} end)
+    assert Zone.MapInstance.whereis(0, "RouN") == {:ok, map}
+  end
+
   defp saved_at!(cid, {x, y}),
     do: Persistence.Repo.active().query!("UPDATE characters SET login_x = #{x}, login_y = #{y} WHERE id = #{cid}")
 
