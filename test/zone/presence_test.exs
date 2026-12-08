@@ -28,8 +28,7 @@ defmodule Zone.PresenceTest do
   end
 
   setup do
-    :ok = TestSessions.wait_none()
-    Persistence.Repo.active().query!("DELETE FROM accounts")
+    :ok = TestSessions.empty_accounts()
     {:ok, uid} = Persistence.create_account("presence", "pw")
 
     c =

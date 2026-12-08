@@ -184,7 +184,7 @@ A column that does not apply to an event type is null. Two indexes serve the usu
 | `world_left` | a character leaves the world: back to character select, quit, a lost connection, a second login, a stop of the server | `account_id`, `character_id`, `map` (the saved map), `details` `{"play_minutes": n}` |
 | `item_created` | a character is created: one row per starting item | `account_id`, `character_id`, `item_key`, `item_id`, `count`, `details` `{"box": b, "slot": s}` |
 
-Later versions add types (items, money, trades). Never logged: chat, map changes, emotes and refused requests; refusals are in the server log. A `world_entered` row has no `world_left` row when the entry fails after the character was loaded, when the map process or the node crashes, and when the client never arrives on the new map after a map change to another node. A `world_left` row carries `play_minutes` 0 when a map change to another connection ended with `map instance did not answer`: the save before the removal already added the minutes.
+Later versions add types (items, money, trades). Never logged: chat, map changes, emotes and refused requests; refusals are in the server log. A `world_entered` row has no `world_left` row when the entry fails after the character was loaded, when the map process or the node crashes, and when the client never arrives on the new map after a map change to another node. A `world_left` row can carry `play_minutes` 0: when the removal of the character from its map got no answer during a map change to another connection (`map instance did not answer`), the save before the removal already added the minutes.
 
 Example queries. Everything of one character:
 

@@ -35,8 +35,7 @@ defmodule Zone.LinkTest do
   end
 
   setup do
-    :ok = TestSessions.wait_none()
-    Persistence.Repo.active().query!("DELETE FROM accounts")
+    :ok = TestSessions.empty_accounts()
     {:ok, uid} = Persistence.create_account("link", "pw")
     map = start_supervised!({Zone.MapInstance, {200, "RouN", System.fetch_env!("PINATA_TEST_DATA_DIR")}}, id: "RouN")
     %{uid: uid, map: map}

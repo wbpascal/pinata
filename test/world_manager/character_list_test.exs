@@ -20,7 +20,7 @@ defmodule WorldManager.CharacterListTest do
   @equip_slots [1, 24, 12, 7, 10, 19, 21, 22, 20, 8, 27, 28, 26, 11, 13, 9, 17, 18, 25, 29]
 
   setup do
-    Persistence.Repo.active().query!("DELETE FROM accounts")
+    :ok = TestSessions.empty_accounts()
     {:ok, id} = Persistence.create_account("admin", "pw")
     %{id: id}
   end

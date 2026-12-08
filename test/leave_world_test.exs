@@ -14,8 +14,7 @@ defmodule LeaveWorldTest do
 
   setup do
     wait_until(fn -> match?({:ok, _}, WorldManager.World.zone_of(0, "RouN")) end)
-    :ok = TestSessions.wait_none()
-    Persistence.Repo.active().query!("DELETE FROM accounts")
+    :ok = TestSessions.empty_accounts()
     {:ok, id} = Persistence.create_account("admin", "pw")
 
     character =
@@ -287,7 +286,7 @@ defmodule LeaveWorldTest do
       TestLog.capture(fn ->
         TestClient.close(wm)
         TestClient.close(zone)
-        :ok = TestSessions.wait_none(&TestSessions.here/4)
+        :ok = TestSessions.wait_none()
       end)
 
     assert [_] =

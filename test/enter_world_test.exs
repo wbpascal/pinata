@@ -15,8 +15,7 @@ defmodule EnterWorldTest do
   setup do
     # after a test that restarted the application the Zone part joins its world again a moment later
     wait_until(fn -> match?({:ok, _}, WorldManager.World.zone_of(0, "RouN")) end)
-    :ok = TestSessions.wait_none()
-    Persistence.Repo.active().query!("DELETE FROM accounts")
+    :ok = TestSessions.empty_accounts()
     {:ok, id} = Persistence.create_account("admin", "pw")
     %{id: id}
   end

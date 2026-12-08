@@ -30,7 +30,7 @@ defmodule WorldManager.HandOffTest do
   end
 
   setup %{topology: topology, peers: peers} do
-    Persistence.Repo.active().query!("DELETE FROM accounts")
+    :ok = TestSessions.empty_accounts()
     {:ok, uid} = Persistence.create_account("admin", "pw")
 
     case topology do

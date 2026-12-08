@@ -2,15 +2,26 @@ defmodule TestSessions do
   @moduledoc """
   Waits until no session process (`:pg` group `{:session, _}`) is left on the Login, WorldManager and Zone node. A
   Zone connection of the previous test saves while it ends; the factories reuse character ids, so a late save would
-  overwrite the next test's character.
+  overwrite the next test's character. Every test that empties the accounts table calls `empty_accounts/0`.
   """
 
   @doc """
+  Waits until no session is left on the test VM and on the nodes of the topology (`Replay.Topology.call/4`; under
+  the single topology both are the test VM). The players of `TestDriver.endpoints/0` connect to the test VM, also
+  under `PINATA_TEST_TOPOLOGY=multi`, the replay connects to the peers.
+  """
+  @spec wait_none() :: :ok
+  def wait_none do
+    :ok = wait_none(&here/4)
+    wait_none(&Replay.Topology.call/4)
+  end
+
+  @doc """
   Polls every 20 ms, 3 s at most, then raises. `call` runs `(part, module, function, args)` on the node of a part;
-  the default is `Replay.Topology.call/4`, a test with its own `TestPeers` passes a function that calls them.
+  a test with its own `TestPeers` passes a function that calls them.
   """
   @spec wait_none((atom(), module(), atom(), list() -> term())) :: :ok
-  def wait_none(call \\ &Replay.Topology.call/4), do: wait_none(call, 150)
+  def wait_none(call) when is_function(call, 4), do: wait_none(call, 150)
 
   defp wait_none(call, 0), do: raise("session processes are still running: #{inspect(left(call))}")
 
@@ -26,8 +37,22 @@ defmodule TestSessions do
   end
 
   @doc """
-  The `call` of the test VM, for `wait_none/1` and `count/1`: the players of `TestDriver.endpoints/0` connect to
-  the application of the test VM, also under `PINATA_TEST_TOPOLOGY=multi`, where the default looks at the peers.
+  Empties the accounts table (characters and items go with their account) after `wait_none/0`. The only place of
+  the tests that empties it (`test/test_sessions_test.exs` checks that): a Zone connection of the test before
+  saves while it ends, and a save after the delete finds no row and writes `save at leave failed: ..., character
+  not found` into the output of the next test.
+  """
+  @spec empty_accounts() :: :ok
+  def empty_accounts do
+    :ok = wait_none()
+    _ = Persistence.Repo.active().query!("DELETE FROM accounts")
+    :ok
+  end
+
+  @doc """
+  The `call` of the test VM: the first half of `wait_none/0`, and usable for `wait_none/1` and `count/1`. The
+  players of `TestDriver.endpoints/0` connect to the application of the test VM, also under
+  `PINATA_TEST_TOPOLOGY=multi`.
   """
   @spec here(atom(), module(), atom(), list()) :: term()
   def here(_part, module, function, args), do: apply(module, function, args)

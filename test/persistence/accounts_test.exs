@@ -3,7 +3,7 @@ defmodule Persistence.AccountsTest do
   use ExUnit.Case, async: false
 
   setup do
-    Persistence.Repo.active().query!("DELETE FROM accounts")
+    :ok = TestSessions.empty_accounts()
     :ok
   end
 

@@ -641,8 +641,7 @@ defmodule Replay.Setups do
   end
 
   defp accounts do
-    :ok = TestSessions.wait_none()
-    Persistence.Repo.active().query!("DELETE FROM accounts")
+    :ok = TestSessions.empty_accounts()
     {:ok, id} = Persistence.create_account("admin", "21232f297a57a5a743894a0e4a801fc3")
     id
   end

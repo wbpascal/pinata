@@ -5,7 +5,7 @@ defmodule Persistence.ReleaseTest do
   import ExUnit.CaptureIO
 
   setup do
-    Persistence.Repo.active().query!("DELETE FROM accounts")
+    :ok = TestSessions.empty_accounts()
     :ok
   end
 

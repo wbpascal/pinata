@@ -23,8 +23,7 @@ defmodule MapChangeTest do
   setup do
     wait_until(fn -> match?({:ok, _}, WorldManager.World.zone_of(0, "RouN")) end)
     wait_until(fn -> match?({:ok, _}, WorldManager.World.zone_of(0, "RouVal01")) end)
-    :ok = TestSessions.wait_none()
-    Persistence.Repo.active().query!("DELETE FROM accounts")
+    :ok = TestSessions.empty_accounts()
     :ok
   end
 
@@ -94,11 +93,10 @@ defmodule MapChangeTest do
 
   defp on_map?(map_name, handle), do: Map.has_key?(:sys.get_state(map!(map_name)).players, handle)
 
-  # the players of endpoints/0 are in the test VM, also under PINATA_TEST_TOPOLOGY=multi
   defp close_all(clients) do
     TestLog.capture(fn ->
       Enum.each(clients, &TestClient.close/1)
-      :ok = TestSessions.wait_none(&TestSessions.here/4)
+      :ok = TestSessions.wait_none()
     end)
   end
 

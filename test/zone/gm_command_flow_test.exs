@@ -13,8 +13,7 @@ defmodule Zone.GmCommandFlowTest do
   @hidden <<0x2A, 0x24>> <> Base.decode16!("2001000000ea56fa", case: :lower)
 
   setup do
-    :ok = TestSessions.wait_none()
-    Persistence.Repo.active().query!("DELETE FROM accounts")
+    :ok = TestSessions.empty_accounts()
     {:ok, uid} = Persistence.create_account("gm", "pw")
     map = start_supervised!({Zone.MapInstance, {200, "RouN", System.fetch_env!("PINATA_TEST_DATA_DIR")}}, id: "RouN")
 
