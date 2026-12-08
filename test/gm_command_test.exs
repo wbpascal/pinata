@@ -344,5 +344,53 @@ defmodule GmCommandTest do
       closed!(x.zone)
       wait_until(fn -> saved?(x.id) end)
     end
+
+    test "a map change to another Zone node whose client never arrives: world_lost (ticket_dropped)", t do
+      peers = t.peers
+      zone2 = TestPeers.add_zone(peers)
+      on_exit(fn -> TestPeers.stop_zone(peers, zone2) end)
+      zone_maps = :peer.call(zone2.pid, Process, :whereis, [Zone.Maps])
+      {:ok, old} = :peer.call(peers.wm, TestMapTable, :move, [0, "RouVal01", zone_maps])
+      on_exit(fn -> {:ok, _} = :peer.call(peers.wm, TestMapTable, :move, [0, "RouVal01", old]) end)
+      data_dir = System.fetch_env!("PINATA_TEST_DATA_DIR")
+
+      {:ok, _} =
+        :peer.call(zone2.pid, DynamicSupervisor, :start_child, [
+          Zone.MapSupervisor,
+          {Zone.MapInstance, {0, "RouVal01", data_dir}}
+        ])
+
+      Persistence.Repo.active().query!("DELETE FROM game_log")
+      a = in_world(t, "admin", "Test1235", create: %{admin_level: 100})
+      assert a.port == peers.zone_port
+
+      assert {:ok, <<0x0A, 0x18, _::binary>>, zone} =
+               a.zone |> send!(line("&linkto RouVal01")) |> TestClient.recv_raw()
+
+      TestClient.close(a.wm)
+      uid = Persistence.Repo.active().get!(Persistence.Character, a.id).account_id
+
+      wait_until(fn ->
+        game_log(a.id) == [
+          {"world_entered", uid, a.id, "RouN", nil},
+          {"world_lost", uid, a.id, "RouN", %{"reason" => "ticket_dropped"}}
+        ]
+      end)
+
+      TestClient.close(zone)
+    end
+  end
+
+  # The game log rows of a character, in order.
+  defp game_log(cid) do
+    import Ecto.Query
+
+    Persistence.Repo.active().all(
+      from(g in Persistence.GameLog,
+        where: g.character_id == ^cid,
+        order_by: g.id,
+        select: {g.type, g.account_id, g.character_id, g.map, g.details}
+      )
+    )
   end
 end

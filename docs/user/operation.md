@@ -117,7 +117,7 @@ Lines an administrator acts on:
 | `Zone: connection closed: session ended, peer <peer>` | info | the WorldManager connection of the player ended, so the Zone connection was closed (the character is saved) |
 | `Zone: left the world: character <id>, map <map>, peer <peer>` | info | a character left the world and was saved |
 | `Zone: auto-save failed: character <id>, <reason>, peer <peer>` | error | the 10-minute save failed (`character not found`, `database failure`, `not on the map`); the character stays in the world. For a database failure look for the `Persistence` line before it |
-| `Zone: save at leave failed: character <id>, <reason>, peer <peer>` | error | the save when the character left failed (`character not found`, `database failure`, `map instance lost`: the map process crashed at that moment, see the `crashed` line; `map instance did not answer`: the map process is alive but did not answer in 5 s, there is no `crashed` line); what happened since the last save is lost. For a database failure look for the `Persistence` line before it |
+| `Zone: save at leave failed: character <id>, <reason>, peer <peer>` | error | the save when the character left failed (`character not found`, `database failure`, `map instance lost`: the map process crashed at that moment, see the `crashed` line; `map instance did not answer`: the map process is alive but did not answer in 5 s, there is no `crashed` line); what happened since the last save is lost. For `map instance lost` and `map instance did not answer` the game log gets a `world_lost` row. For a database failure look for the `Persistence` line before it |
 | `Zone: map change: character <id>, map <from> to <to>, peer <peer>` | info | a character went through a gate or the town portal to another map; it was saved and the client reconnects to the Zone node of the target map, or (both maps on this Zone node with the same machine number, `FieldList` column `Fiesta`) loads the new map on the same connection |
 | `Zone: gate <npc> on map <map>: destination <target> is not running, peer <peer>` | info | a player answered "Yes" at a gate whose target map runs on no Zone node; nothing happens for the player (`EventF` in the 2016 data has no `FieldList` row and never runs) |
 | `Zone: town portal refused: map <map> is not running, peer <peer>` | info | the town portal's target map runs on no Zone node; the client is told it cannot be used now |
@@ -135,11 +135,12 @@ Lines an administrator acts on:
 | `Zone: NPC menu answer dropped: no NPC menu is open, peer <peer>` / `Zone: NPC menu answer dropped: too far from where the menu opened, peer <peer>` | debug | an answer to the NPC menu without a menu, or after the player walked more than 1000 units away |
 | `Zone: open NPC closed: out of range, peer <peer>` | debug | the player walked more than 1000 units away from an open shop |
 | `Zone: server menu answer dropped: too far from where the menu opened, peer <peer>` | debug | "Yes" at a gate menu after the player walked more than 1000 units away |
-| `Zone: connection closed: map instance lost, peer <peer>` | warning | the map process of the player crashed (see the `crashed` line), noticed when it ended or when a request of the player found it dead; the client is disconnected, nothing is saved |
+| `Zone: connection closed: map instance lost, peer <peer>` | warning | the map process of the player crashed (see the `crashed` line), noticed when it ended or when a request of the player found it dead; the client is disconnected, nothing is saved; the game log gets a `world_lost` row |
 | `Zone: connection closed: map instance did not answer, peer <peer>` | warning | the map process of the player is alive but did not answer a request of the player within 5 s (overloaded or stuck; there is no `crashed` line). The client is disconnected. The connection asks the map once more to remove the character: when the map answers within another 5 s the character is saved (`left the world` follows), otherwise `save at leave failed: ..., map instance did not answer` follows and what happened since the last save is lost. During a map change the unanswered request can be the removal of the character from the old map: then the connection saves the character itself from what it read just before the change, `left the world` (or `save at leave failed: ..., character not found` / `database failure`) stands before this line, and the map is not asked again. Check the tick duration (`Pinata.Figures.print()`) |
 | `Zone: connection closed: map instance stopped, peer <peer>` | info | the map was stopped in order; the character was saved first |
 | `<Part>: connection closed: listener stopped, peer <peer>` | info | the part is stopping; on a Zone node the character is saved first |
 | `Login: connection closed: login refused, account "<name>", the old session did not end in time, peer <peer>` / `WorldManager: connection closed: world login refused, the old session did not end in time, peer <peer>` | error | a second login of the account waited 5 s for the first session to end and save, in vain; the client is told the login failed. Look for a stuck Zone node or a slow database |
+| `Persistence: world_lost not written: character <id> not found` | error | a stay in the world ended without a save and its `world_lost` game log row could not be written: the character row is gone (deleted from outside the server). The stay has no end row; see "Game log" |
 | `WorldManager: the Zone connection did not confirm the leave within 5 s, peer <peer>` | error | "back to character select" did not get the save answer of the Zone node in time; the character cannot enter the world until the Zone connection ends. Look for a stuck Zone node or a slow database. With a map process that does not answer, this line and `Zone: save at leave failed: ..., map instance did not answer` both wait 5 s and either can come first: if the Zone line comes first the character can enter again at once, otherwise only when the Zone connection ends; in both cases nothing was saved (known, not changed in this version) |
 | `Cluster: node <node> connected` | info | multi-node mode: another node joined |
 | `Cluster: node <node> lost` | warning | multi-node mode: a node went away |
@@ -193,9 +194,21 @@ A column that does not apply to an event type is null. Two indexes serve the usu
 | `character_deleted` | a character is deleted | `account_id`, `character_id` (the deleted id), `details` `{"slot": n}` |
 | `world_entered` | a character enters the world from character select | `account_id`, `character_id`, `map` (the stored map it enters) |
 | `world_left` | a character leaves the world: back to character select, quit, a lost connection, a second login, a stop of the server | `account_id`, `character_id`, `map` (the saved map), `details` `{"play_minutes": n}` |
+| `world_lost` | a stay in the world ends without a save: see the reasons below | `account_id`, `character_id`, `map` (the map of the character's last save, where it enters next), `details` `{"reason": r}` |
 | `item_created` | a character is created: one row per starting item; a character skips the tutorial: one row per tutorial item given | `account_id`, `character_id`, `item_key`, `item_id`, `count`, `details` `{"box": b, "slot": s}` |
 
-Later versions add types (items, money, trades). Never logged: chat, map changes, emotes and refused requests; refusals are in the server log. A `world_entered` row has no `world_left` row when the entry fails after the character was loaded, when the map process or the node crashes, and when the client never arrives on the new map after a map change to another node. A `world_left` row can carry `play_minutes` 0: when the removal of the character from its map got no answer during a map change to another connection (`map instance did not answer`), the save before the removal already added the minutes.
+Later versions add types (items, money, trades). Never logged: chat, map changes, emotes and refused requests; refusals are in the server log. Every `world_entered` row is followed by one `world_left` or one `world_lost` row of the same character, except when the node stops without a shutdown (a crash, a kill, a power loss; between two maps: the node of the WorldManager), when the save of the leave fails (`Zone: save at leave failed: character <id>, character not found` or `database failure`), or when the `world_lost` row cannot be written (`Persistence: world_lost not written: character <id> not found`, or the line `Persistence: the database failed in record_world_lost`). For these the next `world_entered` row of the character ends the stay. Between two maps the `world_lost` row is written when the session ends or drops the ticket, not when the old map was left. A `world_left` row can carry `play_minutes` 0: when the removal of the character from its map got no answer during a map change to another connection (`map instance did not answer`), the save before the removal already added the minutes.
+
+The reasons of a `world_lost` row:
+
+| Reason | The stay ended because |
+|---|---|
+| `entry_failed` | the map entry failed after the character was loaded (no free cell, the map is not running, the map process crashed or did not answer), also the entry on the new map after a map change |
+| `map_lost` | the map process of the character crashed (see the `crashed` line) |
+| `map_timeout` | the map process did not answer the leave within 5 s |
+| `not_on_map` | the leave found the character no longer on its map |
+| `no_session` | a map change saved the character and took it off the old map, then its WorldManager session was gone |
+| `ticket_dropped` | the client did not arrive on the new map after a map change, and the session ended, went back to character select, logged in a character again or was kicked |
 
 Example queries. Everything of one character:
 
@@ -225,7 +238,7 @@ Estimated growth (assumed, not measured: about 250 bytes per row with indexes; o
 | 30 players online on average | 520,000 | 4 GB | 47 GB |
 | 100 players online around the clock | 1,700,000 | 13 GB | 155 GB |
 
-The load run replaces the estimate with a measured figure once the handlers exist. This version writes far fewer rows: two per stay in the world (`world_entered`, `world_left`) and one per character created or deleted.
+The load run replaces the estimate with a measured figure once the handlers exist. This version writes far fewer rows: two per stay in the world (`world_entered`, then `world_left` or `world_lost`) and one per character created or deleted.
 
 The server never deletes rows and has no retention setting. Delete the rows older than a date with:
 

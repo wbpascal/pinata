@@ -11,7 +11,8 @@ defmodule Cluster.Sessions do
   connection and the session accepts it only from its current Zone connection; a `leave` call that arrives during the
   wait is answered `:ok`. The reservation is the map-login ticket the new Zone connection redeems with `redeem/2`,
   which answers a `Cluster.Reservation.Entry` of kind `:map_change` (`Cluster.Reservation.entry/3`). It has no timer
-  and ends with the session process, its next `0x1001` or `0x0C18 {1}`.
+  and ends with the session process, its next `0x1001` or `0x0C18 {1}`; the session then writes the game log row
+  `world_lost`.
 
   A kick (`&kickout`, flow: `docs/technical/flows/gm-commands.md`): the GM's Zone connection finds the session by
   character name (`find_character/2`) and sends it `kick/2`; the session sends `0x0C17` and tells its Zone connection

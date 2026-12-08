@@ -2,6 +2,7 @@ defmodule Zone.PresenceTest do
   # Zone.Presence against a map instance and the database; the test process is the connection. No sockets.
   use ExUnit.Case, async: false
   import TestDriver, only: [wait_until: 1]
+  import Ecto.Query
 
   alias Proto.Packets.ActMovefailAck
   alias Proto.Packets.ActSomeoneemoticonCmd
@@ -390,5 +391,85 @@ defmodule Zone.PresenceTest do
     assert {:error, :not_on_map} = Zone.Presence.leave(p)
     assert row(cid).play_minutes == 2
     assert [_] = world_left(cid)
+  end
+
+  # The game log rows of a character, in order.
+  defp stay(cid) do
+    Persistence.Repo.active().all(
+      from(g in Persistence.GameLog,
+        where: g.character_id == ^cid,
+        order_by: g.id,
+        select: {g.type, g.account_id, g.character_id, g.map, g.details}
+      )
+    )
+  end
+
+  defp clear_log, do: Persistence.Repo.active().query!("DELETE FROM game_log")
+
+  defp entered_lost(uid, cid, map, reason),
+    do: [{"world_entered", uid, cid, map, nil}, {"world_lost", uid, cid, map, %{"reason" => reason}}]
+
+  test "enter: a first entry that fails after the load ends the stay with world_lost", %{cid: cid, entry: entry} do
+    clear_log()
+    assert {:error, :no_map} = Zone.Presence.enter(%{entry | map: "RouVal01"}, "127.0.0.1", self())
+    assert stay(cid) == entered_lost(entry.user_no, cid, "Rou", "entry_failed")
+  end
+
+  test "enter: a first entry whose character is gone writes no row", %{cid: cid, entry: entry} do
+    clear_log()
+    delete_row(cid)
+    assert {:error, :not_found} = Zone.Presence.enter(entry, "127.0.0.1", self())
+    assert stay(cid) == []
+  end
+
+  test "enter: a failed map change entry ends the stay with world_lost", %{cid: cid, entry: entry} do
+    clear_log()
+    p = enter!(entry)
+    {:ok, live} = Zone.Presence.current(p)
+    assert {:ok, parked} = Zone.Presence.depart(p, live)
+
+    change = %{entry | kind: :map_change, map: "RouVal01", x: 1000, y: 1000, player: parked}
+    assert {:error, :no_map} = Zone.Presence.enter(change, "127.0.0.1", self())
+    assert stay(cid) == entered_lost(entry.user_no, cid, "Rou", "entry_failed")
+  end
+
+  test "leave on a dead map instance writes world_lost (map_lost)", %{map: map, cid: cid, entry: entry} do
+    clear_log()
+    p = enter!(entry)
+    ref = Process.monitor(map)
+    Process.exit(map, :kill)
+    assert_receive {:DOWN, ^ref, _, _, _}
+
+    assert {:error, :map_lost} = Zone.Presence.leave(p)
+    assert stay(cid) == entered_lost(entry.user_no, cid, "Rou", "map_lost")
+  end
+
+  test "leave on a map instance that does not answer writes world_lost (map_timeout)",
+       %{map: map, cid: cid, entry: entry} do
+    clear_log()
+    p = enter!(entry)
+    silent!(map, 300)
+
+    assert {:error, :map_timeout} = Zone.Presence.leave(p)
+    assert stay(cid) == entered_lost(entry.user_no, cid, "Rou", "map_timeout")
+
+    :ok = :sys.resume(map)
+    wait_until(fn -> :sys.get_state(map).players == %{} end)
+  end
+
+  test "leave of a player gone from the map writes world_lost (not_on_map)", %{map: map, cid: cid, entry: entry} do
+    clear_log()
+    p = enter!(entry)
+    assert {:ok, _} = Zone.MapInstance.leave(map, p.handle)
+
+    assert {:error, :not_on_map} = Zone.Presence.leave(p)
+    assert stay(cid) == entered_lost(entry.user_no, cid, "Rou", "not_on_map")
+  end
+
+  test "lost/2 writes world_lost with the reason", %{cid: cid, entry: entry} do
+    clear_log()
+    p = enter!(entry)
+    assert :ok = Zone.Presence.lost(p, :no_session)
+    assert stay(cid) == entered_lost(entry.user_no, cid, "Rou", "no_session")
   end
 end
