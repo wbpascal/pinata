@@ -43,7 +43,16 @@ defmodule Zone.PresenceTest do
       })
 
     map = start_supervised!({Zone.MapInstance, {200, "Rou", free_dir("Rou")}}, id: "Rou")
-    entry = %{kind: :first_entry, world_no: 200, user_no: uid, character_id: c.id, name: "Presence1", map: "Rou"}
+
+    entry = %Cluster.Reservation.Entry{
+      kind: :first_entry,
+      world_no: 200,
+      user_no: uid,
+      character_id: c.id,
+      name: "Presence1",
+      map: "Rou"
+    }
+
     %{cid: c.id, map: map, entry: entry}
   end
 
