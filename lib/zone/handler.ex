@@ -18,7 +18,8 @@ defmodule Zone.Handler do
   items not sent`, `… with unreadable attributes not sent`). The field `items` is set at each map login and never
   cleared; a map change on the same connection (`0x1809`) keeps it. Any failure
   there answers `0x1804 {0x142, 0xFF}` and closes with one `warning` line; a map instance that dies during the entry
-  closes with `map instance lost` and no `0x1804`. From then on the connection keeps a `Zone.Presence` for the map
+  closes with `map instance lost` and no `0x1804`, one that does not answer it in 5 s closes with
+  `map instance did not answer` and no `0x1804` (its monitor of the connection removes a late entry). From then on the connection keeps a `Zone.Presence` for the map
   entry (map instance, handle, world number, character id, name, admin level, time of the entry), not the player;
   level, map and position are read from the live player on the map instance at the moment of use. Every call to the
   map instance goes through `Zone.Presence`. On `0x1803` the player becomes visible (mode 1), the
@@ -33,7 +34,12 @@ defmodule Zone.Handler do
   or the listener stopped. A map instance stopped in order sends a snapshot of the player; the connection saves it,
   then closes. A lost map instance (the `:DOWN`, or any request that finds it dead) closes the connection with
   `map instance lost` and saves nothing; a leave that finds it dead writes
-  `save at leave failed: character <id>, map instance lost`. From `0x1803` on the player is auto-saved every
+  `save at leave failed: character <id>, map instance lost`. A map instance that is alive but does not answer a
+  request in 5 s closes the connection with `map instance did not answer` (`warning`); the connection keeps its
+  presence, so the leave of `terminate/1` removes and saves the player if the map instance answers that call, and
+  writes `save at leave failed: character <id>, map instance did not answer` if not. A map change whose removal of
+  the player got no answer (`Zone.Presence.removal_timeout/0`) is the exception: the connection saves the leave
+  itself, writes the leave line and closes with `map instance did not answer`. From `0x1803` on the player is auto-saved every
   10 minutes; a failed auto-save writes an `error` line and the player stays. `0x1071` and `0x1072` are accepted
   without effect: there are no logout timers.
 
@@ -73,7 +79,10 @@ defmodule Zone.Handler do
   move and stop; `Zone.NpcMenu`, flow: `docs/technical/flows/npc-menu.md`) live in their flow modules. The handler dispatches
   by step and packet type to `packet/2` of the flow, runs a `{:perform, {tag, request}}` through `perform/1` of the
   flow and hands the tagged result to its `result/2`; it names no request and no result of a flow. A
-  `{:error, :map_lost}` of any flow closes the connection with `map instance lost`. A kick of this connection's
+  `{:error, :map_lost}` of any flow closes the connection with `map instance lost`, a `{:error, :map_timeout}` with
+  `map instance did not answer` (then `terminate/1` leaves and saves). A `{:error, {:removal_timeout, outcome}}` of a
+  map change writes the line of the leave the connection saved itself, then closes with `map instance did not answer`;
+  `terminate/1` then has nothing to leave. A kick of this connection's
   character (`{:cluster, :kicked}` from the session) closes the connection; `terminate/1` saves the player.
   """
 
@@ -107,6 +116,10 @@ defmodule Zone.Handler do
 
   # above it the relayed 0x201F can exceed the frame limit of Net.Connection
   @max_item_links 76
+
+  # The tags of the results of map instance calls that the handler answers itself on :map_lost, :map_timeout and
+  # :removal_timeout.
+  @map_call_tags [:login_completed, :informed, :moved, :chatted, :map_change, :gm, :npc]
 
   @enforce_keys [:checksums]
   defstruct [
@@ -284,6 +297,8 @@ defmodule Zone.Handler do
 
   # No 0x1804: as before the guard, when the connection crashed there.
   def handle_info(state, {:entered, {:error, :map_lost}}), do: lost(state)
+  # No 0x1804 either; a late entry is removed by the map instance's monitor of this connection.
+  def handle_info(state, {:entered, {:error, :map_timeout}}), do: timed_out(state)
 
   # 0x142: the original's code when the player cannot be placed on the map.
   def handle_info(state, {:entered, {:error, reason}}),
@@ -295,9 +310,21 @@ defmodule Zone.Handler do
        ]}
 
   # Any request that found the map instance dead: one close, nothing sent.
-  def handle_info(state, {tag, {:error, :map_lost}})
-      when tag in [:login_completed, :informed, :moved, :chatted, :map_change, :gm, :npc],
-      do: lost(state)
+  def handle_info(state, {tag, {:error, :map_lost}}) when tag in @map_call_tags, do: lost(state)
+
+  # Any request the map instance did not answer in time: one close; the presence stays, terminate/1 leaves and saves.
+  def handle_info(state, {tag, {:error, :map_timeout}}) when tag in @map_call_tags, do: timed_out(state)
+
+  # A removal the map instance did not answer (Zone.Presence.removal_timeout/0): the connection has made the leave
+  # itself. The leave line, then the one close; the presence ends here, so terminate/1 does not leave again.
+  def handle_info(
+        %__MODULE__{presence: %Zone.Presence{} = p} = state,
+        {tag, {:error, {:removal_timeout, outcome}}}
+      )
+      when tag in @map_call_tags,
+      do:
+        {%{state | step: :left, presence: :none, menu: :none, npc: :none},
+         left(outcome, p) ++ [{:close, :warning, "map instance did not answer"}]}
 
   def handle_info(state, {:login_completed, {:ok, packets}}),
     do: {%{state | step: :in_world, auto_save?: true}, for(p <- packets, do: {:send, p})}
@@ -354,6 +381,7 @@ defmodule Zone.Handler do
 
   def handle_info(state, {:auto_saved, _id, :ok}), do: {state, []}
   def handle_info(state, {:auto_saved, _id, {:error, :map_lost}}), do: lost(state)
+  def handle_info(state, {:auto_saved, _id, {:error, :map_timeout}}), do: timed_out(state)
 
   def handle_info(state, {:auto_saved, id, {:error, {:save, reason}}}),
     do: {state, [{:log, :error, "auto-save failed: character #{id}, " <> save_text(reason)}]}
@@ -434,6 +462,7 @@ defmodule Zone.Handler do
   defp save_text(:database), do: "database failure"
   defp save_text(:not_on_map), do: "not on the map"
   defp save_text(:map_lost), do: "map instance lost"
+  defp save_text(:map_timeout), do: "map instance did not answer"
 
   # The lines of a leave: removed and saved, or why not.
   defp left({:ok, player}, p), do: [{:log, :info, "left the world: character #{p.character_id}, map #{player.map}"}]
@@ -443,6 +472,10 @@ defmodule Zone.Handler do
 
   defp left({:error, :map_lost}, p),
     do: [{:log, :error, "save at leave failed: character #{p.character_id}, " <> save_text(:map_lost)}]
+
+  # Not retried: the removal is in the map instance's mailbox, a second call could only find the player gone.
+  defp left({:error, :map_timeout}, p),
+    do: [{:log, :error, "save at leave failed: character #{p.character_id}, " <> save_text(:map_timeout)}]
 
   defp left({:error, :not_on_map}, _p), do: []
 
@@ -460,6 +493,10 @@ defmodule Zone.Handler do
   # The one close for a dead map instance; terminate/1 then has nothing to leave.
   defp lost(state),
     do: {%{state | step: :left, presence: :none, menu: :none, npc: :none}, [{:close, :warning, "map instance lost"}]}
+
+  # The one close for a map instance that is alive but did not answer: the state keeps the presence, so
+  # terminate/1 asks once more (Zone.Presence.leave/1) and saves the player if the map instance answers.
+  defp timed_out(state), do: {state, [{:close, :warning, "map instance did not answer"}]}
 
   # The peer metadata set by Net.Connection: "address:port".
   defp address do

@@ -15,8 +15,7 @@ defmodule ActionsTest do
     {:ok, map} = Zone.MapInstance.whereis(0, "RouN")
     wait_until(fn -> :sys.get_state(map).players == %{} end)
     # a Zone connection of the previous test saves while it ends
-    :ok = TestSessions.wait_none()
-    Persistence.Repo.active().query!("DELETE FROM accounts")
+    :ok = TestSessions.empty_accounts()
     Application.put_env(:pinata, :clock_source, TestClock)
     TestClock.set(1_000_000)
 

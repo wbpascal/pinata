@@ -8,7 +8,7 @@ defmodule Persistence.CharactersTest do
   @keys ~w(id slot name level login_map race class gender hair hair_color face kq_map kq_x kq_y kq_date tutorial_state tutorial_step equipment)a
 
   setup do
-    Persistence.Repo.active().query!("DELETE FROM accounts")
+    :ok = TestSessions.empty_accounts()
     {:ok, id} = Persistence.create_account("admin", "pw")
     %{id: id}
   end

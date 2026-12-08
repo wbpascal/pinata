@@ -22,8 +22,7 @@ defmodule SightTest do
     {:ok, map} = Zone.MapInstance.whereis(0, "RouN")
     wait_until(fn -> :sys.get_state(map).players == %{} end)
     # a Zone connection of the previous test saves while it ends
-    :ok = TestSessions.wait_none()
-    Persistence.Repo.active().query!("DELETE FROM accounts")
+    :ok = TestSessions.empty_accounts()
 
     for {account, name, {x, y}} <- [{"alice", "Alice", @a_pos}, {"bobby", "Bobby", @b_pos}] do
       {:ok, id} = Persistence.create_account(account, "pw")

@@ -14,6 +14,10 @@ A character has an inventory: items can be moved, split, stacked, sorted, worn, 
 - Skipping the tutorial gives the character the weapon of its class (`tables/TutorialCharacterData/DEFAULT_ITEM.csv`), worn at once, as on the original server; the game log gets a row `item_created` (#185).
 - NPC menus: a click on an NPC within 1,000 units shows its dialog, and a merchant opens its shop window with the goods of its shop list (`tables/NPCItemList/<MobName>`); buying and selling follow. A node with the Zone part reads the folder `tables/NPCItemList` at start-up and does not start when it is missing or damaged; a merchant without a shop list (`UrgSwaItemMct` in the original data) and a good that names no item sell nothing and each write a `warning` line at start-up (#196).
 
+### Fixed
+
+- A map that is alive but does not answer a player's request within 5 s no longer counts as crashed: the connection closes with the new `warning` line `Zone: connection closed: map instance did not answer` and the character is saved on the way out when the map answers within another 5 s; when the unanswered request was the removal of the character during a map change, the connection saves the character itself; before, the line was `map instance lost` and nothing was saved (#219).
+
 ### Differences from the original server
 
 - GM commands have only the English word of the original's command table: the Korean alias words of `&hide`, `&show`, `&linkto` and `&kickout` are unknown commands and answer "Invalid command : <word>". Version 0.2.0 accepted them (#187).

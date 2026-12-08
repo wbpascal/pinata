@@ -129,6 +129,7 @@ The player enters in mode 0: it receives nothing and is shown to nobody. `0x1803
 |---|---|---|
 | `warning` | Zone | `connection closed: map entry failed: <reason>` (`database failure`, `character not found`, `no map instance`, `a game data row is missing`, `block data unreadable`, `map instance full`, `no free cell`) |
 | `warning` | Zone | `connection closed: map instance lost`: the map instance died during the entry; no `0x1804` is sent |
+| `warning` | Zone | `connection closed: map instance did not answer`: the map instance did not answer the entry in 5 s; no `0x1804` is sent; a late entry is removed by the map instance's monitor of the connection |
 | `warning` | Zone | `connection closed: map login complete failed: not on the map` |
 | `warning` | Zone | `map login: character <id>: <n> item instances of unknown items not sent`: instances of items without a game data row; the rows stay in the database and their cells stay occupied |
 | `warning` | Zone | `map login: character <id>: <n> item instances with unreadable attributes not sent`: stored attributes that do not fit the item's class or do not encode, or a slot outside 0..1023; handled as an unknown item |

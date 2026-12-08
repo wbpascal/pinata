@@ -29,7 +29,9 @@ defmodule Zone.NpcMenu do
   The open NPC is cleared by `0x200B`, by a map change (`Zone.Link`), and when the player is found farther than
   1,000 units from where it opened: checked on every move or stop packet while an NPC is asked or open (`watch/1`)
   and whenever the open NPC is read (the next click, `0x201D`, `open_in_range/2`). There is no timer. A later flow
-  passes `state.npc` in its request and calls `open_in_range/2` with the live player in its `perform/1`.
+  passes `state.npc` in its request and calls `open_in_range/2` with the live player in its `perform/1`. A map instance
+  found dead is `{:error, :map_lost}`, one that does not answer in 5 s `{:error, :map_timeout}`; the handler answers
+  both.
 
   P02-B31 fixed: a click while an NPC is open and in range is ignored (the same NPC, another NPC, an unknown handle);
   nothing is sent and the open NPC stays (capture-validation §20.2). The original switched to the second NPC without
@@ -59,7 +61,7 @@ defmodule Zone.NpcMenu do
           | {:answer, Zone.Presence.t(), Zone.Npc.t(), at :: Zone.Grid.point()}
           | {:range, Zone.Presence.t(), t()}
   @type result ::
-          {:error, :map_lost}
+          {:error, Zone.Presence.unanswered()}
           | :no_npc
           | {:ignored, mob_name :: binary()}
           | {:clicked, Zone.Npc.t(), Zone.Grid.point()}
@@ -118,6 +120,9 @@ defmodule Zone.NpcMenu do
 
       {:error, :map_lost} = lost ->
         lost
+
+      {:error, :map_timeout} = timeout ->
+        timeout
     end
   end
 
@@ -128,6 +133,7 @@ defmodule Zone.NpcMenu do
       {:ok, %Zone.Player{x: x, y: y}} -> if dist2({x, y}, at) <= @reach2, do: {:answered, npc, {x, y}}, else: :too_far
       {:error, :not_on_map} -> :too_far
       {:error, :map_lost} = lost -> lost
+      {:error, :map_timeout} = timeout -> timeout
     end
   end
 
@@ -141,6 +147,9 @@ defmodule Zone.NpcMenu do
 
       {:error, :map_lost} = lost ->
         lost
+
+      {:error, :map_timeout} = timeout ->
+        timeout
     end
   end
 
@@ -151,10 +160,14 @@ defmodule Zone.NpcMenu do
       {:ok, {npc, point}} -> {:clicked, npc, point}
       {:error, :no_npc} -> :no_npc
       {:error, :map_lost} = lost -> lost
+      {:error, :map_timeout} = timeout -> timeout
     end
   end
 
-  @doc "The answer to the result of an NPC request (never `{:error, :map_lost}`: the handler answers it)."
+  @doc """
+  The answer to the result of an NPC request (never `{:error, :map_lost}` or `{:error, :map_timeout}`: the handler
+  answers them).
+  """
   @impl Zone.Flow
   @spec result(Zone.Handler.t(), result()) :: {Zone.Handler.t(), Zone.Flow.effects()}
   # an open NPC that is still set here was out of range in perform/1

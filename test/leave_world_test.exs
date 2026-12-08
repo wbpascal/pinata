@@ -14,8 +14,7 @@ defmodule LeaveWorldTest do
 
   setup do
     wait_until(fn -> match?({:ok, _}, WorldManager.World.zone_of(0, "RouN")) end)
-    :ok = TestSessions.wait_none()
-    Persistence.Repo.active().query!("DELETE FROM accounts")
+    :ok = TestSessions.empty_accounts()
     {:ok, id} = Persistence.create_account("admin", "pw")
 
     character =
@@ -286,12 +285,16 @@ defmodule LeaveWorldTest do
     assert map_size(:sys.get_state(map).players) == 1
     nothing!(zone)
 
-    # the save at the leave fails too: keep its line out of the next test
-    TestLog.capture(fn ->
-      TestClient.close(wm)
-      TestClient.close(zone)
-      :ok = TestSessions.wait_none()
-    end)
+    # the save at the leave fails too: its line, kept out of the next test
+    closing =
+      TestLog.capture(fn ->
+        TestClient.close(wm)
+        TestClient.close(zone)
+        :ok = TestSessions.wait_none()
+      end)
+
+    assert [_] =
+             Regex.scan(~r/\[error\] Zone: save at leave failed: character #{cid}, character not found, peer/, closing)
   end
 
   test "a second login finds the character saved when its login answer arrives", %{cid: cid} do
@@ -514,5 +517,91 @@ defmodule LeaveWorldTest do
     refute log =~ "connection closed: map instance lost"
     assert row(cid).logout_at == nil
     wait_until(fn -> match?({:ok, pid} when pid != map, Zone.MapInstance.whereis(0, "RouN")) end)
+  end
+
+  # suspended, never killed: the map instance RouN is shared by every socket test
+  defp silent!(map) do
+    :ok = :sys.suspend(map)
+    on_exit(fn -> if Process.alive?(map), do: :sys.resume(map) end)
+  end
+
+  test "a map instance that does not answer a move in time: one close line, the player is saved on the way out",
+       %{cid: cid} do
+    put_env(:map_call_ms, 1_000)
+    {_wm, zone, _wm_handle, handle} = checked_entry(cid)
+    move(handle, 7002, 9003, 42)
+    {:ok, map} = Zone.MapInstance.whereis(0, "RouN")
+    silent!(map)
+
+    log =
+      TestLog.capture(fn ->
+        _ = send!(zone, <<0x17, 0x20, 7002::little-32, 9003::little-32, 7020::little-32, 9003::little-32>>)
+        wait_until(fn -> waiting?(map, :move) end)
+        # the move timed out and the connection closes; the leave of terminate/1 waits for the map
+        wait_until(fn -> waiting?(map, :leave) end, 250)
+        :ok = :sys.resume(map)
+        closed!(zone)
+        wait_until(fn -> saved?(cid) end)
+      end)
+
+    assert [_] = Regex.scan(~r/\[warning\] Zone: connection closed: map instance did not answer, peer/, log)
+    assert [_] = Regex.scan(~r/\[info\] Zone: left the world: character #{cid}, map RouN, peer/, log)
+    refute log =~ "map instance lost"
+    refute log =~ "save at leave failed"
+    r = row(cid)
+    assert r.hp == 42
+    assert r.logout_at != nil
+    assert {:ok, ^map} = Zone.MapInstance.whereis(0, "RouN")
+    wait_until(fn -> :sys.get_state(map).players == %{} end)
+  end
+
+  test "a map instance that stays silent: the close line, then one error line, nothing saved", %{cid: cid} do
+    put_env(:map_call_ms, 300)
+    {_wm, zone, _wm_handle, _handle} = checked_entry(cid)
+    {:ok, map} = Zone.MapInstance.whereis(0, "RouN")
+    silent!(map)
+
+    log =
+      TestLog.capture(fn ->
+        _ = send!(zone, <<0x17, 0x20, 6477::little-32, 9844::little-32, 6500::little-32, 9844::little-32>>)
+        closed!(zone)
+      end)
+
+    assert [_] = Regex.scan(~r/\[warning\] Zone: connection closed: map instance did not answer, peer/, log)
+
+    assert [_] =
+             Regex.scan(
+               ~r/\[error\] Zone: save at leave failed: character #{cid}, map instance did not answer, peer/,
+               log
+             )
+
+    assert row(cid).logout_at == nil
+    :ok = :sys.resume(map)
+    wait_until(fn -> :sys.get_state(map).players == %{} end)
+  end
+
+  test "a leave on a map instance that does not answer writes one error line; 0x0C1F still answers", %{cid: cid} do
+    put_env(:map_call_ms, 300)
+    {wm, _zone, _wm_handle, _handle} = checked_entry(cid)
+    wm = wm_burst(wm)
+    {:ok, map} = Zone.MapInstance.whereis(0, "RouN")
+    silent!(map)
+
+    log =
+      TestLog.capture(fn ->
+        wm = send!(wm, <<0x18, 0x0C, 1>>) |> send!(<<0x1F, 0x0C, 0>>)
+        assert {:ok, %UserLoginworldAck{}, _wm} = TestClient.recv(wm)
+      end)
+
+    assert [_] =
+             Regex.scan(
+               ~r/\[error\] Zone: save at leave failed: character #{cid}, map instance did not answer, peer/,
+               log
+             )
+
+    refute log =~ "connection closed: map instance did not answer"
+    assert row(cid).logout_at == nil
+    :ok = :sys.resume(map)
+    wait_until(fn -> :sys.get_state(map).players == %{} end)
   end
 end

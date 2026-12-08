@@ -17,7 +17,9 @@ Gate NPC to `Zone.Link.click/3` (the menu `0x3C01`). `Zone.Link.packet/2` checks
 the connection is in, `Zone.Link.perform/1` runs the request in the connection process (the reach checks, the `TownPortal.shn` row, `Zone.Link.run/4`) and
 `Zone.Link.result/2` turns its result into the answer packets, the log line and the new step; the codes and lines
 of the tables below live there. `Zone.Handler` only dispatches the packets and the result to it and answers a dead
-map instance (`map instance lost`).
+map instance (`map instance lost`) and one that does not answer in 5 s (`map instance did not answer`), and a
+removal of the player that got no answer in 5 s (`{:error, {:removal_timeout, outcome}}`: the line of the leave the
+connection saved itself, then `map instance did not answer`).
 
 ```mermaid
 sequenceDiagram
@@ -60,8 +62,9 @@ sequenceDiagram
             W-->>Z: node (this one), host, port
             Z->>P: save_character(..., :auto)
             Z->>B: enter(player at the target position, handle)
-            Note over Z,B: handle in use on B: the reconnect below instead
+            Note over Z,B: handle in use on B, or B does not answer in 5 s (Z sends B discard(handle)): the reconnect below instead
             Z->>A: leave(handle)
+            Note over Z,A: no answer in 5 s: Z takes the player out of B, saves the leave itself, left the world, then the close
             A->>C: 0x1805 to the players in sight
             Z->>C: (town portal: 0x181B {0x19C1}) 0x1809 {mapIndex, x, y}
             Note over Z: step :loading, the map is B now
@@ -73,6 +76,7 @@ sequenceDiagram
             Z->>P: save_character(..., {:map_change, minutes}), no game log row
             Note over Z: save failed: refused like a missing target (error line)
             Z->>A: leave(handle)
+            Note over Z,A: no answer in 5 s: Z saves the leave itself ({:leave, 0}), left the world, then the close
             A->>C: 0x1805 to the players in sight
             A-->>Z: the player (parked struct)
             Z->>S: reserve(character, map, x, y, node, player)
@@ -119,6 +123,10 @@ sequenceDiagram
      set as at a leave, but no game log row: a map change is never logged) and `leave/2` on the map instance; then
      `Cluster.Sessions.reserve/2` and `0x180A` with the node's `public_host`, its Zone port and the session
      handle. The connection goes to step `:left`: it saves nothing more and stays open until the client closes it.
+     A removal that gets no answer in 5 s: the save with `{:map_change, minutes}` is already made; the connection
+     adds the leave (`{:leave, 0}`: the `world_left` row with `play_minutes` 0, the logout time again), writes
+     `left the world: ...` (or `save at leave failed: ...`) and closes with `map instance did not answer`. No
+     reservation is made, no `0x19C1` and no `0x180A` is sent.
    - another map instance of this node (the node `zone_of/2` names is this one, `Zone.MapInstance.whereis/2` finds
      the instance) whose first `FieldList` row has the machine number (column `Fiesta`) of the player's map
      (`Zone.Presence.hand_over/4`): an auto-save (`:auto`, the old map and position), `Zone.MapInstance.enter/3` on the target instance under the
@@ -126,7 +134,13 @@ sequenceDiagram
      instance (`0x1805` to the players in sight) and `0x1809` on the same connection, which goes back to step
      `:loading` with the target instance as its map. The handle is kept, as the client keeps it. Handles are per map
      instance: when the handle is in use on the target instance (or the target cannot take the player), the change
-     falls back to the reconnect above, `0x180A`. Play minutes go on counting on the same connection.
+     falls back to the reconnect above, `0x180A`. A target that does not answer the enter in 5 s is sent
+     `Zone.MapInstance.discard/3`, which is behind the enter in its mailbox and removes the late player again; then
+     the reconnect. An old instance that does not answer the removal in 5 s: the player is taken out of the target
+     again, the connection saves the leave itself from the player it fetched before the change (`{:leave, minutes}`:
+     old map and position, play minutes, logout time, `world_left` row), writes `left the world: ...` (or
+     `save at leave failed: ..., character not found` / `database failure`) and closes with
+     `map instance did not answer`; it asks the map instance nothing more. Play minutes go on counting on the same connection.
 5. **Arrival**: the client connects to the address of `0x180A` (in single-node mode the same address and port) and
    sends `0x1801` with the session handle. The redeem returns a `Cluster.Reservation.Entry` of kind `:map_change`; the
    new connection reads the item instances and the cen again (`Zone.Items.load/3`, `Persistence.load_items/3`; the
@@ -182,6 +196,7 @@ A gate answers nothing on a refusal.
 | `warning` | `Zone: map change refused: no free cell on <map> around (<x>, <y>)` | neither the target point nor the map's regen point has a free cell in reach; refused (`0x19C2` for a town portal) |
 | `info` | `Zone: map <map>: no free cell around (<x>, <y>), placed at the regen point` | an arriving player was placed around the map's regen point instead |
 | `warning` | `Zone: connection closed: map instance lost` | the map instance died during the change; nothing more is sent |
+| `warning` | `Zone: connection closed: map instance did not answer` | a map instance did not answer in 5 s during the change; the leave on the way out saves the player if the map instance answers it. When the unanswered request was the removal from the old map instance, the connection has saved the leave itself and `left the world: ...` stands before this line; the map instance is not asked again |
 | `warning` | `Zone: connection closed: map change failed: no session` | the session ended, or the player went back to the character list, between the save and the reservation; the player is saved and removed |
 | `info` | `WorldManager: map-login ticket dropped: back to the character list` | `0x0C18 {1}` while the reservation is open |
 | `debug` | `Zone: server menu answer dropped: too far from where the menu opened` | "Yes" more than 1000 units from the menu's point |

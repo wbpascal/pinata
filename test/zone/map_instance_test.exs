@@ -166,6 +166,22 @@ defmodule Zone.MapInstanceTest do
     assert Map.keys(:sys.get_state(pid).players) == [other]
   end
 
+  test "discard/3 removes the player of that connection only" do
+    pid = start("Rou")
+    conn = spawn(fn -> receive do: (:stop -> :ok) end)
+    on_exit(fn -> send(conn, :stop) end)
+    {:ok, %{handle: handle}} = Zone.MapInstance.enter(pid, player(conn), 8000)
+
+    assert :ok = Zone.MapInstance.discard(pid, handle, self())
+    assert Map.has_key?(:sys.get_state(pid).players, handle)
+
+    assert :ok = Zone.MapInstance.discard(pid, 9000, conn)
+    assert Map.keys(:sys.get_state(pid).players) == [handle]
+
+    assert :ok = Zone.MapInstance.discard(pid, handle, conn)
+    assert :sys.get_state(pid).players == %{}
+  end
+
   test "the appear elements of NPCs: a gate and a plain NPC as captured (idle_in_world)" do
     state = "RouN" |> start() |> :sys.get_state()
     by_place = Map.new(state.npcs, &{{&1.x, &1.y}, &1})

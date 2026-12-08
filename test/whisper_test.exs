@@ -50,7 +50,7 @@ defmodule WhisperTest do
     # a Zone connection of the previous test (either topology) saves while it ends
     :ok = TestSessions.wait_none()
     :ok = TestSessions.wait_none(fn part, m, f, a -> :peer.call(peers[part], m, f, a) end)
-    Persistence.Repo.active().query!("DELETE FROM accounts")
+    :ok = TestSessions.empty_accounts()
     account("admin", "Test1235")
     account("second", "X14B")
     t

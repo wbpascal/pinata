@@ -15,8 +15,7 @@ defmodule EnterWorldTest do
   setup do
     # after a test that restarted the application the Zone part joins its world again a moment later
     wait_until(fn -> match?({:ok, _}, WorldManager.World.zone_of(0, "RouN")) end)
-    :ok = TestSessions.wait_none()
-    Persistence.Repo.active().query!("DELETE FROM accounts")
+    :ok = TestSessions.empty_accounts()
     {:ok, id} = Persistence.create_account("admin", "pw")
     %{id: id}
   end
@@ -482,6 +481,45 @@ defmodule EnterWorldTest do
                  Zone.Handler.handle_info(state, msg)
 
         assert [] = Zone.Handler.terminate(closed)
+      end
+    end
+
+    test "a map instance that does not answer closes with one line and keeps the presence" do
+      state = %Zone.Handler{checksums: [], step: :in_world, presence: presence()}
+      e = {:error, :map_timeout}
+
+      messages = [
+        {:login_completed, e},
+        {:informed, e},
+        {:moved, e},
+        {:chatted, e},
+        {:map_change, e},
+        {:gm, e},
+        {:auto_saved, 1, e},
+        {:entered, e}
+      ]
+
+      # terminate/1 is not called here: the presence names the test process as its map instance
+      for msg <- messages do
+        assert Zone.Handler.handle_info(state, msg) == {state, [{:close, :warning, "map instance did not answer"}]}
+      end
+    end
+
+    test "a removal the map instance did not answer: the leave line of the connection's own save, then the close" do
+      state = %Zone.Handler{checksums: [], step: :in_world, presence: presence(), menu: :none}
+      close = {:close, :warning, "map instance did not answer"}
+
+      cases = [
+        {{:ok, %{map: "RouN"}}, {:log, :info, "left the world: character 1, map RouN"}},
+        {{:error, {:save, :database}}, {:log, :error, "save at leave failed: character 1, database failure"}}
+      ]
+
+      for tag <- [:map_change, :gm], {outcome, line} <- cases do
+        assert {closed, [^line, ^close]} =
+                 Zone.Handler.handle_info(state, {tag, {:error, {:removal_timeout, outcome}}})
+
+        assert closed == %{state | step: :left, presence: :none, menu: :none}
+        assert Zone.Handler.terminate(closed) == []
       end
     end
 

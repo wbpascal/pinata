@@ -16,7 +16,7 @@ defmodule Persistence.GameLogTest do
 
   setup do
     repo = Persistence.Repo.active()
-    repo.query!("DELETE FROM accounts")
+    :ok = TestSessions.empty_accounts()
     repo.query!("DELETE FROM game_log")
     {:ok, id} = Persistence.create_account("admin", "pw")
     Application.put_env(:pinata, :clock_source, TestClock)
