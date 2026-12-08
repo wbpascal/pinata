@@ -42,9 +42,11 @@ defmodule Zone.Items do
   (`Clock.local_time/1`) once, when the instance is loaded.
 
   The builders (`box_packets/1`, `cell_change/3`, `equip_change/3`) rely on every `Instance` encoding: `new/2`
-  checked it. A flow that changes an attribute checks its range before it builds. The item flows of milestone 3 read
-  this struct in `Zone.Handler.t().items` and replace it after a successful `Persistence` call
-  (`docs/technical/flow-modules.md`, "Item flows").
+  checked it. A flow that changes an attribute checks its range before it builds. The item flows (the first is the
+  shop, `Zone.ShopTrade`) read this struct in `Zone.Handler.t().items` and replace it after a successful `Persistence`
+  call (`docs/technical/flow-modules.md`, "Item flows"), with the shared helpers here: `fresh/2` (the one creation
+  path of an instance), `first_empty/1`, `belong/2`, `put/2`, `delete/3`, `with_lot/2` and `put_cen/2`. The
+  inventory has 48 cells (`inventory_size/0`).
   """
 
   import Bitwise
@@ -54,6 +56,16 @@ defmodule Zone.Items do
   alias Proto.Packets.ItemCellchangeCmd
   alias Proto.Packets.ItemEquipchangeCmd
   alias Zone.Items.Instance
+
+  # the 48-cell inventory (capture-validation §19.7); extra inventory pages are not built
+  @inventory_size 48
+
+  # the classes whose fresh attribute needs tables or rules of a later milestone
+  @not_created [:riding, :cosweapon, :cosshield, :furniture, :pup, :capsule, :closedcard, :opencard]
+  # the classes that are created with their default attribute
+  @plain [:skillscroll, :wtlicence, :gbcoin, :kq, :money, :decoration, :houseskin, :actionitem, :itemchest]
+  # the classes with options: a fresh instance is identified, without options (option flag 1, as captured)
+  @identified [:weapon, :armor, :shield, :boot, :amulet, :bracelet]
 
   @enforce_keys [:owner, :cen, :cells]
   defstruct @enforce_keys
@@ -133,6 +145,101 @@ defmodule Zone.Items do
   def instances(%__MODULE__{cells: cells}, box) do
     for({{^box, _slot}, %Instance{} = instance} <- cells, do: instance) |> Enum.sort_by(& &1.slot)
   end
+
+  @doc "The number of cells of the inventory (box 9): slots 0 to 47."
+  @spec inventory_size() :: 48
+  def inventory_size, do: @inventory_size
+
+  @doc "The lowest inventory slot (box 9, 0 to 47) without an occupant; an unknown or unreadable instance keeps its cell."
+  @spec first_empty(t()) :: {:ok, 0..47} | :error
+  def first_empty(%__MODULE__{cells: cells}) do
+    case Enum.find(0..(@inventory_size - 1), &(not Map.has_key?(cells, {9, &1}))) do
+      nil -> :error
+      slot -> {:ok, slot}
+    end
+  end
+
+  @doc """
+  The attribute of a freshly created instance of the item with the lot (Z11 §4.3, `iac_itemcreate` with `-o`): the
+  one creation path (a shop purchase; `&makeitem` later). A stackable class gets the lot; a weapon, armor, shield,
+  boots, amulet or bracelet is identified without options; a bind item gets one empty portal; an amount item its
+  `MaxLot`. `:error` for the classes whose fresh values come from tables no milestone loads yet (mounts, costumes,
+  furniture, pets, capsules, cards) and for an attribute that does not encode.
+  """
+  @spec fresh(GameData.ItemInfo.t(), pos_integer()) :: {:ok, ItemAttr.t()} | :error
+  def fresh(%GameData.ItemInfo{class: class} = info, lot) do
+    with {:ok, attr} <- fresh_attr(class, info, lot),
+         {:ok, _bytes} <- ItemAttr.encode(attr) do
+      {:ok, attr}
+    else
+      :error -> :error
+      {:error, :out_of_range} -> :error
+    end
+  end
+
+  defp fresh_attr(class, _info, _lot) when class in @not_created, do: :error
+  defp fresh_attr(class, _info, _lot) when class in @identified, do: {:ok, %{ItemAttr.default(class) | option_flag: 1}}
+
+  defp fresh_attr(:binditem, _info, _lot),
+    do: {:ok, %{ItemAttr.default(:binditem) | portals: [{0xFFFF, 10_000, 10_000}]}}
+
+  defp fresh_attr(:amount, info, _lot), do: {:ok, %{ItemAttr.default(:amount) | amount: info.max_lot}}
+  defp fresh_attr(class, _info, _lot) when class in @plain, do: {:ok, ItemAttr.default(class)}
+
+  defp fresh_attr(class, _info, lot)
+       when class in [
+              :bytelot,
+              :wordlot,
+              :dwrdlot,
+              :questitem,
+              :recallscroll,
+              :upsource,
+              :upred,
+              :upblue,
+              :kqstep,
+              :feed,
+              :upgold,
+              :noeffect,
+              :enchant,
+              :activeskill
+            ],
+       do: {:ok, %{ItemAttr.default(class) | lot: lot}}
+
+  @doc """
+  The belong row that rules an instance (Z04 §1.3): the row of the item's `BT_Inx`, or row 0 when that row binds on
+  wearing (`PutOnBelonged` 1) and the instance is not bound. `:error` when the reference dangles or row 0 is missing.
+  """
+  @spec belong(Instance.t(), GameData.ItemInfo.t()) :: {:ok, GameData.BelongTypeInfo.t()} | :error
+  def belong(%Instance{attr: attr}, %GameData.ItemInfo{} = info) do
+    case GameData.follow(info, :bt_inx) do
+      {:ok, %GameData.BelongTypeInfo{put_on_belonged: 1}} = row ->
+        if Map.get(attr, :bound, false) == false, do: GameData.fetch(GameData.BelongTypeInfo, 0), else: row
+
+      {:ok, %GameData.BelongTypeInfo{}} = row ->
+        row
+
+      :error ->
+        :error
+    end
+  end
+
+  @doc "The item state with the instance in its cell (`{instance.box, instance.slot}`)."
+  @spec put(t(), Instance.t()) :: t()
+  def put(%__MODULE__{cells: cells} = items, %Instance{box: box, slot: slot} = instance),
+    do: %{items | cells: Map.put(cells, {box, slot}, instance)}
+
+  @doc "The item state with the cell emptied."
+  @spec delete(t(), 8 | 9, integer()) :: t()
+  def delete(%__MODULE__{cells: cells} = items, box, slot), do: %{items | cells: Map.delete(cells, {box, slot})}
+
+  @doc "The item state with the cen."
+  @spec put_cen(t(), non_neg_integer()) :: t()
+  def put_cen(%__MODULE__{} = items, cen) when is_integer(cen) and cen >= 0, do: %{items | cen: cen}
+
+  @doc "A stackable instance with a new lot (the column and the attribute)."
+  @spec with_lot(Instance.t(), pos_integer()) :: Instance.t()
+  def with_lot(%Instance{attr: %ItemAttr.Lot{} = attr} = instance, lot),
+    do: %{instance | lot: lot, attr: %{attr | lot: lot}}
 
   @doc "The counts of the skipped instances over both boxes: unknown items and unreadable instances."
   @spec skipped(t()) :: %{unknown: non_neg_integer(), invalid: non_neg_integer()}

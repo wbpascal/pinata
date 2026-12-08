@@ -17,6 +17,7 @@ Files that are not listed here are not read yet, and changing them has no effect
 | `shn/ItemInfo.shn` | items: class, type, equipment slot, stack size, level, prices | add an item, change a price | [reference](../technical/tables.md#iteminfo) |
 | `shn/ItemInfoServer.shn` | the server half of every item; an item without a row here is unknown to the server | add an item | [reference](../technical/tables.md#iteminfoserver) |
 | `shn/BelongTypeInfo.shn` | what may be done with an item (drop, sell, store, trade, delete) | add an item | [reference](../technical/tables.md#belongtypeinfo) |
+| `shn/ItemMoney.shn` | goods the original sells for other items; the server refuses to sell them | put an item in a shop | [reference](../technical/tables.md#itemmoney) |
 | `shn/UseClassTypeInfo.shn` | which character classes may use an item | add an item | [reference](../technical/tables.md#useclasstypeinfo) |
 | `shn/HairInfo.shn` | hair styles of character creation | | [reference](../technical/tables.md#hairinfo) |
 | `shn/HairColorInfo.shn` | hair colours of character creation | | [reference](../technical/tables.md#haircolorinfo) |
@@ -39,13 +40,13 @@ Files that are not listed here are not read yet, and changing them has no effect
 | `shn/SpamerPenaltyRule.shn` | the rule of the chat spam filter | | [reference](../technical/tables.md#spamerpenaltyrule) |
 
 A node with the WorldManager part reads the character creation tables, `tables/TutorialCharacterData/DEFAULT_ITEM.csv`
-and the four item tables; a node with the Zone part reads the map tables, `MapInfo.shn`, the four item tables and the
-shop lists in `tables/NPCItemList`.
+and the four item tables; a node with the Zone part reads the map tables, `MapInfo.shn`, the four item tables, `ItemMoney.shn`
+and the shop lists in `tables/NPCItemList`.
 
 ## Where the client must match
 
 The client has its own copy of 49 tables and sends a checksum of each when a character enters a map (the "Client data
-check", see [`operation.md`](operation.md)). `shn/ItemInfo.shn` is one of them. When you change such a table, ship
+check", see [`operation.md`](operation.md)). `shn/ItemInfo.shn` and `shn/ItemMoney.shn` are two of them. When you change such a table, ship
 the same file to every client: a client with another copy is refused when it enters a map.
 
 ## Common tasks
@@ -71,8 +72,10 @@ the same file to every client: a client with another copy is refused when it ent
 2. Ship the file to every client, as above.
 3. Start every node again.
 
-This version loads the prices; buying and selling at merchants come with the merchant work of this milestone, so a
-changed price has no effect in the game yet.
+`BuyPrice` × lot is what a merchant asks, `SellPrice` × lot what it pays (also for a later buy-back). A good is sold
+only for cen: with `BuyPrice` 0, with `BuyFame`, `BuyGToken` or `BuyGBCoin` other than 0, or with a row in
+`shn/ItemMoney.shn`, the purchase is refused. `SellPrice` 0 means the item cannot be sold. `BuyDemandLv` is the level
+a buyer needs, and `MaxLot` caps the lot of one purchase.
 
 ### Change the tutorial weapon
 
@@ -103,5 +106,6 @@ A character that skips the tutorial gets these items afterwards; characters that
 6. No client file changes, but the item must be in the client's `ItemInfo.shn` (see "Add an item").
 7. Start every node again.
 
-This version opens the shop window with the goods of the list; buying and selling come with a later change of this
-milestone.
+The window shows every good of the list, but a good is sold only when it has a cen price (see "Change a price") and
+a class the server can create: furniture, mounts, costume weapons and shields, pets, capsules and cards are not
+sold in this version.

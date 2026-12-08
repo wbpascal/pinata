@@ -13,6 +13,8 @@ A character has an inventory: items can be moved, split, stacked, sorted, worn, 
 - A character that enters the world has its inventory and its equipment: the client shows the stored items with their counts, upgrades and end times. An item instance whose item is missing from the game data stays in the database and is not shown; a `warning` line gives the count at every map login. The character list leaves a worn item of that kind out too, with one `warning` line per worn item (#185).
 - Skipping the tutorial gives the character the weapon of its class (`tables/TutorialCharacterData/DEFAULT_ITEM.csv`), worn at once, as on the original server; the game log gets a row `item_created` (#185).
 - NPC menus: a click on an NPC within 1,000 units shows its dialog, and a merchant opens its shop window with the goods of its shop list (`tables/NPCItemList/<MobName>`); buying and selling follow. A node with the Zone part reads the folder `tables/NPCItemList` at start-up and does not start when it is missing or damaged; a merchant without a shop list (`UrgSwaItemMct` in the original data) and a good that names no item sell nothing and each write a `warning` line at start-up (#196).
+- Buying and selling at merchants: every merchant with a shop list (`Merchant` `Item`, `WeaponTitle`, `Weapon`, `Skill`) sells its goods for cen and buys items for `SellPrice` × lot; the lot of one purchase is capped at `MaxLot`, and it goes onto the first stack with room for all of it, else into the first empty cell. Cen is the only currency: of the 4,873 goods of the original shop lists, 664 are priced in something else (513 in items, 143 in fame, 4 in gamble coins, 4 in guild tokens) and are refused, as are 69 goods without a price and 97 goods whose items this version cannot create (furniture, riding and capsule items). Each purchase and sale writes a game log row (`item_bought`, `item_sold`) with the cen change. A purchase the database cannot write changes nothing and writes an `error` line; the player stays connected (#197).
+- A node with the Zone part reads `shn/ItemMoney.shn` at start-up and does not start when it is missing or damaged (#197).
 
 ### Fixed
 
@@ -22,6 +24,7 @@ A character has an inventory: items can be moved, split, stacked, sorted, worn, 
 
 - GM commands have only the English word of the original's command table: the Korean alias words of `&hide`, `&show`, `&linkto` and `&kickout` are unknown commands and answer "Invalid command : <word>". Version 0.2.0 accepted them (#187).
 - A click on an NPC while a shop window is open is ignored; the original switched to the second NPC without telling the client, and every buy-back was then refused without a message (P02-B31) (#196).
+- A sale without an open merchant is answered as a failed sale ("Failed to sell the item."); the original answered with a purchase code that the client ignores (Z04-B1) (#197).
 
 ### Moving from the previous version
 
@@ -29,6 +32,7 @@ A character has an inventory: items can be moved, split, stacked, sorted, worn, 
 - One migration creates the table `item_instances`, copies every row of the table `items` into it (each item gets its item key) and drops `items`; nothing is lost. SQLite: nothing to do. PostgreSQL: run `bin/pinata eval "Persistence.Release.migrate()"` before the nodes start (#183).
 - One migration adds the column `deleted_at` to the table `characters` and makes its two unique indexes partial. SQLite: nothing to do. PostgreSQL: run `bin/pinata eval "Persistence.Release.migrate()"` before the nodes start. Characters deleted from now on stay in the database until the administrator removes them (`docs/user/operation.md`, "Deleted characters") (#184).
 - A node with the WorldManager part reads `tables/TutorialCharacterData/DEFAULT_ITEM.csv` at start-up and does not start without it. The data import writes the file; import the data directory again only if it is missing (`GameData.Release.import_data`, from a source checkout `mix pinata.import_data`) (#185).
+- A node with the Zone part reads `shn/ItemMoney.shn` at start-up. The file is one of the client tables that the data import copies; import the data directory again only if it is missing (#197).
 
 ## 0.2.0 – Enter the world (2026-11-27)
 

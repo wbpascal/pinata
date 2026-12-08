@@ -134,6 +134,10 @@ Lines an administrator acts on:
 | `Zone: merchant <MobName> on map <map> has no shop list, peer <peer>` | debug | a click on a merchant without a shop list (see the `warning` line at start) |
 | `Zone: NPC menu answer dropped: no NPC menu is open, peer <peer>` / `Zone: NPC menu answer dropped: too far from where the menu opened, peer <peer>` | debug | an answer to the NPC menu without a menu, or after the player walked more than 1000 units away |
 | `Zone: open NPC closed: out of range, peer <peer>` | debug | the player walked more than 1000 units away from an open shop |
+| `Zone: purchase refused (0x<code>): <reason>, peer <peer>` / `Zone: sale refused (0x<code>): <reason>, peer <peer>` | debug | a purchase or sale at a merchant was refused (no open merchant in range, not on the list, not sold for cen, too expensive, inventory full, not sellable, …); the player got the refusal. Nothing to do |
+| `Zone: purchase failed: character <id>, item <item>, database failure, peer <peer>` | error | the database could not write a purchase: nothing changed, the player stays connected and sees nothing. Look for the `Persistence:` line before it |
+| `Zone: connection closed: purchase failed: character <id>, item <item>, the item state differs from the database, peer <peer>` | error | the stored cen or inventory of the character differs from what its connection holds; the purchase was not made and the client is disconnected. Report it |
+| `Zone: connection closed: sale failed: character <id>, item <item>, <reason>, peer <peer>` | error | a sale could not be written (`database failure`, or `the item state differs from the database`); nothing changed and the client is disconnected. For a database failure look for the `Persistence:` line before it; report the second |
 | `Zone: server menu answer dropped: too far from where the menu opened, peer <peer>` | debug | "Yes" at a gate menu after the player walked more than 1000 units away |
 | `Zone: connection closed: map instance lost, peer <peer>` | warning | the map process of the player crashed (see the `crashed` line), noticed when it ended or when a request of the player found it dead; the client is disconnected, nothing is saved |
 | `Zone: connection closed: map instance did not answer, peer <peer>` | warning | the map process of the player is alive but did not answer a request of the player within 5 s (overloaded or stuck; there is no `crashed` line). The client is disconnected. The connection asks the map once more to remove the character: when the map answers within another 5 s the character is saved (`left the world` follows), otherwise `save at leave failed: ..., map instance did not answer` follows and what happened since the last save is lost. During a map change the unanswered request can be the removal of the character from the old map: then the connection saves the character itself from what it read just before the change, `left the world` (or `save at leave failed: ..., character not found` / `database failure`) stands before this line, and the map is not asked again. Check the tick duration (`Pinata.Figures.print()`) |
@@ -180,8 +184,8 @@ The table layout is a documented interface: a change to it gets a changelog line
 | `item_key` | integer | the key of the item instance (`item_instances.id`); a key is never issued twice |
 | `item_id` | integer | the item type |
 | `count` | integer | the number of items |
-| `cen_delta` | integer | the change of the character's money (not written yet) |
-| `cen_after` | integer | the character's money after the action (not written yet) |
+| `cen_delta` | integer | the change of the character's money |
+| `cen_after` | integer | the character's money after the action |
 | `other_character_id` | integer | the other character of a trade or a gift (not written yet) |
 | `details` | JSON | what else belongs to the event; `jsonb` on PostgreSQL, JSON text on SQLite |
 
@@ -194,6 +198,8 @@ A column that does not apply to an event type is null. Two indexes serve the usu
 | `world_entered` | a character enters the world from character select | `account_id`, `character_id`, `map` (the stored map it enters) |
 | `world_left` | a character leaves the world: back to character select, quit, a lost connection, a second login, a stop of the server | `account_id`, `character_id`, `map` (the saved map), `details` `{"play_minutes": n}` |
 | `item_created` | a character is created: one row per starting item; a character skips the tutorial: one row per tutorial item given | `account_id`, `character_id`, `item_key`, `item_id`, `count`, `details` `{"box": b, "slot": s}` |
+| `item_bought` | a character buys from a merchant | `account_id`, `character_id`, `map`, `item_key`, `item_id`, `count` (the lot bought), `cen_delta` (negative), `cen_after`, `details` `{"box": 9, "slot": s, "lot_after": n, "merchant": "<MobName>"}` |
+| `item_sold` | a character sells to a merchant | `account_id`, `character_id`, `map`, `item_key` (the sold instance), `item_id`, `count` (the lot sold), `cen_delta` (positive), `cen_after`, `details` `{"box": 9, "slot": s, "lot_left": n, "merchant": "<MobName>"}` |
 
 Later versions add types (items, money, trades). Never logged: chat, map changes, emotes and refused requests; refusals are in the server log. A `world_entered` row has no `world_left` row when the entry fails after the character was loaded, when the map process or the node crashes, and when the client never arrives on the new map after a map change to another node. A `world_left` row can carry `play_minutes` 0: when the removal of the character from its map got no answer during a map change to another connection (`map instance did not answer`), the save before the removal already added the minutes.
 
