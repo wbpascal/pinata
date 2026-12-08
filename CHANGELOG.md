@@ -10,6 +10,10 @@ A character has an inventory: items can be moved, split, stacked, sorted, worn, 
 - The game log: creating and deleting a character and entering and leaving the world each write a row to the database table `game_log`, in the transaction of the action; `docs/user/operation.md`, "Game log", documents the columns, the event types and example queries. The setting `game_log.enabled` (default `true`) switches it off (#182).
 - Creating a character writes one game log row `item_created` per starting item, with its item key, item ID and count (#183).
 
+### Differences from the original server
+
+- GM commands have only the English word of the original's command table: the Korean alias words of `&hide`, `&show`, `&linkto` and `&kickout` are unknown commands and answer "Invalid command : <word>". Version 0.2.0 accepted them (#187).
+
 ### Moving from the previous version
 
 - One migration creates the table `game_log`. SQLite: nothing to do. PostgreSQL: run `bin/pinata eval "Persistence.Release.migrate()"` before the nodes start. The server never deletes game log rows: a public server schedules the `DELETE` statement of `docs/user/operation.md`, "Game log" (#182).

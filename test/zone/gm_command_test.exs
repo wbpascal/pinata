@@ -58,11 +58,16 @@ defmodule Zone.GmCommandTest do
       end
     end
 
-    test "the Korean aliases (CP949)" do
-      assert GmCommand.lookup(<<"&", 0xBC, 0xFB, 0xBE, 0xEE>>, 10) == {:ok, :hide}
-      assert GmCommand.lookup(<<"&", 0xBA, 0xB8, 0xBF, 0xA9>>, 10) == {:ok, :show}
-      assert GmCommand.lookup(<<"&", 0xC3, 0xDF, 0xB9, 0xE6>>, 10) == {:ok, :kickout}
-      assert GmCommand.lookup(<<"&", 0xC0, 0xCC, 0xB5, 0xBF>>, 10) == {:ok, :linkto}
+    test "the Korean alias words of the original (CP949) are unknown words" do
+      # the original's aliases of &hide, &show, &linkto and &kickout: never built (Zone.GmCommand, module doc)
+      for word <- [
+            <<"&", 0xBC, 0xFB, 0xBE, 0xEE>>,
+            <<"&", 0xBA, 0xB8, 0xBF, 0xA9>>,
+            <<"&", 0xC0, 0xCC, 0xB5, 0xBF>>,
+            <<"&", 0xC3, 0xDF, 0xB9, 0xE6>>
+          ] do
+        assert GmCommand.lookup(word, 255) == :unknown
+      end
     end
 
     test "words are case-sensitive; an unknown word is unknown" do
