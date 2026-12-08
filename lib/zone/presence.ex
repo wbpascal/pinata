@@ -23,7 +23,8 @@ defmodule Zone.Presence do
   them to the connection before it replied; the one drain of this module takes them from the mailbox right after the
   call, so they are sent before the connection reads its next frame. Both return `{:ok, packets}`.
 
-  Every function runs in the connection process (`Zone.Handler.perform/1` and `Zone.Handler.terminate/1`).
+  Every function runs in the connection process (`Zone.Handler.perform/1`, which also runs `perform/1` of the flow
+  modules `Zone.Link` and `Zone.GmCommand`, and `Zone.Handler.terminate/1`).
   """
 
   @enforce_keys [:map, :handle, :world_no, :character_id, :name, :admin_level, :entered_at]

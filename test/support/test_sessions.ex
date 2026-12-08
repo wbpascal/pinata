@@ -25,6 +25,10 @@ defmodule TestSessions do
     end
   end
 
+  @doc "The number of sessions (`:pg` groups `{:session, _}`) that still have a process on one of the three nodes."
+  @spec count((atom(), module(), atom(), list() -> term())) :: non_neg_integer()
+  def count(call \\ &Replay.Topology.call/4), do: call |> left() |> Enum.uniq_by(&elem(&1, 1)) |> length()
+
   defp left(call) do
     scope = Cluster.Registry.scope()
 

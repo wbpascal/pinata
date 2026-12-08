@@ -1,7 +1,7 @@
 # Flow: map change
 
 How a character in the world goes to another map instance through a Gate NPC, the town portal or the GM command
-`&linkto` (`Zone.Handler`,
+`&linkto` (`Zone.Handler`, `Zone.Flow`,
 `Zone.Link`, `Zone.Presence`, `Zone.MapInstance`, `Cluster.WorldManager.zone_of/2`, `Cluster.Sessions.reserve/2`,
 `Cluster.Reservation`,
 `WorldManager.Handler`, `Persistence.save_character/4`). The old Zone connection asks WorldManager for the Zone node
@@ -10,6 +10,13 @@ session as the reservation and sends `0x180A`. The client opens a new Zone conne
 like a first entry and runs the map entry with the parked struct. A target on the player's own map instance sends
 `0x1809` instead, without a reconnect; so does a target on another map instance of the same Zone node whose
 `FieldList` machine number is the one of the player's map (the original's "same zone", Z01 §7.1).
+
+`Zone.Link` is the flow module of the map change ([`../flow-modules.md`](../flow-modules.md)): `Zone.Link.packet/2`
+checks `0x200A`, `0x3C02` and `0x181A` in the step the connection is in, `Zone.Link.perform/1` runs the request in
+the connection process (the NPC look-up, the reach checks, the `TownPortal.shn` row, `Zone.Link.run/4`) and
+`Zone.Link.result/2` turns its result into the answer packets, the log line and the new step; the codes and lines
+of the tables below live there. `Zone.Handler` only dispatches the packets and the result to it and answers a dead
+map instance (`map instance lost`).
 
 ```mermaid
 sequenceDiagram
