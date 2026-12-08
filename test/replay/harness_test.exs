@@ -175,6 +175,60 @@ defmodule Replay.HarnessTest do
       do: {state, [{:send, %Reply{code: 1, token: 0, handle: state.base}}]}
   end
 
+  # what the rebuild will send for the item packets the global masks cover
+  defmodule Storage do
+    @moduledoc false
+    use Proto.Packet, opcode: 0x3C08
+
+    field :head, {:bytes, 12}
+    field :stray, :u8
+  end
+
+  defmodule ItemPackets do
+    @moduledoc false
+    @behaviour Net.Handler
+
+    @impl Net.Handler
+    def init(_settings), do: %{}
+
+    @impl Net.Handler
+    def handle_packet(state, %MiscSeedAck{seed: 20}),
+      do: {state, [{:send, %Proto.Packets.CharClientItemCmd{count: 0, box: 15, flag: 1}}]}
+
+    def handle_packet(state, %MiscSeedAck{seed: 21}),
+      do: {state, [{:send, %Replay.Unbuilt.ItemSellItemInsertCmd{handle: 0, item_id: 3000, attr: <<1, 0::800>>}}]}
+
+    def handle_packet(state, %MiscSeedAck{seed: 22}),
+      do: {state, [{:send, %Storage{head: <<0::64, 0x10, 2, 0, 0>>, stray: 0}}]}
+  end
+
+  # a ground item with the handle 10600, dropped by 9001
+  defmodule GroundItems do
+    @moduledoc false
+    @behaviour Net.Handler
+
+    @item %Replay.Unbuilt.BriefinfoDropeditemCmd{
+      handle: 10_600,
+      item_id: 3001,
+      x: 1,
+      y: 2,
+      drop_mob_handle: 9001,
+      attr: 8
+    }
+
+    @impl Net.Handler
+    def init(_settings), do: %{}
+
+    @impl Net.Handler
+    def handle_packet(state, %MiscSeedAck{seed: 10}), do: {state, [{:send, %Enter{map: "A"}}]}
+    def handle_packet(state, %MiscSeedAck{seed: 1}), do: {state, [{:send, @item}]}
+
+    def handle_packet(state, %MiscSeedAck{seed: 2}),
+      do: {state, [{:send, %Replay.Unbuilt.BriefinfoItemonfieldCmd{items: [@item]}}]}
+
+    def handle_packet(state, %MiscSeedAck{seed: 3}), do: {state, [{:send, %Proto.Packets.MapLogoutCmd{handle: 10_600}}]}
+  end
+
   @limits %{max_packets_per_second: 100, max_unsent_bytes: 1_048_576}
 
   setup do
@@ -184,8 +238,9 @@ defmodule Replay.HarnessTest do
     end)
   end
 
-  defp listen(handler) do
-    pid = start_supervised!({Net.Listener, {"Net", handler, 0, %{connection: @limits}}})
+  # the part label "Zone" drops a known but unbuilt client opcode (0x3009) instead of closing the connection
+  defp listen(handler, part \\ "Net") do
+    pid = start_supervised!({Net.Listener, {part, handler, 0, %{connection: @limits}}})
     {:ok, {_address, port}} = ThousandIsland.listener_info(pid)
     %{"login" => {~c"127.0.0.1", port}, "zone" => {~c"127.0.0.1", port}}
   end
@@ -198,7 +253,8 @@ defmodule Replay.HarnessTest do
 
   defp run(handler, lines, opts \\ []) do
     {conns, opts} = Keyword.pop(opts, :conns, ["login#1"])
-    endpoints = listen(handler)
+    {part, opts} = Keyword.pop(opts, :part, "Net")
+    endpoints = listen(handler, part)
     Replay.run(transcript(lines, conns), Keyword.merge([stop: :end, endpoints: endpoints, timeout: 200], opts))
   end
 
@@ -742,5 +798,182 @@ defmodule Replay.HarnessTest do
       assert_raise RuntimeError, ~r/PINATA_TEST_TOPOLOGY/, fn -> Replay.Topology.mode("bogus") end
       assert %{"login" => _, "wm" => _, "zone" => _} = Replay.Topology.endpoints()
     end
+  end
+
+  describe "instead" do
+    defp instead_lines(conn) do
+      """
+      100.100000 #{conn} C 0x0807 0a00
+      100.110000 #{conn} S 0x7F03 410000000000000000000000
+      100.200000 #{conn} C 0x0807 0100
+      100.210000 #{conn} S 0x7F01 010000000000c800
+      """
+      |> String.trim()
+    end
+
+    test "the built packet is sent, its answers dropped, the captured answers left out" do
+      deferral = {:instead, 2, [3], %MiscSeedAck{seed: 11}, 4, "r"}
+
+      for conn <- ["login#1", "zone#1"] do
+        assert {:error, %Failure{}} = run(Maps, instead_lines(conn), conns: [conn])
+        assert run(Maps, instead_lines(conn), conns: [conn], deferrals: [deferral]) == :ok
+      end
+    end
+
+    test "validation" do
+      packets = transcript(instead_lines("login#1")).packets
+      good = {:instead, 2, [3], %MiscSeedAck{seed: 11}, 4, "r"}
+      assert Replay.Deferrals.validate!([good], packets) == :ok
+
+      assert_raise ArgumentError, ~r/:instead 3 is not a client packet/, fn ->
+        Replay.Deferrals.validate!([put_elem(good, 1, 3)], packets)
+      end
+
+      assert_raise ArgumentError, ~r/:instead answer 2 is not a server packet/, fn ->
+        Replay.Deferrals.validate!([put_elem(good, 2, [2])], packets)
+      end
+
+      for packet <- [:nope, %{}] do
+        assert_raise ArgumentError, ~r/needs a packet struct/, fn ->
+          Replay.Deferrals.validate!([put_elem(good, 3, packet)], packets)
+        end
+      end
+
+      assert_raise ArgumentError, ~r/deferred twice/, fn ->
+        Replay.Deferrals.validate!([{:unsent, 2, [], 3, "r"}, good], packets)
+      end
+    end
+  end
+
+  describe "unsent check" do
+    @unsent_lines @trigger <>
+                    "0100\n" <>
+                    @reply <>
+                    "0100efbeadde0700\n100.700000 login#1 C 0x0807 0100\n100.800000 login#1 S 0x7F01 0100efbeadde0700"
+
+    test "counts the client packets a deferral takes out or replaces" do
+      t = transcript(@unsent_lines)
+      assert Replay.unsent(t, [0x0807], []) == []
+      assert Replay.unsent(t, [0x0807], deferrals: [{:unsent, 2, [3], 3, "r"}]) == [2]
+      assert Replay.unsent(t, [0x0807], deferrals: [{:instead, 4, [5], %MiscSeedAck{seed: 1}, 4, "r"}]) == [4]
+      assert Replay.unsent(t, [0x0807], stop: 3, deferrals: [{:unsent, 4, [5], 3, "r"}]) == []
+      assert Replay.unsent(t, [0x3009], deferrals: [{:unsent, 2, [3], 3, "r"}]) == []
+
+      assert Replay.assert_sent(t, [0x0807], []) == :ok
+
+      error =
+        assert_raise ExUnit.AssertionError, fn ->
+          Replay.assert_sent(t, [0x0807], deferrals: [{:unsent, 2, [3], 3, "r"}])
+        end
+
+      assert error.message =~ "2 0x0807 NC_MISC_SEED_ACK"
+    end
+  end
+
+  describe "mask paths" do
+    test "ranges, zero and validation of the path forms" do
+      assert Masks.ranges(Reply, {:last, 2}, <<0::64>>) == [{6, 2}]
+      assert Masks.ranges(Reply, {:from, fn _ -> 3 end}, <<0::64>>) == [{3, 5}]
+      assert Masks.ranges(Reply, {:from, fn _ -> 20 end}, <<0::64>>) == [{8, 0}]
+      assert Masks.ranges(Reply, {:bits, :handle, 0x0F}, <<0::64>>) == [{6, 2}]
+      assert Masks.zero(Reply, {:last, 2}, <<1, 2, 3, 4, 5, 6, 7, 8>>) == <<1, 2, 3, 4, 5, 6, 0, 0>>
+
+      assert_raise ArgumentError, ~r/one-byte field/, fn -> Masks.zero(Reply, {:bits, :code, 0xFE}, <<0::64>>) end
+      assert Masks.zero(Proto.Packets.CharClientItemCmd, {:bits, :flag, 0xFE}, <<0, 9, 0xD7>>) == <<0, 9, 1>>
+
+      assert Masks.validate!([{Proto.Packets.CharClientItemCmd, {:bits, :flag, 0xFE}, "r"}]) == :ok
+
+      for path <- [{:bits, :flag, 0}, {:last, 0}, {:from, :nope}, {:other, 1}] do
+        assert_raise ArgumentError, fn -> Masks.validate!([{Proto.Packets.CharClientItemCmd, path, "r"}]) end
+      end
+
+      assert_raise ArgumentError, ~r/a handle path is a field path/, fn ->
+        Masks.validate!([{Reply, {:last, 2}, :object, "r"}])
+      end
+    end
+  end
+
+  describe "item masks" do
+    test "0x1047: flag bits 1 to 7 are masked, bit 0 is compared" do
+      assert run(ItemPackets, "100.500000 login#1 C 0x0807 1400\n100.600000 login#1 S 0x1047 000fbd") == :ok
+
+      assert {:error, %Failure{kind: :mismatch}} =
+               run(ItemPackets, "100.500000 login#1 C 0x0807 1400\n100.600000 login#1 S 0x1047 000fbc")
+    end
+
+    test "0x305C: the tail behind the attribute is masked, the handle and the attribute are compared" do
+      captured =
+        "transcripts/26_11_15_buy-equip-storage-sell.txt"
+        |> Path.expand(__DIR__)
+        |> File.read!()
+        |> String.split("\n")
+        |> Enum.at(359)
+        |> String.split(" ")
+        |> List.last()
+
+      assert "0000b80b01ff0000" <> _ = captured
+      assert byte_size(captured) == 210
+      line = fn payload -> "100.500000 login#1 C 0x0807 1500\n100.600000 login#1 S 0x305C " <> payload end
+
+      assert run(ItemPackets, line.(captured)) == :ok
+
+      assert {:error, %Failure{kind: :mismatch}} =
+               run(ItemPackets, line.(String.replace_prefix(captured, "0000b80b01", "0000b80b02")))
+
+      assert {:error, %Failure{kind: :mismatch}} =
+               run(ItemPackets, line.(String.replace_prefix(captured, "0000", "0100")))
+    end
+
+    test "0x3C08: the last byte is masked" do
+      trigger = "100.500000 login#1 C 0x0807 1600\n100.600000 login#1 S 0x3C08 "
+      assert run(ItemPackets, trigger <> "00000000000000001002000064") == :ok
+      assert {:error, %Failure{kind: :mismatch}} = run(ItemPackets, trigger <> "00000000000000001003000064")
+    end
+  end
+
+  describe "ground-item handles" do
+    @ground_opts [conns: ["zone#1", "zone#2"], map_names: [{Enter, :map}], part: "Zone"]
+
+    defp ground_lines(pick, logout) do
+      """
+      100.100000 zone#1 C 0x0807 0a00
+      100.110000 zone#1 S 0x7F03 410000000000000000000000
+      100.200000 zone#2 C 0x0807 0a00
+      100.210000 zone#2 S 0x7F03 410000000000000000000000
+      100.300000 zone#1 C 0x0807 0100
+      100.310000 zone#1 S 0x1C0A 0429b90b0100000002000000471f08
+      100.400000 zone#2 C 0x0807 0200
+      100.410000 zone#2 S 0x1C0B 010429b90b0100000002000000471f08
+      100.500000 zone#2 C 0x3009 #{pick}
+      100.600000 zone#1 C 0x0807 0300
+      100.610000 zone#1 S 0x1805 #{logout}
+      100.700000 zone#2 C 0x0807 0200
+      100.710000 zone#2 S 0x1C0B 010429b90b0100000002000000471f08
+      """
+      |> String.trim()
+    end
+
+    test "bound through 0x1C0A, agreed in 0x1C0B and 0x1805, sent back in 0x3009" do
+      assert run(GroundItems, ground_lines("0429", "0429"), @ground_opts) == :ok
+      # the part label "Net" closes the connection on the unregistered 0x3009: the last 0x1C0B is missing
+      assert {:error, %Failure{kind: :missing}} =
+               run(GroundItems, ground_lines("0429", "0429"), Keyword.put(@ground_opts, :part, "Net"))
+    end
+
+    test "a client 0x3009 with a handle never shown is a handle failure" do
+      assert {:error, %Failure{kind: :handle}} = run(GroundItems, ground_lines("0529", "0429"), @ground_opts)
+    end
+
+    test "a 0x1805 whose received handle is bound to another captured one is a handle failure" do
+      assert {:error, %Failure{kind: :handle}} = run(GroundItems, ground_lines("0429", "0529"), @ground_opts)
+    end
+
+    test "no handle entry for the buy-back handle of 0x305C" do
+      refute Enum.any?(Masks.handles(), &(elem(&1, 0).opcode() == 0x305C))
+    end
+  end
+
+  test "no stand-in shares its opcode with a registered packet" do
+    for mod <- Replay.Unbuilt.all(), do: assert(Proto.Packets.fetch(mod.opcode()) == :error)
   end
 end
