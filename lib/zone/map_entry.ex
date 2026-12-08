@@ -59,7 +59,7 @@ defmodule Zone.MapEntry do
       &Placeholders.card_collection/1,
       &equipment_briefs/1,
       &Placeholders.kq_team_type/1,
-      # the sight exchange 0x1C07 / 0x1C09 of the players and NPCs; mobs: milestone 4
+      # the sight exchange 0x1C07 / 0x1C09 of the players and NPCs, then 0x1C0B of the ground items; mobs: milestone 4
       fn _player -> sight_packets end,
       # absent: the abstates 0x242A / 0x1C18 (345, 291 with its reset after 5 s; 728 after the burst), milestone 4
       &Placeholders.stat_points/1,

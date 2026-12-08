@@ -872,4 +872,173 @@ defmodule Zone.MapInstanceTest do
       assert log =~ "[info] Zone: map Rou: no free cell around (1600, 1600), placed at the regen point"
     end
   end
+
+  describe "ground items" do
+    @ring1 [{25, 0}, {12, -21}, {-12, -21}, {-25, 0}, {-12, 21}, {12, 21}]
+    @times %{looting: 20_000, vanish: 60_000}
+
+    setup do
+      Application.put_env(:pinata, :clock_source, TestClock)
+      TestClock.set(1_000_000)
+
+      on_exit(fn ->
+        TestClock.reset()
+        Application.delete_env(:pinata, :clock_source)
+      end)
+
+      %{pid: start("Rou")}
+    end
+
+    defp boots(key \\ 1) do
+      %Zone.Items.Instance{
+        key: key,
+        box: 9,
+        slot: 4,
+        item_id: 0,
+        lot: 1,
+        upgrade: 0,
+        expires_at: nil,
+        attr: Proto.Packets.ItemAttr.default(:armor)
+      }
+    end
+
+    # a connection that forwards what the map instance pushes to the test, tagged
+    defp relay(tag) do
+      me = self()
+
+      spawn_link(fn ->
+        Stream.repeatedly(fn -> receive(do: ({:cluster, msg} -> send(me, {tag, msg}))) end) |> Stream.run()
+      end)
+    end
+
+    # a player in mode 1 of a character at a point
+    defp in_world(pid, id, {x, y}, conn) do
+      p = player(conn)
+      p = %{p | character: %{p.character | id: id}, x: x, y: y, last_good: {x, y}}
+      {:ok, %{handle: handle}} = Zone.MapInstance.enter(pid, p)
+      {:ok, _} = Zone.MapInstance.login_complete(pid, handle)
+      handle
+    end
+
+    defp drain(tag) do
+      receive do
+        {^tag, _} -> drain(tag)
+      after
+        20 -> :ok
+      end
+    end
+
+    test "drop/4: the first handle is 10500 at the dropper's point; the others get 0x1C0A with their bit", %{pid: pid} do
+      a = in_world(pid, 1, {500, 500}, relay(:a))
+      _b = in_world(pid, 2, {600, 500}, relay(:b))
+      drain(:a)
+      drain(:b)
+
+      assert {:ok, [%Proto.Packets.BriefinfoDropeditemCmd{handle: 10_500, x: 500, y: 500, attr: 8} = own]} =
+               Zone.MapInstance.drop(pid, a, boots(), @times)
+
+      assert own.drop_mob_handle == a
+      assert_receive {:b, {:packets, [%Proto.Packets.BriefinfoDropeditemCmd{handle: 10_500, attr: 0}]}}
+      refute_receive {:a, _}, 50
+
+      assert %{right: {:character, 1}, right_until: 21_000, vanish_at: 61_000, dimension: 0} =
+               :sys.get_state(pid).ground_items[10_500]
+    end
+
+    test "drop/4: a second ground item on the same spot lands on a point of ring 1", %{pid: pid} do
+      a = in_world(pid, 1, {500, 500}, :none)
+      assert {:ok, [%{handle: 10_500, x: 500, y: 500}]} = Zone.MapInstance.drop(pid, a, boots(1), @times)
+      assert {:ok, [%{handle: 10_501, x: x, y: y}]} = Zone.MapInstance.drop(pid, a, boots(2), @times)
+      assert {x - 500, y - 500} in @ring1
+    end
+
+    test "drop/4: handles count on and wrap from 13499 to 10500, skipping one in use", %{pid: pid} do
+      a = in_world(pid, 1, {500, 500}, :none)
+      assert {:ok, [%{handle: 10_500}]} = Zone.MapInstance.drop(pid, a, boots(1), @times)
+      :sys.replace_state(pid, &%{&1 | next_ground_handle: 13_499})
+      assert {:ok, [%{handle: 13_499}]} = Zone.MapInstance.drop(pid, a, boots(2), @times)
+      assert {:ok, [%{handle: 10_501}]} = Zone.MapInstance.drop(pid, a, boots(3), @times)
+      assert :sys.get_state(pid).next_ground_handle == 10_502
+    end
+
+    test "drop/4: a full pool and no spot refuse and change nothing; mode 0 is :not_entered", %{pid: pid} do
+      a = in_world(pid, 1, {500, 500}, :none)
+      {:ok, %{handle: fresh}} = Zone.MapInstance.enter(pid, %{player() | x: 0, y: 0})
+      assert {:error, :not_entered} = Zone.MapInstance.drop(pid, fresh, boots(3), @times)
+      assert {:error, :not_entered} = Zone.MapInstance.drop(pid, 9000, boots(3), @times)
+      {:ok, [template]} = Zone.MapInstance.drop(pid, a, boots(), @times)
+      item = :sys.get_state(pid).ground_items[template.handle]
+
+      full =
+        Map.new(10_500..13_499, fn h ->
+          {h, %{item | handle: h, x: 3000, y: 3000, right: :all, vanish_at: 10_000_000}}
+        end)
+
+      :sys.replace_state(pid, &%{&1 | ground_items: full})
+      before = :sys.get_state(pid)
+      assert {:error, :pool_full} = Zone.MapInstance.drop(pid, a, boots(2), @times)
+      assert :sys.get_state(pid) == before
+
+      :sys.replace_state(pid, fn s ->
+        %{
+          s
+          | ground_items: %{},
+            block_data: %{s.block_data | bits: :binary.copy(<<0xFF>>, byte_size(s.block_data.bits))}
+        }
+      end)
+
+      before = :sys.get_state(pid)
+      assert {:error, :no_spot} = Zone.MapInstance.drop(pid, a, boots(2), @times)
+      assert :sys.get_state(pid) == before
+    end
+
+    test "the tick: 0x1C0A with bit 8 to every viewer when the right ends, 0x1805 when it vanishes", %{pid: pid} do
+      a = in_world(pid, 1, {500, 500}, relay(:a))
+      b = in_world(pid, 2, {600, 500}, relay(:b))
+      # in another dimension: no re-broadcast, no 0x1805
+      _c = in_world(pid, 3, {500, 600}, relay(:c))
+      :ok = Zone.MapInstance.set_layer(pid, 8002, 1, 0)
+      {:ok, [_own]} = Zone.MapInstance.drop(pid, a, boots(), @times)
+      drain(:a)
+      drain(:b)
+      drain(:c)
+
+      TestClock.set(1_000_000 + 19_900_000)
+      refute_receive {_, {:packets, _}}, 50
+
+      TestClock.set(1_000_000 + 20_000_000)
+
+      again = %Proto.Packets.BriefinfoDropeditemCmd{
+        handle: 10_500,
+        item_id: 0,
+        x: 500,
+        y: 500,
+        drop_mob_handle: a,
+        attr: 8
+      }
+
+      assert_receive {:a, {:packets, [^again]}}
+      assert_receive {:b, {:packets, [^again]}}
+      assert :sys.get_state(pid).ground_items[10_500].right == :all
+
+      TestClock.set(1_000_000 + 59_900_000)
+      refute_receive {_, {:packets, _}}, 50
+
+      TestClock.set(1_000_000 + 60_000_000)
+      assert_receive {:a, {:packets, [%Proto.Packets.MapLogoutCmd{handle: 10_500}]}}
+      assert_receive {:b, {:packets, [%Proto.Packets.MapLogoutCmd{handle: 10_500}]}}
+      refute_receive {:c, _}, 50
+      state = :sys.get_state(pid)
+      assert state.ground_items == %{}
+      assert Zone.Grid.query(state.grid, {500, 500}, 10, b) == [a]
+    end
+
+    test "ground items are gone after a restart of the instance", %{pid: pid} do
+      a = in_world(pid, 1, {500, 500}, :none)
+      {:ok, [_]} = Zone.MapInstance.drop(pid, a, boots(), @times)
+      assert map_size(:sys.get_state(pid).ground_items) == 1
+      :ok = stop_supervised("Rou")
+      assert :sys.get_state(start("Rou")).ground_items == %{}
+    end
+  end
 end

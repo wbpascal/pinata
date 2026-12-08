@@ -29,6 +29,7 @@ The server treats everything a client sends as untrusted. What it cannot protect
 
 - The chat spam filter blocks the chat of a player who sends too many lines of normal chat or shout (values from `SpamerPenaltyRule.shn` and `SpamerPenalty.shn`, no setting; see "Chat" in `operation.md`).
 - A line of chat or shout carries at most 76 item links; a line with more is dropped with an `info` line.
+- At most 3000 items lie on the ground of one map (handles 10500 to 13499); a drop beyond is refused (the item stays in the inventory) with a `warning` line `item drop refused: …: no free ground item handle`. Every ground item vanishes after the `Vanish` time of its item (`ItemInfoServer.shn`), so players cannot fill a map for long; no setting.
 
 ## Server log
 

@@ -1,11 +1,11 @@
 defmodule GameData.FieldList do
   @moduledoc """
-  Schema of table `FieldList` of `World/Field.txt` (server data table): one row per map or sub-map range. The map name repeats (`Rou`), so the key is the row. `sub_from` / `sub_to` are `"-"` for a map without sub-map range. `chat` / `shout`: 1 = allowed on the map (Z02 §3). `machine` is the original's zone (machine) number of the map, the column named by `ServerInfo/_ServerGroup.txt` (shipped `Fiesta`): a map change between two maps of one machine number is a `0x1809` (Z01 §7.1).
+  Schema of table `FieldList` of `World/Field.txt` (server data table): one row per map or sub-map range. The map name repeats (`Rou`), so the key is the row. `sub_from` / `sub_to` are `"-"` for a map without sub-map range. `chat` / `shout`: 1 = allowed on the map (Z02 §3). `can_item`: 1 = items may be dropped on the map (Z04 §3.1). `machine` is the original's zone (machine) number of the map, the column named by `ServerInfo/_ServerGroup.txt` (shipped `Fiesta`): a map change between two maps of one machine number is a `0x1809` (Z01 §7.1).
   """
 
   @behaviour GameData.Schema
 
-  @enforce_keys [:map_id_client, :sub_from, :sub_to, :serial, :map_name, :kq, :chat, :shout, :machine]
+  @enforce_keys [:map_id_client, :sub_from, :sub_to, :serial, :map_name, :kq, :chat, :shout, :can_item, :machine]
   defstruct @enforce_keys
 
   @type t :: %__MODULE__{
@@ -17,6 +17,7 @@ defmodule GameData.FieldList do
           kq: integer(),
           chat: integer(),
           shout: integer(),
+          can_item: integer(),
           machine: integer()
         }
 
@@ -35,6 +36,7 @@ defmodule GameData.FieldList do
         kq: {"KQ", :integer},
         chat: {"Chat", :integer},
         shout: {"Shout", :integer},
+        can_item: {"CanItem", :integer},
         # shortcut: the column name is the shipped "Fiesta", read _ServerGroup.txt when a data set uses another name
         machine: {"Fiesta", :integer}
       ],

@@ -33,13 +33,13 @@ defmodule Zone.Presence do
   `Zone.MapInstance.discard/3`, which is behind the enter in the target's mailbox and takes the late player out again.
 
   Delivery: `Zone.MapInstance` names the mode of each operation in its spec. In reply mode
-  (`t:Zone.MapInstance.in_reply/0`: `login_complete/1`, `inform/2`, `chat/3`) the packets for the caller come in the
+  (`t:Zone.MapInstance.in_reply/0`: `login_complete/1`, `inform/2`, `chat/3`, `drop/3`) the packets for the caller come in the
   reply. In mailbox mode (`t:Zone.MapInstance.in_mailbox/0`: `move/4`, `stop/2`, `action/2`) the map instance sent
   them to the connection before it replied; the one drain of this module takes them from the mailbox right after the
   call, so they are sent before the connection reads its next frame. Both return `{:ok, packets}`.
 
   Every function runs in the connection process (`Zone.Handler.perform/1`, which also runs `perform/1` of the flow
-  modules `Zone.Link` and `Zone.GmCommand`, and `Zone.Handler.terminate/1`).
+  modules `Zone.Link`, `Zone.GmCommand`, `Zone.NpcMenu` and `Zone.Drop`, and `Zone.Handler.terminate/1`).
   """
 
   @enforce_keys [:map, :handle, :world_no, :character_id, :name, :admin_level, :entered_at]
@@ -128,6 +128,18 @@ defmodule Zone.Presence do
   @doc "A chat line of the player; reply mode."
   @spec chat(t(), :normal | :shout, Zone.Chat.line()) :: {:ok, [struct()]} | {:error, unanswered()}
   def chat(%__MODULE__{} = p, kind, line), do: guarded(fn -> Zone.MapInstance.chat(p.map, p.handle, kind, line) end)
+
+  @doc "Puts an item instance of the player on the ground; reply mode."
+  @spec drop(t(), Zone.Items.Instance.t(), Zone.GroundItem.times()) ::
+          {:ok, [struct()]} | {:error, :not_on_map | :pool_full | :no_spot | unanswered()}
+  def drop(%__MODULE__{} = p, %Zone.Items.Instance{} = instance, times) do
+    case guarded(fn -> Zone.MapInstance.drop(p.map, p.handle, instance, times) end) do
+      {:ok, {:ok, packets}} -> {:ok, packets}
+      {:ok, {:error, :not_entered}} -> {:error, :not_on_map}
+      {:ok, {:error, reason}} when reason in [:pool_full, :no_spot] -> {:error, reason}
+      {:error, reason} = unanswered when reason in [:map_lost, :map_timeout] -> unanswered
+    end
+  end
 
   @doc "A walk or run request; mailbox mode."
   @spec move(t(), :walk | :run, Zone.Grid.point(), Zone.Grid.point()) :: {:ok, [struct()]} | {:error, unanswered()}

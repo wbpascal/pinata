@@ -3,6 +3,7 @@ defmodule Zone.SightTest do
 
   alias Proto.Packets.BriefinfoBriefinfodeleteCmd, as: Delete
   alias Proto.Packets.BriefinfoCharacterCmd
+  alias Proto.Packets.BriefinfoItemonfieldCmd
   alias Proto.Packets.BriefinfoLogincharacterCmd
   alias Proto.Packets.BriefinfoMobCmd
   alias Proto.Packets.BriefinfoRegenmobCmd
@@ -91,6 +92,35 @@ defmodule Zone.SightTest do
     %Zone.Npc{handle: handle, row: row, x: x, y: y, brief: brief}
   end
 
+  # a ground item; the players of player/4 all have character id 1
+  defp item(handle, x, y, fields \\ %{}) do
+    instance = %Zone.Items.Instance{
+      key: handle,
+      box: 9,
+      slot: 0,
+      item_id: 0,
+      lot: 1,
+      upgrade: 0,
+      expires_at: nil,
+      attr: Proto.Packets.ItemAttr.default(:armor)
+    }
+
+    struct!(
+      %Zone.GroundItem{
+        handle: handle,
+        x: x,
+        y: y,
+        dimension: 0,
+        dropper: 8000,
+        instance: instance,
+        right: {:character, 1},
+        right_until: 0,
+        vanish_at: 0
+      },
+      fields
+    )
+  end
+
   defp view(objects, radius \\ 1000) do
     grid = Enum.reduce(objects, Zone.Grid.new(max(radius, 1)), &Zone.Grid.put(&2, &1.handle, {&1.x, &1.y}))
 
@@ -98,7 +128,8 @@ defmodule Zone.SightTest do
       radius: radius,
       grid: grid,
       players: for(%Zone.Player{} = p <- objects, into: %{}, do: {p.handle, p}),
-      npcs: for(%Zone.Npc{} = n <- objects, into: %{}, do: {n.handle, n})
+      npcs: for(%Zone.Npc{} = n <- objects, into: %{}, do: {n.handle, n}),
+      items: for(%Zone.GroundItem{} = i <- objects, into: %{}, do: {i.handle, i})
     }
   end
 
@@ -360,6 +391,100 @@ defmodule Zone.SightTest do
 
       assert Sight.dimension(v, %{gm | mode: 0}, 5) == []
       assert deliveries(Sight.dimension(v, gm, 5)) == [{8000, [%Delete{handle: 17_084}]}]
+    end
+  end
+
+  describe "ground items" do
+    test "entry/2: 0x1C0B goes out behind the 0x1C07 and 0x1C09 batches, with the bit of the entrant" do
+      a = player(8000, 5000, 5000)
+      b = player(8001, 5100, 5000)
+      n = npc(17_084, 5000, 5100)
+      mine = item(10_500, 5000, 4900)
+      other = item(10_501, 5200, 5000, %{right: {:character, 2}})
+      far = item(10_502, 6500, 5000)
+      gone = item(10_503, 5000, 5200, %{dimension: 1})
+
+      assert {[
+                %BriefinfoCharacterCmd{chars: [%{handle: 8001}]},
+                %BriefinfoMobCmd{},
+                %BriefinfoItemonfieldCmd{items: items}
+              ], [{%{handle: 8001}, _appear}]} = Sight.entry(view([a, b, n, mine, other, far, gone]), a)
+
+      # walk order: equal y below the centre key first (Zone.Grid.walk_order/3)
+      assert Enum.map(items, &{&1.handle, &1.attr}) == [{10_501, 0}, {10_500, 8}]
+      assert List.last(items) == Zone.GroundItem.brief(mine, a)
+    end
+
+    test "entry/2: 29 ground items give 28 + 1, and they do not count for the crowd figure" do
+      a = player(8000, 5000, 5000)
+      # outside the map's radius; 29 counted objects would widen the radius to 1600
+      b = player(8001, 6200, 5000)
+      items = for i <- 0..28, do: item(10_500 + i, 4800 + i * 10, 5000)
+
+      assert {[%BriefinfoItemonfieldCmd{items: first}, %BriefinfoItemonfieldCmd{items: [_]}], []} =
+               Sight.entry(view([a, b | items]), a)
+
+      assert length(first) == 28
+    end
+
+    test "step/3: a ground item appears to the mover with its bit and leaves with 0x1C0E; none to others" do
+      a = player(8000, 5000, 5000)
+      i = item(10_500, 6500, 5000, %{right: {:character, 2}})
+      assert deliveries(Sight.step(view([a, i]), a, {5600, 5000})) == [{8000, [Zone.GroundItem.brief(i, a)]}]
+      assert Zone.GroundItem.brief(i, a).attr == 0
+      moved = %{a | x: 5600}
+      assert Sight.step(view([moved, i]), moved, {5650, 5000}) == []
+      assert deliveries(Sight.step(view([moved, i]), moved, {5000, 5000})) == [{8000, [%Delete{handle: 10_500}]}]
+
+      other = item(10_501, 6500, 5000, %{dimension: 1})
+      assert Sight.step(view([a, other]), a, {5600, 5000}) == []
+      assert Sight.step(view([moved, other]), moved, {5000, 5000}) == []
+    end
+
+    test "dimension/3: 0x1805 for a ground item it no longer sees after the 0x1C0E, 0x1C0A after the appears" do
+      gm = player(8000, 5000, 5000)
+      b = player(8001, 5500, 5000)
+      n = npc(17_084, 5100, 5000)
+      i = item(10_500, 5000, 5100)
+      far = item(10_501, 7000, 5000)
+
+      assert deliveries(Sight.dimension(view([gm, b, n, i, far]), gm, 5)) == [
+               {8001, [%MapLogoutCmd{handle: 8000}]},
+               {8000, [%Delete{handle: 8001}, %Delete{handle: 17_084}, %MapLogoutCmd{handle: 10_500}]}
+             ]
+
+      gm5 = %{gm | dimension: 5}
+
+      assert deliveries(Sight.dimension(view([gm5, b, n, i, far]), gm5, 0)) == [
+               {8000, Sight.appear(b) ++ Sight.appear(n) ++ [Zone.GroundItem.brief(i, gm)]},
+               {8001, Sight.appear(gm)}
+             ]
+    end
+
+    test "dimension/3: only a ground item changes, the delivery is not left out" do
+      gm = player(8000, 5000, 5000)
+      i = item(10_500, 5000, 5100, %{dimension: 5})
+      assert deliveries(Sight.dimension(view([gm, i]), gm, 5)) == [{8000, [Zone.GroundItem.brief(i, gm)]}]
+    end
+
+    test "inform/3: a ground item in sight answers its 0x1C0A with the requester's bit" do
+      a = player(8000, 5000, 5000)
+      i = item(10_500, 5500, 5000, %{right: {:character, 2}})
+      assert Sight.inform(view([a, i]), a, 10_500) == [%{Zone.GroundItem.brief(i, a) | attr: 0}]
+      assert Sight.inform(view([a, %{i | right: :all}]), a, 10_500) == [Zone.GroundItem.brief(%{i | right: :all}, a)]
+      assert Sight.inform(view([a, %{i | x: 6000}]), a, 10_500) == []
+      assert Sight.inform(view([a, %{i | dimension: 1}]), a, 10_500) == []
+    end
+
+    test "viewers/2: the players in mode 1 in sight that are shown the item, in grid order" do
+      i = item(10_500, 5000, 5000)
+      a = player(8000, 5000, 4900)
+      b = player(8001, 5000, 5100)
+      c = player(8002, 5100, 5000, %{mode: 0})
+      d = player(8003, 5000, 5200, %{dimension: 1})
+      e = player(8004, 6000, 5000)
+      f = player(8005, 4900, 5000, %{sub_layer: 4})
+      assert Enum.map(Sight.viewers(view([i, a, b, c, d, e, f]), i), & &1.handle) == [8000, 8001]
     end
   end
 end

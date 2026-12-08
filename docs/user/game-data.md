@@ -28,7 +28,7 @@ Files that are not listed here are not read yet, and changing them has no effect
 | `tables/DefaultCharacterData/QUEST.csv` | starting quests per class | | [reference](../technical/tables.md#chardefaultquest) |
 | `tables/DefaultCharacterData/SHORTCUT.csv` | starting shortcuts per class | | [reference](../technical/tables.md#chardefaultshortcut) |
 | `tables/TutorialCharacterData/DEFAULT_ITEM.csv` | items a character gets when it skips the tutorial, per class | change the tutorial weapon | [reference](../technical/tables.md#tutorialdefaultitem) |
-| `tables/World/Field/FieldList.csv` | the maps that run, chat and shout per map | | [reference](../technical/tables.md#fieldlist) |
+| `tables/World/Field/FieldList.csv` | the maps that run, chat and shout per map, whether items may be dropped on a map | | [reference](../technical/tables.md#fieldlist) |
 | `tables/World/NPC/ShineNPC.csv` | NPCs on the maps | | [reference](../technical/tables.md#shinenpc) |
 | `tables/World/NPC/LinkTable.csv` | destinations of gates | | [reference](../technical/tables.md#linktable) |
 | `tables/NPCItemList` | the shop list of each merchant: one file or folder per merchant, named after its `MobName` | put an item in a shop | [reference](../technical/tables.md#npcitemlist) |

@@ -1,19 +1,21 @@
 # Flow modules of the Zone connection
 
 The rule for every request of the client on the Zone connection that is more than one packet in and one packet out:
-the map change, the GM commands and the NPC menu now, the item flows of milestone 3 next.
+the map change, the GM commands, the NPC menu and the first item flow (drop and destroy) now, the other item flows of
+milestone 3 next.
 
 ## What a flow is
 
 A flow is one request of the client on the Zone connection, from its packet to its answer: the check of the packet,
 the effect on the map instance, the cluster or the database, and the answer packets and log lines. Each flow lives in
-one module of the `Zone` part. Three are built:
+one module of the `Zone` part. Four are built:
 
 | Flow | Module | Tag | Diagram |
 |---|---|---|---|
 | map change: gate menu, server menu answer, town portal, `&linkto` | `Zone.Link` | `:map_change` | [`flows/map-change.md`](flows/map-change.md) |
 | GM commands: the frame, `&adminlevel`, `&hide`, `&show`, `&dimension`, `&kickout` | `Zone.GmCommand` | `:gm` | [`flows/gm-commands.md`](flows/gm-commands.md) |
 | NPC menu and the open NPC: click `0x200A`, answer `0x201D`, end of trade `0x200B`, the shop windows | `Zone.NpcMenu` | `:npc` | [`flows/npc-menu.md`](flows/npc-menu.md) |
+| drop and destroy of an item: `0x3007`, the answer `0x3C02` to an item menu | `Zone.Drop` | `:drop` | [`flows/ground-items.md`](flows/ground-items.md) |
 
 ## What a flow module holds
 
@@ -59,7 +61,9 @@ The handler names no request and no result of a flow.
   else. A flow does not call `Logger`; `Net.Connection` adds the part and the peer address.
 - A log line that goes with an answer comes before the send, so a reader of the answer finds the line written.
 - A flow changes only the state fields it owns, and its moduledoc names them (`Zone.Link`: `step`, `presence`,
-  `menu`, `npc` (cleared on every map change); `Zone.GmCommand`: none; `Zone.NpcMenu`: `npc`).
+  `menu`, `npc` (cleared on every map change); `Zone.GmCommand`: none; `Zone.NpcMenu`: `npc`; `Zone.Drop`: `items`,
+  and `menu`, which it shares with `Zone.Link`: one server menu per connection, an item menu is
+  `{:item, kind, instance, opened_at}`, a gate menu the 3-tuple of `Zone.Link`).
 - One flow hands over to another only by returning the other's effect (`&linkto`: `Zone.GmCommand.packet/2` returns
   `Zone.Link.linkto/3`; the click on a Gate NPC: `Zone.NpcMenu.result/2` returns the result of `Zone.Link.click/3`,
   a pure function), never by calling its `perform/1`.
@@ -82,14 +86,19 @@ item flow follows the rule above with these additions:
 - `result/2` changes the item state and sends the packets (`Zone.Items.cell_change/3` for `0x3001`,
   `Zone.Items.equip_change/3` for `0x3002`) only on `:ok`. A count of 0 (the stored state differs from the item
   state) or a database failure closes the connection with one `error` line.
+- An item flow may call the map instance after its `Persistence` call (the drop: the row is deleted, then the map
+  instance creates the ground item). A refusal of the map instance then needs a put-back: a second `Persistence`
+  call that writes the row again with its own game log row (`Persistence.return_dropped_item/3`). A map instance
+  that is dead or does not answer gets no put-back; the handler closes the connection.
 
-No item flow is built yet; `Zone.Items` holds the shared part (the item state, the lookup of a cell, the builders of
-`0x1047`, `0x3001` and `0x3002`).
+One item flow is built: `Zone.Drop` (drop and destroy). `Zone.Items` holds the shared part (the item state, the
+lookup of a cell, the belong rule `belong/1`, the stored form `stored/1`, `delete/3`, the builders of `0x1047`,
+`0x3001` and `0x3002`).
 
 ## Testing a flow
 
 A flow is tested through its own module, without sockets (`test/zone/link_test.exs`,
-`test/zone/gm_command_flow_test.exs`, `test/zone/npc_menu_test.exs`). The test process is the connection: it enters a character into a map instance
+`test/zone/gm_command_flow_test.exs`, `test/zone/npc_menu_test.exs`, `test/zone/drop_test.exs`). The test process is the connection: it enters a character into a map instance
 of world 200 (`Zone.Presence.enter/3`, `Zone.Presence.login_complete/1`) and builds the `%Zone.Handler{}` state.
 `TestFlow.run/1` (`test/support/test_flow.ex`) takes what `packet/2` returned and carries the effects out as
 `Net.Connection` does: a send is collected, a log line is written as `Zone: <message>, peer flow-test`, a close as
@@ -98,7 +107,8 @@ and `Zone.Handler.handle_info/2`. The test asserts the sent packets, the state a
 lines (level, part, text). Every refusal gets its packets and its line, every outcome its state. A pure step is also
 asserted on its own (`result/2` with a hand-built result).
 
-The socket tests (`test/map_change_test.exs`, `test/gm_command_test.exs`, `test/npc_menu_test.exs`) and the replay tests stay for what other
+The socket tests (`test/map_change_test.exs`, `test/gm_command_test.exs`, `test/npc_menu_test.exs`,
+`test/drop_test.exs`) and the replay tests stay for what other
 connections see and for the bytes on the wire.
 
 ## Adding a flow

@@ -17,7 +17,8 @@ defmodule Replay.Masks do
   item packets hold `{itemid, attr}` only. The buy-back handle of 0x305C has none either: it counts from 0 in sale
   order and is compared exactly.
 
-  Masks and handles of packets that `lib/proto/` does not define yet sit on the stand-ins of `Replay.Unbuilt`.
+  Masks and handles of packets that `lib/proto/` does not define yet sit on the stand-ins of `Replay.Unbuilt`; of the
+  ground item packets only `0x3009` is still a stand-in.
   """
 
   import Bitwise
@@ -152,13 +153,13 @@ defmodule Replay.Masks do
 
   defp ground_item_handles,
     do: [
-      {Replay.Unbuilt.BriefinfoDropeditemCmd, :handle, :object,
+      {Proto.Packets.BriefinfoDropeditemCmd, :handle, :object,
        "object handle: the map instance gives a ground item the next free handle"},
-      {Replay.Unbuilt.BriefinfoDropeditemCmd, :drop_mob_handle, :object,
+      {Proto.Packets.BriefinfoDropeditemCmd, :drop_mob_handle, :object,
        "object handle: the player or mob that dropped the item"},
-      {Replay.Unbuilt.BriefinfoItemonfieldCmd, [:items, :handle], :object,
+      {Proto.Packets.BriefinfoItemonfieldCmd, [:items, :handle], :object,
        "object handle: the ground items in sight at map entry"},
-      {Replay.Unbuilt.BriefinfoItemonfieldCmd, [:items, :drop_mob_handle], :object,
+      {Proto.Packets.BriefinfoItemonfieldCmd, [:items, :drop_mob_handle], :object,
        "object handle: the player or mob that dropped the item"},
       {Replay.Unbuilt.ItemPickReq, :handle, :object,
        "object handle: the client sends back the handle of a ground item it was shown"}

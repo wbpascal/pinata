@@ -506,6 +506,69 @@ defmodule Persistence do
     end
   end
 
+  @type item_owner :: %{world_id: non_neg_integer(), account_id: pos_integer(), character_id: pos_integer()}
+
+  @doc """
+  Deletes the item instance of a character that is dropped on the ground, with one game log row `item_dropped`, in
+  one transaction. The statement is guarded by key, owner, box, slot and lot; a stored row that differs is
+  `{:error, :mismatch}` and changes nothing.
+  """
+  @spec drop_item(item_owner(), item_instance(), String.t()) :: :ok | {:error, :mismatch | :database}
+  def drop_item(owner, instance, map), do: delete_item("drop_item", :item_dropped, owner, instance, map)
+
+  @doc """
+  Deletes the item instance of a character that is destroyed, with one game log row `item_destroyed`, in one
+  transaction; guarded as `drop_item/3`.
+  """
+  @spec destroy_item(item_owner(), item_instance(), String.t()) :: :ok | {:error, :mismatch | :database}
+  def destroy_item(owner, instance, map), do: delete_item("destroy_item", :item_destroyed, owner, instance, map)
+
+  @doc """
+  Inserts a dropped item instance again under its key with every column, after the map instance refused the ground
+  item, with one game log row `item_drop_returned`, in one transaction. An occupied cell or a taken key is
+  `{:error, :mismatch}`.
+  """
+  @spec return_dropped_item(item_owner(), item_instance(), String.t()) :: :ok | {:error, :mismatch | :database}
+  def return_dropped_item(owner, instance, map) do
+    new =
+      Map.merge(
+        owner,
+        Map.take(instance, [:key, :box, :slot, :item_id, :lot, :upgrade, :expires_at, :attributes])
+      )
+
+    item_operation("return_dropped_item", :item_drop_returned, owner, instance, map, {:create, new})
+  end
+
+  defp delete_item(operation, type, owner, instance, map) do
+    expected = Map.merge(owner, Map.take(instance, [:key, :box, :slot, :lot]))
+    item_operation(operation, type, owner, instance, map, {:delete, expected})
+  end
+
+  defp item_operation(operation, type, owner, instance, map, statement) do
+    repo = Repo.active()
+    now = DateTime.from_unix!(Clock.system_time(:second))
+
+    log = fn _keys ->
+      [
+        {type,
+         %{
+           account_id: owner.account_id,
+           character_id: owner.character_id,
+           map: map,
+           item_key: instance.key,
+           item_id: instance.item_id,
+           count: instance.lot,
+           details: %{"box" => instance.box, "slot" => instance.slot}
+         }}
+      ]
+    end
+
+    case transact(repo, operation, fn -> ItemOperation.run(repo, now, [statement], log) end) do
+      {:ok, _keys} -> :ok
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
   @type save_kind :: :auto | {:leave, non_neg_integer()} | {:map_change, non_neg_integer()}
 
   @type saved_character :: %{

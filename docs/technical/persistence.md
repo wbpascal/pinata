@@ -6,7 +6,7 @@ The `Persistence` boundary is the only code that names a repo, a schema or a que
 
 | Module | What |
 |---|---|
-| `Persistence` | the public operations (`create_account/2`, `check_login/2`, `set_blocked/2`, `set_login_able/2`, `list_characters/2`, `load_character/3`, `load_items/3`, `create_character/1`, `delete_character/3`, `restore_character/1`, `rename_character/4`, `place_characters/2`, `set_admin_level/3`, `skip_tutorial/4`, `save_character/4`), each one `repo.transact` |
+| `Persistence` | the public operations (`create_account/2`, `check_login/2`, `set_blocked/2`, `set_login_able/2`, `list_characters/2`, `load_character/3`, `load_items/3`, `create_character/1`, `delete_character/3`, `restore_character/1`, `rename_character/4`, `place_characters/2`, `set_admin_level/3`, `skip_tutorial/4`, `drop_item/3`, `return_dropped_item/3`, `destroy_item/3`, `save_character/4`), each one `repo.transact` |
 | `Persistence.Supervisor` | passes `game_log.enabled` to `Persistence.GameLog`, starts the repo and the migration step |
 | `Persistence.Repo` | private: maps `database.url` to a repo module and its config; `active/0` |
 | `Persistence.Repo.Postgres`, `Persistence.Repo.SQLite` | the two Ecto repos |
@@ -132,7 +132,7 @@ Order rule: every `:cen` stands before every instance statement, in strictly asc
 
 The switch: `Persistence.Supervisor.start_link/1` calls `Persistence.GameLog.configure/1` with `game_log.enabled` at every start (application environment `:game_log_enabled`); `write/4` then writes nothing. Without a start (release commands) the log is on.
 
-The event types are a closed set in `Persistence.GameLog` (`@types`), stored as text: `character_created` (`create_character/1`), `character_deleted` (`delete_character/3`), `world_entered` (`load_character/3`), `world_left` (`save_character/4` with `{:leave, minutes}`), `item_created` (`create_character/1`, one per starting item; `skip_tutorial/4`, one per tutorial item). A new type is added to `@types` and to the type `type()` by the issue that logs it, with its row in `operation.md`. Rule: one test per operation asserts its whole row (`test/persistence/game_log_test.exs`), one that the operation writes none with the log off, and one that a failing insert rolls the action back.
+The event types are a closed set in `Persistence.GameLog` (`@types`), stored as text: `character_created` (`create_character/1`), `character_deleted` (`delete_character/3`), `world_entered` (`load_character/3`), `world_left` (`save_character/4` with `{:leave, minutes}`), `item_created` (`create_character/1`, one per starting item; `skip_tutorial/4`, one per tutorial item), `item_dropped` (`drop_item/3`), `item_drop_returned` (`return_dropped_item/3`), `item_destroyed` (`destroy_item/3`). A new type is added to `@types` and to the type `type()` by the issue that logs it, with its row in `operation.md`. Rule: one test per operation asserts its whole row (`test/persistence/game_log_test.exs`), one that the operation writes none with the log off, and one that a failing insert rolls the action back.
 
 ## Create
 
@@ -161,6 +161,14 @@ The event types are a closed set in `Persistence.GameLog` (`@types`), stored as 
 ## Tutorial skip
 
 `skip_tutorial/4` takes the tutorial items the handler placed (`WorldManager.StartingItems`, rows of `tables/TutorialCharacterData/DEFAULT_ITEM.csv` of the class). It is one transaction: it reads the id of the character by `(world_id, account_id, slot)` and `tutorial_state = 0` (no row is `{:error, :not_found}`), runs one guarded `update_all` setting `tutorial_state` to 2 (none affected is `{:error, :not_found}`), checks the target cell (`character_id`, `box`, `slot`) of each item, and stores the free ones with `Persistence.ItemOperation` (upgrade 0, no expiry, default attribute) with one game log row `item_created` per stored item. An item whose cell is occupied is not stored (D02 §8, "Duplicate Inven Cell ... (Skipped)"); the result `{:ok, occupied}` lists these and the WorldManager writes one `warning` line per item. A mismatch of `ItemOperation` (a cell taken meanwhile) is `{:error, :database}` with the `error` line `Persistence: the database failed in skip_tutorial: a tutorial item cell is occupied`; any other failure is `{:error, :database}` with a logged line, and the transaction rolls back. Flow: [`flows/enter-world.md`](flows/enter-world.md).
+
+## Drop, put-back and destroy
+
+`drop_item/3` takes the owner (world, account, character), the stored form of the instance (`Zone.Items.stored/1`) and the map of the player. It is one transaction of one `Persistence.ItemOperation` statement: `{:delete, expected}` guarded by key, owner, box, slot and lot, then the game log row `item_dropped` (`map`, `item_key`, `item_id`, `count` the lot, `details` `{"box": b, "slot": s}`). A row that differs (no row affected) is `{:error, :mismatch}` and changes nothing; a failure is `{:error, :database}` with a logged line. The row is gone: the item lies on the ground of the map instance, which holds no database state ([`flows/ground-items.md`](flows/ground-items.md)).
+
+`return_dropped_item/3` puts the row back when the map instance refused the ground item: one `{:create, new}` under the same key with every column of the instance (item, lot, upgrade, end time, attributes, box, slot), then the game log row `item_drop_returned` with the same fields. An occupied cell or a taken key is `{:error, :mismatch}`.
+
+`destroy_item/3` is the statement of `drop_item/3` with the game log row `item_destroyed`. Flow: [`flows/ground-items.md`](flows/ground-items.md).
 
 ## Delete
 

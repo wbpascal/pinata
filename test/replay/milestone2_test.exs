@@ -41,11 +41,6 @@ defmodule Replay.Milestone2Test.Unbuilt.CharUseitemMinimonUseBroadCmd do
   def opcode, do: 0x112C
 end
 
-defmodule Replay.Milestone2Test.Unbuilt.BriefinfoDropeditemCmd do
-  @spec opcode() :: 0..0xFFFF
-  def opcode, do: 0x1C0A
-end
-
 defmodule Replay.Milestone2Test.Unbuilt.BatTargetinfoCmd do
   @spec opcode() :: 0..0xFFFF
   def opcode, do: 0x2402
@@ -501,7 +496,7 @@ defmodule Replay.Milestone2Test do
     {:payload, [10_724], P.BriefinfoLogincharacterCmd, :y, 2, @running_inform},
     {:payload, [10_724], P.BriefinfoLogincharacterCmd, :dir, 2, @running_inform},
     {:payload, [1130], P.BriefinfoLogincharacterCmd, :y, 2, @running_inform},
-    {:absent, U.BriefinfoDropeditemCmd, 3, "the item the mob drops (items)"},
+    {:absent, P.BriefinfoDropeditemCmd, 3, "the item the mob drops (items)"},
     {:absent, [1153], 3, "0x1805 of the dropped item 10500 when it vanishes (items)"},
     {:absent, [1057, 1058], 4, "0x1805 of the killed mob 5375 (combat)"},
     {:absent, [898, 913, 930, 955, 966, 973, 995, 1020, 992, 1017, 1043], 4, @combat},

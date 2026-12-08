@@ -49,4 +49,14 @@ defmodule Zone.PlacementTest do
     Random.seed(1)
     assert Zone.Placement.place(b, {200, 200}) == first
   end
+
+  test "place/4: a point the predicate refuses gives a point of ring 1" do
+    b = map(fn _, _ -> false end)
+    assert {:ok, {x, y}} = Zone.Placement.place(b, {200, 200}, 25, &(&1 != {200, 200}))
+    assert {x - 200, y - 200} in @ring1
+  end
+
+  test "place/4: a predicate that refuses every point is :error" do
+    assert Zone.Placement.place(map(fn _, _ -> false end), {200, 200}, 25, fn _ -> false end) == :error
+  end
 end

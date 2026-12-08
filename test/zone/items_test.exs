@@ -148,4 +148,29 @@ defmodule Zone.ItemsTest do
 
     assert [%{items: <<_size, 0x00, 0x24, 1250::little-16, ^bytes::binary>>}] = Items.box_packets(items)
   end
+
+  test "belong/1: the row of bt_inx, row 0 for an unbound instance of a put_on_belonged row" do
+    belong = fn item_id, fields ->
+      {:ok, i} = items([row(9, 0, item_id, fields)]) |> Items.fetch(9, 0)
+      {:ok, b} = Items.belong(i)
+      {b.bt_inx, b.no_drop, b.no_delete}
+    end
+
+    assert belong.(0, %{}) == {0, 0, 0}
+    assert belong.(2530, %{lot: 3}) == {5, 1, 0}
+    assert belong.(3487, %{}) == {7, 1, 1}
+    assert belong.(4040, %{}) == {0, 0, 0}
+    assert {9, _no_drop, _no_delete} = belong.(4040, %{attributes: %{"bound" => true}})
+  end
+
+  test "stored/1 gives the stored form, delete/3 empties the cell" do
+    fields = %{lot: 7, upgrade: 0, expires_at: nil, attributes: %{}}
+    items = items([row(9, 5, 3203, fields), row(9, 6, 3203)])
+    {:ok, i} = Items.fetch(items, 9, 5)
+    assert Items.stored(i) == row(9, 5, 3203, fields)
+    deleted = Items.delete(items, 9, 5)
+    assert {:error, :empty} = Items.fetch(deleted, 9, 5)
+    assert {:ok, _} = Items.fetch(deleted, 9, 6)
+    assert Items.delete(deleted, 9, 5) == deleted
+  end
 end

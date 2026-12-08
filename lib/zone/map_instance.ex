@@ -7,8 +7,9 @@ defmodule Zone.MapInstance do
   The state holds the sight radius (`MapInfo.Sight`; 0 for a map without a row), the NPCs placed from `ShineNPC`
   (`Zone.Npc`, in file order, with their handles) and the shown ones by handle, the grid of every object position
   (`Zone.Grid`, cell size = the sight radius, 1600 when it is 0), the block data (`nil` until the first entry), the
-  regen point of `MapInfo` (`:none` without a row), the players by object handle (`Zone.Player`), the chat rules of the map (`Zone.Chat.rules/1`), the tick count and the
-  tick schedule. A player
+  regen point of `MapInfo` (`:none` without a row), the players by object handle (`Zone.Player`), the ground items by
+  object handle (`ground_items`, `Zone.GroundItem`), the chat rules of the map (`Zone.Chat.rules/1`), the tick count
+  and the tick schedule. A player
   gets the next free handle from 8000 to 9499, counting on from the last one given and wrapping to 8000, so a freed
   handle is not reused before the wrap; 1500 players fill the map. A player enters in mode 0 (receives nothing,
   shown to nobody) and is in mode 1 after `login_complete/2`. The instance monitors the connection of each player
@@ -33,7 +34,7 @@ defmodule Zone.MapInstance do
   its connection like all others, so their order holds.
 
   Delivery: each operation that answers its caller with packets names its mode in its spec. Reply mode
-  (`t:in_reply/0`: `login_complete/2`, `inform/3`, `chat/4`): the caller's packets come in the reply, and the
+  (`t:in_reply/0`: `login_complete/2`, `inform/3`, `chat/4`, `drop/4`): the caller's packets come in the reply, and the
   connection sends them when it handles the reply, ahead of packets pushed earlier that still wait in its mailbox.
   Mailbox mode (`t:in_mailbox/0`: `move/5`, `stop/3`, `action/3`): the caller's packets are pushed to its connection
   before the reply, behind every packet pushed earlier, so their order with the packets of ticks holds. Both modes
@@ -68,6 +69,18 @@ defmodule Zone.MapInstance do
   appears of what it sees only now, the GM's appear to the players that see it under the new number). After `:show`
   nothing announces the GM. `relocate/3` and every entry reset both.
   `free_spot/1` draws a free point of the map for `&linkto` without argument.
+
+  Ground items (`Zone.GroundItem`, flow: `docs/technical/flows/ground-items.md`): `drop/4` puts an item instance of a
+  player in mode 1 (mover stepped to now) on the ground. The item gets the next free handle from 10500 to 13499,
+  counting on from the last one given and wrapping to 10500 (`{:error, :pool_full}` when all 3000 are in use), and a
+  spot of `Zone.Placement` around the player's position with spacing 25, refusing a point within 25 units of another
+  ground item of any dimension (`{:error, :no_spot}`). Its `0x1C0A` goes to every viewer (`Zone.Sight.viewers/2`)
+  with the bit of each; the dropper's own comes in the reply. Each tick, after the movers and with the same time,
+  walks the ground items in ascending handle order: when the pick-up right ends (`right_until`) the right becomes
+  `:all` and `0x1C0A` goes out again to every viewer; at `vanish_at` `0x1805` goes to every viewer and the item is
+  removed. An overdue item is handled on the first tick after a player enters (the map ticks only with players).
+  Ground items stay when their dropper leaves, die with the map instance and are not handed over; nothing about them
+  is written anywhere.
   """
 
   use GenServer
@@ -86,6 +99,7 @@ defmodule Zone.MapInstance do
   alias Proto.Packets.BatAbstateresetCmd
   alias Proto.Packets.MapLogoutCmd
   alias Proto.Packets.MiscChatBlockSpamerBlocktimeCmd
+  alias Zone.GroundItem
   alias Zone.Mover
 
   require Logger
@@ -96,6 +110,11 @@ defmodule Zone.MapInstance do
   # player handles, docs/knowledge/Z01.md §3
   @first_handle 8000
   @last_handle 9499
+  # ground item handles, the original's pool of 3000 per zone (Z05 §3)
+  @first_ground_handle 10_500
+  @last_ground_handle 13_499
+  # two ground items keep 25 units apart: so_collesioncheck refuses dist² < 25²
+  @ground_spacing 25
   # a claimed position (from, loc) must lie within 200 units of the server position: dist² < 40 001 (Z02 §2)
   @reach2 40_001
   # the block check probes around a blocked step only when the last good position is farther than 30 units
@@ -287,6 +306,19 @@ defmodule Zone.MapInstance do
   def relocate(pid, handle, {x, y} = point) when is_integer(x) and x >= 0 and is_integer(y) and y >= 0,
     do: call(pid, {:relocate, handle, point})
 
+  @doc """
+  Puts an item instance of the player of the handle (mode 1, mover stepped to now) on the ground as a ground item
+  (`Zone.GroundItem`): the next free ground item handle, a spot around the player, the pick-up right of the dropper
+  for `looting` ms and the vanish after `vanish` ms. The `0x1C0A` goes to every other viewer; the reply carries the
+  dropper's own (empty when the dropper does not see it). A refusal changes nothing: `:not_entered` (no player in
+  mode 1), `:pool_full` (3000 ground items), `:no_spot`.
+  """
+  @spec drop(pid(), 8000..9499, Zone.Items.Instance.t(), GroundItem.times()) ::
+          {:ok, in_reply()} | {:error, :not_entered | :pool_full | :no_spot}
+  def drop(pid, handle, %Zone.Items.Instance{} = instance, %{looting: looting, vanish: vanish} = times)
+      when is_integer(looting) and looting >= 0 and is_integer(vanish) and vanish >= 0,
+      do: call(pid, {:drop, handle, instance, times})
+
   # 5 s as GenServer.call/2; tests shorten it (as :auto_save_ms of Zone.Handler)
   defp call(pid, request), do: GenServer.call(pid, request, Application.get_env(:pinata, :map_call_ms, 5_000))
 
@@ -335,6 +367,8 @@ defmodule Zone.MapInstance do
        chat: Zone.Chat.rules(name),
        players: %{},
        next_handle: @first_handle,
+       ground_items: %{},
+       next_ground_handle: @first_ground_handle,
        ticks: 0,
        tick_ref: nil,
        next_tick: 0
@@ -442,6 +476,29 @@ defmodule Zone.MapInstance do
   def handle_call({:action, handle, action}, _from, state),
     do: movement(state, handle, fn state, player, _now -> act(state, player, action) end)
 
+  def handle_call({:drop, handle, instance, times}, _from, state) do
+    with {:ok, state, player} <- stepped(state, handle),
+         {:ok, item_handle} <- free_ground_handle(state),
+         {:ok, point} <- ground_spot(state, player) do
+      item = GroundItem.new(item_handle, point, player, instance, times, Clock.monotonic_time(:millisecond))
+
+      state = %{
+        state
+        | ground_items: Map.put(state.ground_items, item_handle, item),
+          grid: put_grid(state.grid, item),
+          next_ground_handle: if(item_handle == @last_ground_handle, do: @first_ground_handle, else: item_handle + 1)
+      }
+
+      viewers = Zone.Sight.viewers(view(state), item)
+      deliver(for v <- viewers, v.handle != handle, do: {v, [GroundItem.brief(item, v)]})
+      own = if Enum.any?(viewers, &(&1.handle == handle)), do: [GroundItem.brief(item, player)], else: []
+      {:reply, {:ok, own}, state}
+    else
+      :error -> {:reply, {:error, :not_entered}, state}
+      {:error, reason} -> {:reply, {:error, reason}, state}
+    end
+  end
+
   def handle_call(:free_spot, _from, state), do: {:reply, free_spot(state.block_data, 100), state}
 
   def handle_call({:set_layer, handle, dimension, sub_layer}, _from, state) do
@@ -513,7 +570,8 @@ defmodule Zone.MapInstance do
             {state, acc ++ deliveries}
         end
 
-      deliver(deliveries)
+      {state, item_deliveries} = ground_tick(state, now)
+      deliver(deliveries ++ item_deliveries)
       {{:noreply, %{state | ticks: state.ticks + 1, next_tick: next}}, metadata}
     end)
   end
@@ -800,7 +858,14 @@ defmodule Zone.MapInstance do
   defp others(:shout, state, player),
     do: for({h, %Zone.Player{mode: 1} = p} <- state.players, h != player.handle, do: p)
 
-  defp view(state), do: %{radius: state.radius, grid: state.grid, npcs: state.npc_index, players: state.players}
+  defp view(state),
+    do: %{
+      radius: state.radius,
+      grid: state.grid,
+      npcs: state.npc_index,
+      players: state.players,
+      items: state.ground_items
+    }
 
   defp deliver(deliveries) do
     _ =
@@ -814,19 +879,68 @@ defmodule Zone.MapInstance do
   defp put_grid(grid, %{handle: handle, x: x, y: y}), do: Zone.Grid.put(grid, handle, {x, y})
 
   defp next_free(state) do
-    with {:ok, handle} <- free_handle(state),
+    with {:ok, handle} <- free_handle(state.players, state.next_handle, @first_handle..@last_handle, :full),
          do: {:ok, handle, if(handle == @last_handle, do: @first_handle, else: handle + 1)}
   end
 
-  # The next free handle from next_handle on, wrapping from 9499 to 8000.
-  defp free_handle(state) do
-    count = @last_handle - @first_handle + 1
+  defp free_ground_handle(state),
+    do: free_handle(state.ground_items, state.next_ground_handle, @first_ground_handle..@last_ground_handle, :pool_full)
 
-    Enum.find_value(0..(count - 1), {:error, :full}, fn i ->
-      handle = @first_handle + rem(state.next_handle - @first_handle + i, count)
-      if not Map.has_key?(state.players, handle), do: {:ok, handle}
+  # The next handle of the range that is not a key of `taken`, from `next` on, wrapping to the first.
+  defp free_handle(taken, next, first..last//1, full) do
+    count = last - first + 1
+
+    Enum.find_value(0..(count - 1), {:error, full}, fn i ->
+      handle = first + rem(next - first + i, count)
+      if not Map.has_key?(taken, handle), do: {:ok, handle}
     end)
   end
+
+  # the spot of a ground item: the spiral around the dropper, no other ground item within the spacing (any dimension)
+  defp ground_spot(state, %Zone.Player{x: x, y: y}) do
+    free? = fn point ->
+      state.grid
+      |> Zone.Grid.query(point, @ground_spacing, 0)
+      |> Enum.all?(&(not Map.has_key?(state.ground_items, &1)))
+    end
+
+    case Zone.Placement.place(state.block_data, {x, y}, @ground_spacing, free?) do
+      {:ok, point} -> {:ok, point}
+      :error -> {:error, :no_spot}
+    end
+  end
+
+  # the right and the vanish of every ground item, in ascending handle order
+  defp ground_tick(state, now) do
+    for {handle, _item} <- Enum.sort(state.ground_items), reduce: {state, []} do
+      {state, acc} ->
+        {state, right} = right_ends(state, state.ground_items[handle], now)
+        {state, vanished} = vanish(state, state.ground_items[handle], now)
+        {state, acc ++ right ++ vanished}
+    end
+  end
+
+  defp right_ends(state, %GroundItem{right: {:character, _id}, right_until: until} = item, now) when now >= until do
+    item = %{item | right: :all}
+    state = %{state | ground_items: Map.put(state.ground_items, item.handle, item)}
+    {state, for(v <- Zone.Sight.viewers(view(state), item), do: {v, [GroundItem.brief(item, v)]})}
+  end
+
+  defp right_ends(state, %GroundItem{}, _now), do: {state, []}
+
+  defp vanish(state, %GroundItem{vanish_at: at} = item, now) when now >= at do
+    gone = for v <- Zone.Sight.viewers(view(state), item), do: {v, [%MapLogoutCmd{handle: item.handle}]}
+
+    state = %{
+      state
+      | ground_items: Map.delete(state.ground_items, item.handle),
+        grid: Zone.Grid.delete(state.grid, item.handle, {item.x, item.y})
+    }
+
+    {state, gone}
+  end
+
+  defp vanish(state, %GroundItem{}, _now), do: {state, []}
 
   # shortcut: rejection sampling, not the quadtree of bd_FindEmptyCoord FUN_00438960 (Z09 §9.4); build the tree when
   # mob spawns need the same spots
