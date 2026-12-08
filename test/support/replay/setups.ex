@@ -6,7 +6,8 @@ defmodule Replay.Setups do
   dumps. Every function creates the account `admin` (the client sends the MD5 text of the password) and the
   characters its capture starts with.
 
-  Item instances and cen go through `Factory` (`Factory.item_instance/1`), from the `0x1047` of a login burst
+  Item instances and cen go through `Factory` (`Factory.item_instance/2` with `TestClock`, the clock of every replay,
+  so that a stored end time does not depend on the time zone of the host), from the `0x1047` of a login burst
   (`Replay.Items.from_burst/3`, read from the transcript at run time) or from a database snapshot of the
   reconstruction written out here (`Replay.Items.with_attrs/2`). The exception of ADR 0008, "Starting state": a
   setup may seed the outcome of something that precedes every compared item packet (`&levelup`, `&fullpoint`, the
@@ -77,58 +78,74 @@ defmodule Replay.Setups do
 
   @doc """
   Setup of `re-data/captures/26_11_15_idle_in_world.md`. The account `admin` and the character `Test1235` with the
-  stored values the capture's 0x1038 shows (experience, position, HP, SP, money, stones).
+  stored values the capture's 0x1038 shows (experience, position, HP, SP, money, stones) and the items of the
+  `0x1047` of its login burst (`zone#1`).
   """
   @spec idle_in_world() :: :ok
   def idle_in_world do
-    accounts()
-    |> test1235(%{
-      kq_x: 6477,
-      kq_y: 9844,
-      kq_date: ~U[2026-11-13 11:57:15Z],
-      exp: 10,
-      login_x: 6477,
-      login_y: 9844,
-      hp: 3043,
-      sp: 2851,
-      money: 99_999_634_524,
-      hp_stones: 386,
-      sp_stones: 364
-    })
+    t = transcript("26_11_15_idle_in_world")
+
+    :ok =
+      accounts()
+      |> test1235(
+        %{
+          kq_x: 6477,
+          kq_y: 9844,
+          kq_date: ~U[2026-11-13 11:57:15Z],
+          exp: 10,
+          login_x: 6477,
+          login_y: 9844,
+          hp: 3043,
+          sp: 2851,
+          money: 99_999_634_524,
+          hp_stones: 386,
+          sp_stones: 364
+        },
+        []
+      )
+
+    seed(burst(t, "zone#1", 2))
   end
 
   @doc """
   Setup of `re-data/captures/26_11_15_walk-run-portals.md`. The account `admin` and the character `Test1235` with the
   stored values the capture's 0x0C14 and 0x1038 show (Kingdom Quest place and date, experience, position, HP, SP,
-  money, stones) and the one equipped item of its 0x1047 and 0x1C05 (1250).
+  money, stones) and the items of the `0x1047` of its first login burst (`zone#1`; the one equipped weapon 1250).
   """
   @spec walk_run_portals() :: :ok
   def walk_run_portals do
-    accounts()
-    |> test1235(
-      %{
-        kq_x: 5926,
-        kq_y: 8346,
-        kq_date: ~U[2026-11-15 09:14:46Z],
-        exp: 10,
-        login_x: 5926,
-        login_y: 8346,
-        hp: 3033,
-        sp: 2841,
-        money: 99_999_634_524,
-        hp_stones: 386,
-        sp_stones: 364
-      },
-      [{10, 1250}]
-    )
+    t = transcript("26_11_15_walk-run-portals")
+
+    :ok =
+      accounts()
+      |> test1235(
+        %{
+          kq_x: 5926,
+          kq_y: 8346,
+          kq_date: ~U[2026-11-15 09:14:46Z],
+          exp: 10,
+          login_x: 5926,
+          login_y: 8346,
+          hp: 3033,
+          sp: 2841,
+          money: 99_999_634_524,
+          hp_stones: 386,
+          sp_stones: 364
+        },
+        []
+      )
+
+    seed(burst(t, "zone#1", 2))
   end
 
   @doc """
   Setup of `re-data/captures/26_11_16_38_session-loss-kicks-char-select.md`. The account `admin` and the three
-  characters its first 0x0C14 lists; `Test1235` with the stored values its first 0x1038 shows.
+  characters its first 0x0C14 lists; `Test1235` with the stored values its first 0x1038 shows and the items of the
+  `0x1047` of its first login burst (`zone#1`).
   """
   @spec session_loss_kicks_char_select() :: :ok
   def session_loss_kicks_char_select do
+    t = transcript("26_11_16_38_session-loss-kicks-char-select")
     account_id = accounts()
 
     :ok =
@@ -147,8 +164,10 @@ defmodule Replay.Setups do
           hp_stones: 386,
           sp_stones: 364
         },
-        [{10, 1250}]
+        []
       )
+
+    :ok = seed(burst(t, "zone#1", 2))
 
     :ok = test2(account_id, %{level: 33, kq_x: 5758, kq_y: 8789, kq_date: ~U[2026-11-15 18:51:23Z]})
 
@@ -171,10 +190,12 @@ defmodule Replay.Setups do
   @doc """
   Setup of `re-data/captures/26_11_21_45_walk-sit-emote-stop-shout-whisper-cast-abort.md`. The account `admin` with
   the four characters its 0x0C14 lists (`X45A` in slot 3) and the account `testaccountB` with its two (`X45B` in
-  slot 1); `X45A` and `X45B` with the stored values their 0x1038 shows (level, experience, position, HP, SP, stones).
+  slot 1); `X45A` and `X45B` with the stored values their 0x1038 shows (level, experience, position, HP, SP, stones)
+  and the items of the `0x1047` of their login bursts (`zone#1` for `X45A`, `zone#2` for `X45B`).
   """
   @spec walk_sit_emote() :: :ok
   def walk_sit_emote do
+    t = transcript("26_11_21_45_walk-sit-emote-stop-shout-whisper-cast-abort")
     account_id = accounts()
 
     :ok =
@@ -263,17 +284,19 @@ defmodule Replay.Setups do
         kq_date: ~U[2026-11-21 17:22:02Z]
       })
 
-    :ok
+    seed(burst(t, "zone#1", 15) ++ burst(t, "zone#2", 16))
   end
 
   @doc """
   Setup of `re-data/captures/26_11_15_14_second-client-in-sight.md`. The account `admin` with the three characters
   its 0x0C14 lists, `Test1235` with the stored values its first 0x1038 shows (experience, position, HP, SP, money,
-  stones) and its one equipped item, and the account `testaccountB` without a character: B creates `X14B` in the
-  capture (0x1401). The capture gave it character number 8; the highest id here is 7, so the next one is 8.
+  stones) and the items of the `0x1047` of its login burst (`zone#1`), and the account `testaccountB` without a
+  character: B creates `X14B` in the capture (0x1401). The capture gave it character number 8; the highest id here is
+  7, so the next one is 8. Its weapon 1750 comes from the tutorial skip in the capture.
   """
   @spec second_client_in_sight() :: :ok
   def second_client_in_sight do
+    t = transcript("26_11_15_14_second-client-in-sight")
     account_id = accounts()
 
     :ok =
@@ -292,8 +315,10 @@ defmodule Replay.Setups do
           hp_stones: 386,
           sp_stones: 364
         },
-        [{10, 1250}]
+        []
       )
+
+    :ok = seed(burst(t, "zone#1", 2))
 
     :ok = test2(account_id, %{level: 8, kq_x: 6652, kq_y: 8601, kq_date: ~U[2026-11-15 11:06:59Z]})
 
@@ -614,7 +639,7 @@ defmodule Replay.Setups do
   defp burst(transcript, conn, character_id), do: Replay.Items.from_burst(transcript, conn, {:character, character_id})
 
   defp seed(seeds) do
-    Enum.each(seeds, &Factory.item_instance/1)
+    Enum.each(seeds, &Factory.item_instance(&1, TestClock))
     :ok
   end
 

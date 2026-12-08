@@ -14,11 +14,6 @@ defmodule Replay.Milestone2Test.Unbuilt.CharClientAutoPickAck do
   def opcode, do: 0x10BD
 end
 
-defmodule Replay.Milestone2Test.Unbuilt.ItemEquipchangeCmd do
-  @spec opcode() :: 0..0xFFFF
-  def opcode, do: 0x3002
-end
-
 defmodule Replay.Milestone2Test.Unbuilt.KqListUpdateAck do
   @spec opcode() :: 0..0xFFFF
   def opcode, do: 0x581F
@@ -127,7 +122,7 @@ defmodule Replay.Milestone2Test do
     Replay.assert_replay(transcript,
       stop: stop,
       endpoints: Replay.Topology.endpoints(),
-      deferrals: (opts[:deferrals] || []) ++ from_notices(transcript) ++ admin_levels(transcript),
+      deferrals: (opts[:deferrals] || []) ++ from_notices(transcript) ++ box_12(transcript) ++ admin_levels(transcript),
       close_after: opts[:close_after] || [],
       drop_after: opts[:drop_after] || [],
       late_ms: opts[:late_ms] || 0,
@@ -148,6 +143,16 @@ defmodule Replay.Milestone2Test do
           do: i
 
     if indices == [], do: [], else: [{:payload, indices, P.ActNoticeCmd, :all, 2, @from}]
+  end
+
+  @box_12 "box 12 of 0x1047: the mini-house items (the mushroom house 31000, furniture) are not loaded; the rebuild sends no box 12, as the original for an empty box (mini-house)"
+
+  # the 0x1047 of box 12 (the mini-house items)
+  defp box_12(transcript) do
+    indices =
+      for %{dir: :server, opcode: 0x1047, payload: <<_count, 12, _::binary>>, index: i} <- transcript.packets, do: i
+
+    if indices == [], do: [], else: [{:absent, indices, 11, @box_12}]
   end
 
   @admin_race "order race of the original: &adminlevel sent right after 0x1803 is answered inside the 0x1803 burst; the rebuild answers after it (test/gm_command_test.exs)"
@@ -178,7 +183,6 @@ defmodule Replay.Milestone2Test do
     {:payload, P.QuestResetTimeClientCmd, :all, 5, "the quest reset times (quests); the rebuild sends 0"},
     {:payload, P.CharClientSkillCmd, :all, 4, "the skills of the captured character (skills)"},
     {:payload, P.CharClientPassiveCmd, :all, 4, "the passive skills of the captured character (passives)"},
-    {:payload, P.CharClientItemCmd, :all, 3, "the items of the captured character (items)"},
     {:payload, P.CharClientChartitleCmd, :all, 6, "the titles of the captured character (titles)"},
     {:payload, P.CharClientChargedbuffCmd, :all, 9, "the charged buff of the captured character (charged buffs)"},
     {:payload, P.MapLoginAck, :param, 4,
@@ -231,7 +235,7 @@ defmodule Replay.Milestone2Test do
                     [
                       {:unsent, 44, [46], 2, @prison_race},
                       {:unsent, 52, [127, 128, 129, 130], 10, @kq_race},
-                      {:absent, U.ItemEquipchangeCmd, 3, "the expiry of the pick-up mini-mon (items)"},
+                      {:absent, P.ItemEquipchangeCmd, 3, "the expiry of the pick-up mini-mon (items)"},
                       {:absent, [167, 168], 9,
                        "HP and SP after the expiry of the pick-up mini-mon (charged items); the built 0x240E and 0x240F stay"},
                       {:absent, [146, 161, 162, 166], 4,
@@ -362,12 +366,10 @@ defmodule Replay.Milestone2Test do
                                  "B's entry lists of NPCs and monsters: the original's first list holds a monster, so its border differs, and the :mobs deferral cannot join the two lists across the 0x1C07 between them (mobs)"},
                                 {:payload, [222], P.ChargedBoothslotsizeCmd, :size, 6,
                                  "the booth slot count of X45B (booth size); the placeholder sends 5"},
-                                {:extra, P.CharClientItemCmd, 3,
-                                 "the placeholder sends an empty 0x1047 for each of the boxes 9, 8, 12 and 15; the original leaves out an empty box other than 15 (A has no worn item, B none and no box 12 item), which needs the loaded boxes (items)"},
                                 {:absent, [879], 4,
                                  "0x1C0E of object 14204: no packet of the capture introduces this handle, it is not a player and not an NPC of the rebuild (objects)"},
-                                {:absent, [243, 280, 282], 3,
-                                 "the 0x3001 item cell changes at the entry and at 42.9 s (items)"},
+                                {:absent, [243, 280, 282], 11,
+                                 "the 0x3001 of the mushroom house 31000 in box 12: the original creates it at B's first map login (243) and sets the end time of both houses at 42.9 s (280, 282) (mini-house)"},
                                 {:absent, [279], 9, "the 0x9010 at 42.9 s with the item changes (charged items)"},
                                 {:unsent, 357, [358, 359], 4,
                                  "B's &fullpoint and its 0x240E / 0x240F (GM commands, stats)"},
@@ -449,7 +451,8 @@ defmodule Replay.Milestone2Test do
   # out of sight and the whisper to an unknown name. Deferred: B's GM setup at 104 to 152 s (items, stats, skills),
   # the bow in B's later appear (items), abstates, the regular 0x1035, the mob chat. late_ms: 200 as in
   # walk-run-portals (the tick-driven 0x1C0E / 0x1C06 of B's runs at 305.6 s and 385.0 s).
-  # The 0x1047 placeholders of the empty boxes the original leaves out are dropped (:extra). The `from` of the move
+  # The items of A and B are seeded from their login bursts; the box 12 0x1047 and the 0x3001 of the mushroom house
+  # (243, 280, 282) are deferred to milestone 11 (mini-house). The `from` of the move
   # relays and the stop position are masked: the server takes the mover's position at the instant it handles the
   # request, which the capture bounds only by the relay's delay; for each of the 108 relayed requests before 471 s
   # a delay inside that bound gives the captured position (simulation of Zone.Mover over the transcript).
@@ -524,8 +527,6 @@ defmodule Replay.Milestone2Test do
     {:absent, U.BatSomeoneskillbashHitObjStartCmd, 4, @combat},
     {:absent, U.BatSkillbashHitDamageCmd, 4, @combat},
     {:absent, U.BatSkillbashHitBlastCmd, 4, @combat},
-    {:payload, P.BriefinfoLogincharacterCmd, :equip, 3,
-     "Equ_LeftHand: B's starting weapon, which the rebuild does not equip on the new character (items)"},
     {:payload, [383], P.BriefinfoLogincharacterCmd, :x, 2, @tick_position},
     {:payload, [383], P.BriefinfoLogincharacterCmd, :y, 2, @tick_position},
     {:payload, P.BriefinfoLogincharacterCmd, :title_type, 6, "the current title of Test1235 (titles)"},
@@ -538,14 +539,11 @@ defmodule Replay.Milestone2Test do
     {:payload, [273], P.ChargedBoothslotsizeCmd, :size, 6,
      "the booth slot count of the new character X14B (booth size); the placeholder sends 5"},
     {:absent, [307], 9, "the 0x9010 at 114.8 s with the item change (charged items)"},
-    {:absent, [297, 310], 3, "the 0x3001 item cell changes of the new character (items)"},
+    {:absent, [297, 310], 11,
+     "the 0x3001 of the mushroom house 31000 in box 12: the original creates it at the first map login of the new character and sets its end time later (mini-house)"},
     {:unsent, 299, [300], 5,
      "0x200A on a QuestNpc: the capture answers the quest dialog 0x4401 (quests), the rebuild 0x201C"},
-    {:absent, [265], 3,
-     "B's starting weapon (1750) the original shows at the first map login of the new character; its 0x1406 lists no worn item (items)"},
     {:unsent, 214, [216], 2, @prison_race},
-    {:extra, P.CharClientItemCmd, 3,
-     "the placeholder sends an empty 0x1047 for each of the boxes 9, 8, 12 and 15; the original leaves out an empty box other than 15, which needs the loaded boxes (items)"},
     {:absent,
      [139, 142, 143, 304, 305, 306, 308, 309, 462, 463, 464, 465, 639, 640, 641, 642, 711, 712, 713, 714] ++
        [956, 957, 958, 959, 1088, 1111, 1135, 1136, 1137, 1138, 8861, 8862, 8863, 8864, 10_864] ++
@@ -673,8 +671,10 @@ defmodule Replay.Milestone2Test do
   # where B saw A before), &linkto (0x1809 to a free cell of RouN: TestRandomSpot gives the captured x 4975, y 5825)
   # and the map entry after it. B's &adminlevel (level 0) is played and answers nothing. Deferred: the combat of step
   # 5 (milestone 4), the P02-B27 storm between &dimension 1 and &dimension 0 (computed_deferrals/1), the packets of
-  # our dimension exchange the capture does not have (@dimension_deferrals, issue 154), abstates, monsters, items,
-  # the regular 0x1035. late_ms: 200 as in walk-run-portals.
+  # our dimension exchange the capture does not have (@dimension_deferrals, issue 154), abstates, monsters, the
+  # dropped item, the box 12 0x1047 and the 0x3001 of the mushroom house (milestone 11), the regular 0x1035. B's
+  # weapon 1750 comes from the rebuild's tutorial skip (D02 §8).
+  # late_ms: 200 as in walk-run-portals.
   test "26_11_15_14_second-client-in-sight" do
     name = "26_11_15_14_second-client-in-sight"
     transcript = "transcripts/#{name}.txt" |> Path.expand(__DIR__) |> Replay.Transcript.read!()

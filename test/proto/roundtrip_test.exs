@@ -95,6 +95,12 @@ defmodule Proto.RoundtripTest.Fixtures.TwoRecords do
   field :links, {:records, :count, 3}
 end
 
+defmodule Proto.RoundtripTest.Fixtures.Rest do
+  use Proto.Packet
+  field :count, :u8
+  field :items, :rest
+end
+
 defmodule Proto.RoundtripTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
@@ -196,8 +202,20 @@ defmodule Proto.RoundtripTest do
     assert F.TwoRecords.decode(<<2, 2, "hi", "abcdefg">>) == {:error, :bad_size}
   end
 
+  test "the rest of the payload" do
+    p = %F.Rest{count: 2, items: "abcdef"}
+    bytes = <<2, "abcdef">>
+    assert F.Rest.encode(p) == bytes
+    assert F.Rest.decode(bytes) == {:ok, p}
+    assert F.Rest.decode(<<0>>) == {:ok, %F.Rest{count: 0, items: ""}}
+    assert F.Rest.decode(<<>>) == {:error, :bad_size}
+    assert F.Rest.__packet__().fields == [count: "u8", items: "bytes[rest]"]
+    assert F.Rest.__packet__().size == :variable
+  end
+
   property "decode of random binaries never raises" do
-    check all mod <- StreamData.member_of([F.World, F.Avatar, F.Wide, F.Linked, F.TwoRecords | Map.values(@modules)]),
+    check all mod <-
+                StreamData.member_of([F.World, F.Avatar, F.Wide, F.Linked, F.TwoRecords, F.Rest | Map.values(@modules)]),
               bin <- StreamData.binary() do
       result = mod.decode(bin)
       assert match?({:ok, %^mod{}}, result) or result == {:error, :bad_size}

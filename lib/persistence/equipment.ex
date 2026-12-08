@@ -1,8 +1,8 @@
 defmodule Persistence.Equipment do
   @moduledoc """
-  The equipment of a character: its equipped items (box 8) keyed by slot (`ItemEquipEnum` number), as
-  `Persistence` hands them to WorldManager and Zone (`list_characters/2`, `load_character/3`,
-  `create_character/1`).
+  The equipment of a character: its equipped items (box 8) keyed by slot (`ItemEquipEnum` number). `Persistence`
+  hands it to WorldManager (`list_characters/2`, `create_character/1`); the Zone builds it from the loaded item
+  instances (`Zone.Items.equipment/1`).
 
   The two reads `item_id/2` and `upgrade/2` give today's values for an empty slot (`0xFFFF` and 0). `look_slots/0`
   is the order of the 20 slots of the equipment look, shared by `AVATAR.equip` (`0x0C14`) and the equip field of

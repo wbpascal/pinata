@@ -90,9 +90,13 @@ defmodule LeaveWorldTest do
       <<0xD7, 0x10, cid::little-32, 0::16>>,
       <<0x3D, 0x10, 0, 3, 0::16, cid::little-32, 0::16>>,
       <<0x3E, 0x10, 0::16>>,
-      <<0x47, 0x10, 0, 9, 1>>,
-      <<0x47, 0x10, 0, 8, 1>>,
-      <<0x47, 0x10, 0, 12, 1>>,
+      # box 8 with the worn weapon 1250 in slot 10 (test/map_entry_test.exs); box 15 empty
+      <<0x47, 0x10>> <>
+        Base.decode16!(
+          "010801450a20e20400000000000000ffff00000000ffff00000000ffff00000000ffff000000000000000000000000" <>
+            "000000000000000000ffffffffffffffffff0000000000000000",
+          case: :lower
+        ),
       <<0x47, 0x10, 0, 15, 1>>,
       <<0x49, 0x10, 0, 0, 0::16, 0::16>>,
       <<0x4A, 0x10, 0::16>>,

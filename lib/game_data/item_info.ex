@@ -1,7 +1,7 @@
 defmodule GameData.ItemInfo do
   @moduledoc """
   Schema of `ItemInfo.shn` (client data table): one row per item (Z27 §6.1). Target of the starting items of
-  `GameData.CharDefaultItem` (D02 §3.3); read by character creation and by the equipment briefs of the Zone.
+  `GameData.CharDefaultItem` (D02 §3.3); read by character creation, the tutorial skip and by the equipment briefs of the Zone.
 
   `class`, `type`, `equip` and `item_func` are the complete enums of the original server (`ItemClassEnum`,
   `ItemTypeEnum`, `ItemEquipEnum`, `ItemFuncEnum`); any other number stops the start. `equip_slot/1` gives the slot

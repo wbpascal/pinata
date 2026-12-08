@@ -118,8 +118,14 @@ defmodule EnterWorldTest do
     assert log =~ "[info] WorldManager: character login refused: map GuildT01 is not running, peer 127.0.0.1:"
   end
 
-  test "tutorial state 0: a skip saves state 2 and enters on the stored map", %{id: id} do
-    Factory.character(id, %{slot: 3, name: "Tut", tutorial_state: 0})
+  # The tutorial weapon of the Factory default class 1 (item 250) and its cell.
+  defp tutorial_weapon do
+    {:ok, {%{equip: equip}, _server}} = GameData.item(250)
+    {8, GameData.ItemInfo.equip_slot(equip), 250, 1}
+  end
+
+  test "tutorial state 0: a skip gives the weapon of the class, saves state 2 and enters on the stored map", %{id: id} do
+    c = Factory.character(id, %{slot: 3, name: "Tut", tutorial_state: 0})
     {client, _handle} = world_login("admin")
     <<slot>> = capture(@tutorial, 0x1001, :client)
     assert slot == 3
@@ -129,6 +135,27 @@ defmodule EnterWorldTest do
     client = client |> recv!(ack_1003()) |> TestClient.option_pushes!()
     assert {[avatar], _client} = list(client)
     assert {avatar.tutorial_state, avatar.loginmap} == {2, "RouN"}
+
+    {8, slot, 250, 1} = weapon = tutorial_weapon()
+    assert Factory.item_instances({:character, c.id}) == [weapon]
+    assert Enum.at(avatar.equip, Enum.find_index(Persistence.Equipment.look_slots(), &(&1 == slot))) == 250
+  end
+
+  test "a skip whose weapon cell is occupied still enters, gives no second item and writes one line", %{id: id} do
+    c = Factory.character(id, %{slot: 3, name: "Tut", tutorial_state: 0})
+    {8, slot, 250, 1} = tutorial_weapon()
+    Factory.item(c.id, slot, 1250)
+    {client, _handle} = world_login("admin")
+    {<<0x10, 0x11, 0>>, client} = char_login(client, 3)
+
+    log = TestLog.capture(fn -> client |> send!(<<0x11, 0x11, 1>>) |> recv!(ack_1003()) end)
+
+    assert Factory.item_instances({:character, c.id}) == [{8, slot, 1250, 1}]
+
+    line =
+      ~r/\[warning\] WorldManager: tutorial skip: character #{c.id}: item 250 not given, box 8 slot #{slot} is occupied, peer /
+
+    assert [_] = Regex.scan(line, log)
   end
 
   test "tutorial state 0: \"yes\" answers 0x145, keeps the state and asks again", %{id: id} do
@@ -283,6 +310,19 @@ defmodule EnterWorldTest do
 
       assert {^state, [{:log, :warning, "tutorial skip failed, database failure"}, {:send, ^fail}]} =
                WorldManager.Handler.handle_info(state, {:tutorial_skipped, %{}, {:error, :database}})
+
+      unusable = %CharLoginfailAck{error: 0x31E9}
+
+      assert {^state, [{:log, :warning, _line}, {:send, ^unusable}]} =
+               WorldManager.Handler.handle_info(
+                 state,
+                 {:tutorial_skipped, %{id: 7, class: 1}, {:error, :unusable_item}}
+               )
+
+      occupied = [%{box: 8, slot: 12, item_id: 250, lot: 1}]
+
+      assert {^state, [{:log, :warning, _line}, {:perform, {:find_zone, 0, %{id: 7}}}]} =
+               WorldManager.Handler.handle_info(state, {:tutorial_skipped, %{id: 7}, {:ok, occupied}})
     end
 
     test "a kick writes its line before it sends 0x0C18" do
@@ -357,6 +397,67 @@ defmodule EnterWorldTest do
 
       assert {_, [{:perform, {:login_complete, _, _, false}}]} =
                Zone.Handler.handle_packet(loading, %Proto.Packets.MapLogincompleteCmd{})
+    end
+
+    defp entered_player do
+      character = %{
+        id: 1,
+        slot: 0,
+        name: "X",
+        level: 1,
+        exp: 0,
+        login_map: "RouN",
+        login_x: 100,
+        login_y: 200,
+        hp: 10,
+        sp: 10,
+        hp_stones: 0,
+        sp_stones: 0,
+        race: 0,
+        class: 1,
+        gender: 0,
+        hair: 0,
+        hair_color: 0,
+        face: 0,
+        admin_level: 0
+      }
+
+      %Zone.Player{
+        character: character,
+        world_no: 0,
+        map: "RouN",
+        x: 100,
+        y: 200,
+        walk_speed: 33,
+        run_speed: 127,
+        map_type: 0,
+        equipment: Persistence.Equipment.new([]),
+        address: "127.0.0.1",
+        last_good: {100, 200},
+        handle: 8000
+      }
+    end
+
+    defp entered_items(cells),
+      do: %Zone.Items{owner: %{world_id: 0, account_id: 1, character_id: 1}, cen: 0, cells: cells}
+
+    test "the map login stores the item state and writes the skipped lines before the burst" do
+      state = %Zone.Handler{checksums: [], step: :login}
+      items = entered_items(%{{9, 0} => :unknown, {9, 1} => :invalid, {8, 7} => :invalid})
+
+      assert {%{step: :loading, items: ^items}, effects} =
+               Zone.Handler.handle_info(state, {:entered, {:ok, presence(), entered_player(), items}})
+
+      assert [
+               {:log, :warning, "map login: character 1: 1 item instances of unknown items not sent"},
+               {:log, :warning, "map login: character 1: 2 item instances with unreadable attributes not sent"},
+               {:send, %Proto.Packets.CharClientBaseCmd{}} | _
+             ] = effects
+
+      assert {_, [{:send, _} | _] = sends} =
+               Zone.Handler.handle_info(state, {:entered, {:ok, presence(), entered_player(), entered_items(%{})}})
+
+      assert Enum.all?(sends, &match?({:send, _}, &1))
     end
 
     test "a dead map instance closes with one line whatever was asked" do

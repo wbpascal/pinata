@@ -41,7 +41,7 @@ The same record is sent in `0x1406` after a creation, with two differences: see 
 | `delinfo` | zero (deleted characters are never listed) |
 | `gender`, `chrclass`, `race` | `gender`, `class`, `race` |
 | `hairtype`, `haircolor`, `faceshape` | `hair`, `hair_color`, `face` |
-| `equip` | 20 `u16`, `0xFFFF` for an empty slot; table below |
+| `equip` | 20 `u16`, `0xFFFF` for an empty slot and for a worn item without game data row (its upgrade is 0); table below |
 | `upgrade_*` | low 4 bits of `upgrade` of slots 10 (left hand), 12 (right hand), 7 (body), 19 (leg), 21 (shoes); 0 when empty; `upgrade_unused` 0xF |
 | `kq_handle` | constant `0xFFFFFFFF` |
 | `kq_map_name`, `kq_x`, `kq_y` | `kq_map`, `kq_x`, `kq_y` |
@@ -56,6 +56,14 @@ Equipment slot (`item_instances.slot`, box 8) to index in `equip`:
 | Slot | 1 | 24 | 12 | 7 | 10 | 19 | 21 | 22 | 20 | 8 | 27 | 28 | 26 | 11 | 13 | 9 | 17 | 18 | 25 | 29 |
 
 Items in any other slot are not sent.
+
+## Log lines
+
+| Level | Part | Line |
+|---|---|---|
+| `warning` | WorldManager | `character list: character <id>: worn item <item_id> in slot <slot> has no game data row, not shown`, one per left-out worn item of the 20 look slots and per sent `0x0C14` |
+
+The line is written before the list is sent.
 
 ## Session handle
 
@@ -74,3 +82,4 @@ Items in any other slot are not sent.
 - `nKQHandle` is the constant `0xFFFFFFFF`.
 - The list is ordered by slot.
 - The handle is a counter.
+- A worn item whose ID has no game data row (`GameData.item/1` is `:error`) is left out of `equip` (`0xFFFF`, upgrade 0) and logged. The original copies the stored ID of every equipped row into the AVATAR without a lookup (`GetAvatarInfo`, D02 §3.2), and the Zone look copies it too (`so_briefequipset`, Z12 §6.9); but the owner's own `0x1047` stops at an ID missing from `ItemInfo` (Z12 §6.7), so the original cannot deliver such an item to its owner. No capture has an item without `ItemInfo` row (`test/replay/items_test.exs`), so none shows what the client does with such an ID. The client's `ItemInfo.shn` is the same table as the server's, so an ID without a server row has no client row either. The list therefore agrees with the Zone rule of issue 185 (`Zone.Items`: an unknown item is not sent and is in no look).

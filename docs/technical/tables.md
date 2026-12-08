@@ -48,7 +48,7 @@ Source: `shn/MapInfo.shn` (SHN file). Module: `GameData.MapInfo`. Key: `map_name
 ## ItemInfo
 
 Schema of `ItemInfo.shn` (client data table): one row per item (Z27 §6.1). Target of the starting items of
-`GameData.CharDefaultItem` (D02 §3.3); read by character creation and by the equipment briefs of the Zone.
+`GameData.CharDefaultItem` (D02 §3.3); read by character creation, the tutorial skip and by the equipment briefs of the Zone.
 
 `class`, `type`, `equip` and `item_func` are the complete enums of the original server (`ItemClassEnum`,
 `ItemTypeEnum`, `ItemEquipEnum`, `ItemFuncEnum`); any other number stops the start. `equip_slot/1` gives the slot
@@ -266,6 +266,19 @@ Source: `tables/DefaultCharacterData/SHORTCUT.csv` (CSV file). Module: `GameData
 | `slot_no` | `SlotNo` | integer |  |
 | `code_no` | `CodeNo` | integer |  |
 | `value` | `Value` | integer |  |
+
+## TutorialDefaultItem
+
+Schema of the `DEFAULT_ITEM` rows of `TutorialCharacterData.txt` (server data table). Read by the tutorial skip
+(D02 §8).
+
+Source: `tables/TutorialCharacterData/DEFAULT_ITEM.csv` (CSV file). Module: `GameData.TutorialDefaultItem`. Key: the row number. Indexes: `class`.
+
+| Field | Column | Type | Reference |
+|---|---|---|---|
+| `class` | `Class` | integer |  |
+| `item_id` | `ItemID` | integer | `ItemInfo` (key) |
+| `lot` | `Lot` | integer |  |
 
 ## FieldList
 

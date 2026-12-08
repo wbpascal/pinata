@@ -13,7 +13,6 @@ defmodule Zone.PlayerTest do
       login_y: 0,
       hp: 1,
       sp: 1,
-      money: 0,
       hp_stones: 0,
       sp_stones: 0,
       race: 0,
@@ -22,8 +21,7 @@ defmodule Zone.PlayerTest do
       hair: 0,
       hair_color: 0,
       face: 0,
-      admin_level: 0,
-      equipment: Persistence.Equipment.new([])
+      admin_level: 0
     }
 
     %Zone.Player{
@@ -35,7 +33,7 @@ defmodule Zone.PlayerTest do
       walk_speed: 33,
       run_speed: 127,
       map_type: 0,
-      equipment: character.equipment,
+      equipment: Persistence.Equipment.new([]),
       address: "10.0.0.1",
       conn: self(),
       last_good: {500, 600},

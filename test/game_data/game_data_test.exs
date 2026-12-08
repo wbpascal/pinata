@@ -5,7 +5,7 @@ defmodule GameDataTest do
 
   test "the tables of the WorldManager part load without warnings" do
     assert {:ok, tables, []} = GameData.Loader.parse(@dir, WorldManager.game_data(), true)
-    assert map_size(tables) == 15
+    assert map_size(tables) == 16
   end
 
   test "bad names" do
@@ -21,6 +21,14 @@ defmodule GameDataTest do
              GameData.fetch(GameData.CharDefault, 26)
 
     assert GameData.fetch(GameData.CharDefault, 2) == :error
+  end
+
+  test "tutorial default items" do
+    for {class, item_id} <- [{1, 250}, {6, 750}, {11, 1250}, {16, 1750}, {21, 57_363}] do
+      assert [%{item_id: ^item_id, lot: 1}] = GameData.lookup(GameData.TutorialDefaultItem, :class, class)
+    end
+
+    assert GameData.lookup(GameData.TutorialDefaultItem, :class, 99) == []
   end
 
   test "lookup by class" do

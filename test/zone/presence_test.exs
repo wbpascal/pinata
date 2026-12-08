@@ -60,7 +60,7 @@ defmodule Zone.PresenceTest do
   defp delete_row(cid), do: Persistence.Repo.active().query!("DELETE FROM characters WHERE id = #{cid}")
 
   defp enter!(entry) do
-    assert {:ok, %Zone.Presence{} = p, %Zone.Player{}} = Zone.Presence.enter(entry, "127.0.0.1", self())
+    assert {:ok, %Zone.Presence{} = p, %Zone.Player{}, %Zone.Items{}} = Zone.Presence.enter(entry, "127.0.0.1", self())
     p
   end
 
@@ -72,9 +72,45 @@ defmodule Zone.PresenceTest do
   defp on_map(map, handle), do: Map.fetch(:sys.get_state(map).players, handle)
 
   test "enter: the presence holds what the connection keeps", %{map: map, cid: cid, entry: entry} do
-    assert {:ok, %Zone.Presence{} = p, %Zone.Player{handle: h}} = Zone.Presence.enter(entry, "127.0.0.1", self())
+    assert {:ok, %Zone.Presence{} = p, %Zone.Player{handle: h}, %Zone.Items{}} =
+             Zone.Presence.enter(entry, "127.0.0.1", self())
+
     assert {p.handle, p.map, p.character_id, p.name, p.admin_level} == {h, map, cid, "Presence1", 0}
     assert {:ok, %Zone.Player{handle: ^h}} = Zone.Presence.current(p)
+  end
+
+  test "enter: a first entry returns the item state, the player wears the look of box 8", %{cid: cid, entry: entry} do
+    Persistence.Repo.active().query!("UPDATE characters SET money = 4321 WHERE id = #{cid}")
+    Factory.item(cid, 12, 1250, 2)
+    Factory.item_instance(%{owner: {:character, cid}, box: 9, slot: 3, item_id: 3203, lot: 50, attr: nil})
+
+    assert {:ok, %Zone.Presence{}, %Zone.Player{} = player, %Zone.Items{} = items} =
+             Zone.Presence.enter(entry, "127.0.0.1", self())
+
+    assert items.cen == 4321
+    assert items.owner == %{world_id: 200, account_id: entry.user_no, character_id: cid}
+    assert [%Zone.Items.Instance{item_id: 3203, lot: 50, slot: 3}] = Zone.Items.instances(items, 9)
+    assert [%Zone.Items.Instance{item_id: 1250, slot: 12}] = Zone.Items.instances(items, 8)
+    assert Persistence.Equipment.worn(player.equipment) == [%{slot: 12, item_id: 1250, upgrade: 2}]
+  end
+
+  test "enter: a map change reads the look and the cen from the database", %{cid: cid, entry: entry} do
+    target()
+    p = enter!(entry)
+    {:ok, live} = Zone.Presence.current(p)
+    assert {:ok, parked} = Zone.Presence.depart(p, live)
+    assert Persistence.Equipment.worn(parked.equipment) == []
+
+    Persistence.Repo.active().query!("UPDATE characters SET money = 777 WHERE id = #{cid}")
+    Factory.item(cid, 10, 1250, 1)
+
+    change = %{entry | kind: :map_change, map: "RouVal01", x: 1000, y: 1000, player: parked}
+
+    assert {:ok, %Zone.Presence{}, %Zone.Player{} = player, %Zone.Items{cen: 777} = items} =
+             Zone.Presence.enter(change, "127.0.0.1", self())
+
+    assert Persistence.Equipment.worn(player.equipment) == [%{slot: 10, item_id: 1250, upgrade: 1}]
+    assert [%Zone.Items.Instance{item_id: 1250, slot: 10}] = Zone.Items.instances(items, 8)
   end
 
   test "leave: removed, saved with the play minutes", %{map: map, cid: cid, entry: entry} do

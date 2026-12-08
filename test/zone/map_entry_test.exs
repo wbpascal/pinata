@@ -13,7 +13,6 @@ defmodule Zone.MapEntryTest do
       login_y: 9844,
       hp: 3043,
       sp: 2851,
-      money: 99_999_634_524,
       hp_stones: 386,
       sp_stones: 364,
       race: 2,
@@ -22,8 +21,7 @@ defmodule Zone.MapEntryTest do
       hair: 4,
       hair_color: 0,
       face: 0,
-      admin_level: 0,
-      equipment: Persistence.Equipment.new([])
+      admin_level: 0
     }
 
     struct!(
@@ -45,15 +43,34 @@ defmodule Zone.MapEntryTest do
     )
   end
 
+  defp items(fields \\ %{}) do
+    struct!(%Zone.Items{owner: %{world_id: 0, account_id: 1, character_id: 2}, cen: 99_999_634_524, cells: %{}}, fields)
+  end
+
+  defp instance(box, slot, item_id) do
+    {:ok, {%{class: class}, _server}} = GameData.item(item_id)
+
+    %Zone.Items.Instance{
+      key: 1,
+      box: box,
+      slot: slot,
+      item_id: item_id,
+      lot: 1,
+      upgrade: 0,
+      expires_at: nil,
+      attr: Proto.Packets.ItemAttr.default(class)
+    }
+  end
+
   defp opcodes(packets), do: Enum.map(packets, & &1.__struct__.opcode())
   defp hex(packet), do: packet |> Proto.encode() |> Base.encode16(case: :lower)
 
-  test "login/1: the first burst in wire order" do
-    packets = Zone.MapEntry.login(player())
+  test "login/2: the first burst in wire order" do
+    packets = Zone.MapEntry.login(player(), items())
 
     assert opcodes(packets) ==
              [0x1038, 0x1039, 0x103A, 0x103B, 0x10CE, 0x10D7, 0x103D, 0x103E] ++
-               [0x1047, 0x1047, 0x1047, 0x1047, 0x1049, 0x104A, 0x1048, 0x10DE, 0x441E, 0x1802]
+               [0x1047, 0x1049, 0x104A, 0x1048, 0x10DE, 0x441E, 0x1802]
 
     # the captured 0x1038 of 26_11_15_idle_in_world with fame, stat distribution and admin level 0
     assert hex(hd(packets)) ==
@@ -65,14 +82,23 @@ defmodule Zone.MapEntryTest do
     assert hex(Enum.at(packets, 1)) == "3910ae040000"
     assert hex(Enum.at(packets, 2)) == "3a10020000000100"
     assert hex(Enum.at(packets, 3)) == "3b100200000000000c0000000000"
-    assert Enum.map(Enum.slice(packets, 8, 4), &hex/1) == ["4710000901", "4710000801", "4710000c01", "4710000f01"]
-    assert hex(Enum.at(packets, 14)) == "4810ffffffff"
-    assert hex(Enum.at(packets, 15)) == "de10000000000000000040420f0000000000"
+    # an empty box 9 and 8 send nothing, box 15 is sent empty
+    assert hex(Enum.at(packets, 8)) == "4710000f01"
+    assert hex(Enum.at(packets, 11)) == "4810ffffffff"
+    assert hex(Enum.at(packets, 12)) == "de10000000000000000040420f0000000000"
 
     ack = List.last(packets)
     assert %Proto.Packets.MapLoginAck{handle: 8000, x: 6477, y: 9844} = ack
     assert %{max_hp: 3043, max_sp: 2851, prev_exp: 0, max_lp: 0} = ack.param
     assert byte_size(Proto.encode(ack)) == 2 + 242
+  end
+
+  test "login/2: the item boxes in the order 9, 8, 15" do
+    cells = %{{9, 4} => instance(9, 4, 3203), {8, 10} => instance(8, 10, 1250)}
+    packets = Zone.MapEntry.login(player(), items(%{cells: cells}))
+    boxes = for %Proto.Packets.CharClientItemCmd{box: box, count: count} <- packets, do: {box, count}
+    assert boxes == [{9, 1}, {8, 1}, {15, 0}]
+    assert Enum.slice(opcodes(packets), 8, 4) == [0x1047, 0x1047, 0x1047, 0x1049]
   end
 
   test "login_complete/2: the second burst in wire order" do
@@ -122,7 +148,7 @@ defmodule Zone.MapEntryTest do
              "1120" <> "00" <> "12" <> Base.encode16("From 172.16.42.231", case: :lower)
 
     assert hex(Enum.find(packets, &match?(%Proto.Packets.CharAdminLevelInformCmd{}, &1))) == "c61064"
-    assert Enum.at(Zone.MapEntry.login(player(%{admin_level: 100})), 0).admin_level == 100
+    assert Enum.at(Zone.MapEntry.login(player(%{admin_level: 100}), items()), 0).admin_level == 100
   end
 
   test "placeholder answers of the login-time requests" do

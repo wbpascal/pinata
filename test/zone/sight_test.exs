@@ -30,7 +30,6 @@ defmodule Zone.SightTest do
       login_y: y,
       hp: 1,
       sp: 1,
-      money: 0,
       hp_stones: 0,
       sp_stones: 0,
       race: 0,
@@ -39,8 +38,7 @@ defmodule Zone.SightTest do
       hair: 0,
       hair_color: 0,
       face: 0,
-      admin_level: 0,
-      equipment: Persistence.Equipment.new([])
+      admin_level: 0
     }
 
     struct!(

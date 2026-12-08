@@ -18,6 +18,7 @@ defmodule WorldManager do
       GameData.CharDefaultItem,
       GameData.CharDefaultSkill,
       GameData.CharDefaultQuest,
-      GameData.CharDefaultShortcut
+      GameData.CharDefaultShortcut,
+      GameData.TutorialDefaultItem
     ]
 end

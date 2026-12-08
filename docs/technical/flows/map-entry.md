@@ -1,6 +1,6 @@
 # Flow: map entry
 
-From an accepted `0x1801` at the Zone (see [`enter-world.md`](enter-world.md)) to the WorldManager burst after `0x1803` (`Zone.Handler`, `Persistence.load_character/3`, `Zone.Player`, `Zone.MapInstance`, `Zone.MapEntry`, `Zone.Equipment`, `Zone.MapEntry.Placeholders`, `Cluster.Sessions.map_login_done/1`, `WorldManager.Handler`, `WorldManager.Placeholders`, `WorldManager.ServerTime`). The burst is the ordered step lists of `Zone.MapEntry` (issue 88): each step is a function from the player to its packets. A step is *real* (data of milestone 2), *empty* (a placeholder: the packet at its original position with the data of a character that has none, tagged with the milestone that owns it), or *absent* (not sent; a comment marks its position). Wire order: `docs/protocol/capture-validation.md` §5.1.
+From an accepted `0x1801` at the Zone (see [`enter-world.md`](enter-world.md)) to the WorldManager burst after `0x1803` (`Zone.Handler`, `Persistence.load_items/3`, `Zone.Items`, `Persistence.load_character/3`, `Zone.Player`, `Zone.MapInstance`, `Zone.MapEntry`, `Zone.Equipment`, `Zone.MapEntry.Placeholders`, `Cluster.Sessions.map_login_done/1`, `WorldManager.Handler`, `WorldManager.Placeholders`, `WorldManager.ServerTime`). The burst is the ordered step lists of `Zone.MapEntry` (issue 88): each step is a function from the player to its packets; the first burst also takes the item state of the connection (`Zone.Items`, the cen and the item boxes). A step is *real* (data of milestone 2), *empty* (a placeholder: the packet at its original position with the data of a character that has none, tagged with the milestone that owns it), or *absent* (not sent; a comment marks its position). Wire order: `docs/protocol/capture-validation.md` §5.1.
 
 ```mermaid
 sequenceDiagram
@@ -11,7 +11,10 @@ sequenceDiagram
     participant M as WorldManager connection (session)
     participant O as Zone connection of a player in sight
     Note over Z: 0x1801 accepted, the ticket redeemed (enter-world.md)
+    Z->>P: load_items(world, user_no, character)
+    P-->>Z: cen, item instances of boxes 9 and 8 (Zone.Items, held by the connection)
     Z->>P: load_character(world, user_no, character)
+    Note over Z,P: the new connection of a map change runs load_items too, and no load_character
     Z->>I: whereis(world, map), then enter(player)
     alt database failure, character not found, no map instance, game data row missing, block data unreadable, map full, no free cell
         Z->>C: 0x1804 {0x142, 0xFF}, close
@@ -34,14 +37,18 @@ sequenceDiagram
     end
 ```
 
-`load_character/3` writes the game log row `world_entered` in its transaction ([`persistence.md`](../persistence.md),
-"Game log"); a refused entry after it leaves the row without a `world_left` row.
+`load_items/3` reads the cen and the item instances of inventory (box 9) and equipment (box 8) at every map login (a
+first entry and the new connection of a map change); it writes nothing. The connection holds them as a `Zone.Items`
+in its handler state; the map instance gets only the equipment look (`Zone.Items.equipment/1`). The items are read
+before the character, so a failed read leaves no game log row. `load_character/3` writes the game log row
+`world_entered` in its transaction ([`persistence.md`](../persistence.md), "Game log"); a refused entry after it
+leaves the row without a `world_left` row.
 
-## First burst: `Zone.MapEntry.login/1`
+## First burst: `Zone.MapEntry.login/2`
 
 | Step | Packets | Kind | Milestone |
 |---|---|---|---|
-| `base` | `0x1038`: the stored character, map, position, direction 90, `admin_level`; fame, stat distribution, power and guard stones, LP, PK values, prison minutes and flags are 0 | real | 2 |
+| `base` | `0x1038`: the stored character, the cen of the item state, map, position, direction 90, `admin_level`; fame, stat distribution, power and guard stones, LP, PK values, prison minutes and flags are 0 | real | 2 |
 | `shape` | `0x1039` | real | 2 |
 | `quest_doing` | `0x103A {id, need_clear 1, 0}` | empty | 5 |
 | `quest_done` | `0x103B {id, 0, 12, 0, 0}` | empty | 5 |
@@ -49,7 +56,9 @@ sequenceDiagram
 | `quest_repeat` | `0x10D7 {id, 0}` | empty | 5 |
 | `skills` | `0x103D {0, part_mark 3, 0, id, 0}` | empty | 4 |
 | `passives` | `0x103E {0}` | empty | 4 |
-| `items` | `0x1047` x4: `{0, box, flag 1}` for boxes 9, 8, 12, 15 | empty | 3 |
+| `item_boxes` | `0x1047` for box 9, then box 8 (`Zone.Items.box_packets/1`): one record `{datasize, location, item ID, attribute}` per instance in slot order with its attribute bytes; nothing for an empty box; a new packet once the records reach 8000 bytes or 255 records; flag 1 on the first packet of a box, 0 on later ones | real | 3 |
+| – | `0x1047` box 12 (mini-house items); the original sends none for an empty box | absent | 11 |
+| `action_box` | `0x1047 {0, 15, 1}` (the original sends box 15 also when it is empty) | empty | 9 |
 | `titles` | `0x1049` all 0 | empty | 6 |
 | `charged_buffs` | `0x104A {0}` | empty | 9 |
 | `party` | `0x1048 {0xFFFF, 0xFFFF}` | empty | 6 |
@@ -62,7 +71,7 @@ sequenceDiagram
 | Step | Packets | Kind | Milestone |
 |---|---|---|---|
 | `card_collection` | `0x10E4`, `0x10E7`, `0x10EA`, each `{0, 0}` | empty | 11 |
-| `equipment_briefs` | `0x1C04` for slots 1 to 29, then per worn item in slot order by `ItemInfo.Class` (`Zone.Equipment.briefs/2`): 5 `weapon` → `0x1C05 {handle, item, upgrade, slot, 0xFFFF, 0xFF}`; 6 `armor`, 7 `shield`, 8 `boot` → `0x1C03`; 10 `decoration`, 26 `cosweapon`, 37 `cosshield` → `0x1C02`; 4 `amulet`, 38 `bracelet` → nothing; any other class or an unknown item (no `ItemInfo` or `ItemInfoServer` row, `GameData.item/1`) → `0x1C04` | real | 2 |
+| `equipment_briefs` | `0x1C04` for slots 1 to 29, then per worn item in slot order by `ItemInfo.Class` (`Zone.Equipment.briefs/2`): 5 `weapon` → `0x1C05 {handle, item, upgrade, slot, 0xFFFF, 0xFF}`; 6 `armor`, 7 `shield`, 8 `boot` → `0x1C03`; 10 `decoration`, 26 `cosweapon`, 37 `cosshield` → `0x1C02`; 4 `amulet`, 38 `bracelet` → nothing; any other class → `0x1C04`. A worn instance of an unknown item (no `ItemInfo` or `ItemInfoServer` row, `GameData.item/1`) is not in the look | real | 2 |
 | `kq_team_type` | `0x583A {2}` | empty | 10 |
 | sight exchange | `0x1C09` / `0x1C07` batches of the standing NPCs and the players in sight (`Zone.Sight.entry/2`, [`sight.md`](sight.md)); the others in sight get `0x1C06` | real | 2 (mobs: 4) |
 | – | abstates `0x242A` / `0x1C18` (345, 291 with its reset after 5 s, 728) | absent | 4 |
@@ -98,7 +107,7 @@ sequenceDiagram
 | `0x10D9 {0}` | `0x1803` | empty | 11 (the roadmap names no owner) |
 | `0x0849 {tm, time zone}` | `0x1803`: local time, whole hours to UTC | real | 2 |
 | `0x182A {0}` | `0x1803` | real | 2 |
-| `0x302D {0, 0}` | `0x302C` at the Zone | empty | 3 |
+| `0x302D {0, 0}` | `0x302C` at the Zone | empty | 5 |
 | `0x3021 {0x1041, 3, 0}` | `0x3020` at the Zone | empty | 9 |
 | nothing | `0x200B` at the Zone | real | 2 |
 
@@ -122,6 +131,8 @@ The player enters in mode 0: it receives nothing and is shown to nobody. `0x1803
 | `warning` | Zone | `connection closed: map instance lost`: the map instance died during the entry; no `0x1804` is sent |
 | `warning` | Zone | `connection closed: map instance did not answer`: the map instance did not answer the entry in 5 s; no `0x1804` is sent; a late entry is removed by the map instance's monitor of the connection |
 | `warning` | Zone | `connection closed: map login complete failed: not on the map` |
+| `warning` | Zone | `map login: character <id>: <n> item instances of unknown items not sent`: instances of items without a game data row; the rows stay in the database and their cells stay occupied |
+| `warning` | Zone | `map login: character <id>: <n> item instances with unreadable attributes not sent`: stored attributes that do not fit the item's class or do not encode, or a slot outside 0..1023; handled as an unknown item |
 | `debug` | Zone, WorldManager | `dropped a known but unbuilt packet 0x<opcode>` (see [`protocol.md`](../protocol.md)) |
 
 A database failure also writes the `error` line of `Persistence`; an unreadable block data file the `error` line of the map instance.
@@ -134,6 +145,9 @@ A database failure also writes the `error` line of `Persistence`; an unreadable 
 - P02-B2: the byte of `0x182A` is never written by the original; we send 0.
 - P02-B3: the original adds one unwritten byte to `0x302D`; we send 0.
 - Z07-B7: the stale `Wizdom` bytes of the parameter block are 0.
+- The original writes only bit 0 of the flag of `0x1047`; bits 1 to 7 keep its send buffer (no bug id, Z12 §6.7). We
+  send 0.
+- Z31-B4: the bytes behind the NUL of a weapon's title are stale in the original; we send 0.
 
 All are masked in replays (`Replay.Masks.global/0`).
 
@@ -150,8 +164,13 @@ All are masked in replays (`Replay.Masks.global/0`).
 - The Kingdom Quest list `0x581D` is not sent (milestone 10). The option pushes `0x7032` to `0x7034` are sent empty after `0x1003` ([`enter-world.md`](enter-world.md)).
 - The periodic `0x0849` (every full minute) is not sent; only the first-join copy.
 - The level check of `0x1803` (level 0 or above 150 disconnects) is not built.
+- No box 12 `0x1047` is sent until milestone 11 (the mini-house items are not loaded; the original creates the
+  mushroom house 31000 at a first map login).
+- An instance of an unknown item or with unreadable attributes is left out of `0x1047` with a `warning` line; the
+  original stops the packet of the box at an unknown item ID.
+- An expired instance is listed as stored until its expiry is built (issue 194); the original lists it too.
 - The answers to `0x7004`, `0x700C` and `0x7C06` come in request order; the original's `0x7C07` came between `0x7005` and `0x700D`.
 
 ## Not checked
 
-The three real-client checks of issue 88 (the client passes the loading screen and stands on the map; the empty inventory, skill and quest windows open; the shortcut bar is empty), and the client text of `0x142`.
+The three real-client checks of issue 88 (the client passes the loading screen and stands on the map; the empty inventory, skill and quest windows open; the shortcut bar is empty), that the real client shows the sent inventory and equipment (issue 185), and the client text of `0x142`.

@@ -9,8 +9,14 @@ defmodule Zone.Handler do
   `0x1804` with the code of the original WorldManager (Z01-B1 fixed) and closes the connection. From an accepted
   map login on the connection monitors the session and closes when it ends.
 
-  An accepted map login loads the character (`Persistence.load_character/3`), builds its `Zone.Player`, enters it
-  into the map instance (mode 0, `Zone.Presence.enter/3`) and sends the burst of `Zone.MapEntry.login/1`. Any failure
+  An accepted map login (a first entry and the new connection of a map change) reads the item instances of inventory
+  and equipment and the cen (`Zone.Items.load/3`) into the field `items` of the state, loads the character at a
+  first entry (`Persistence.load_character/3`), builds its `Zone.Player` with the equipment look of the item state,
+  enters it into the map instance (mode 0, `Zone.Presence.enter/3`) and sends the burst of `Zone.MapEntry.login/2`,
+  with the real `0x1047` of boxes 9 and 8. An instance of an unknown item or with unreadable attributes is not sent;
+  each kind writes one `warning` line with its count (`map login: character <id>: <n> item instances of unknown
+  items not sent`, `… with unreadable attributes not sent`). The field `items` is set at each map login and never
+  cleared; a map change on the same connection (`0x1809`) keeps it. Any failure
   there answers `0x1804 {0x142, 0xFF}` and closes with one `warning` line; a map instance that dies during the entry
   closes with `map instance lost` and no `0x1804`, one that does not answer it in 5 s closes with
   `map instance did not answer` and no `0x1804` (its monitor of the connection removes a late entry). From then on the connection keeps a `Zone.Presence` for the map
@@ -122,6 +128,7 @@ defmodule Zone.Handler do
     session: :none,
     entry: :none,
     presence: :none,
+    items: :none,
     menu: :none,
     npc: :none,
     auto_save?: false
@@ -133,6 +140,7 @@ defmodule Zone.Handler do
           session: :none | pid(),
           entry: :none | Cluster.Reservation.Entry.t(),
           presence: :none | Zone.Presence.t(),
+          items: :none | Zone.Items.t(),
           menu: :none | Zone.Link.menu(),
           npc: :none | Zone.NpcMenu.t(),
           auto_save?: boolean()
@@ -282,8 +290,10 @@ defmodule Zone.Handler do
          {:close, :info, "map login refused: " <> text(reason)}
        ]}
 
-  def handle_info(state, {:entered, {:ok, presence, player}}),
-    do: {%{state | step: :loading, presence: presence}, for(p <- Zone.MapEntry.login(player), do: {:send, p})}
+  def handle_info(state, {:entered, {:ok, presence, player, items}}) do
+    sends = for p <- Zone.MapEntry.login(player, items), do: {:send, p}
+    {%{state | step: :loading, presence: presence, items: items}, skipped_lines(presence, items) ++ sends}
+  end
 
   # No 0x1804: as before the guard, when the connection crashed there.
   def handle_info(state, {:entered, {:error, :map_lost}}), do: lost(state)
@@ -468,6 +478,17 @@ defmodule Zone.Handler do
     do: [{:log, :error, "save at leave failed: character #{p.character_id}, " <> save_text(:map_timeout)}]
 
   defp left({:error, :not_on_map}, _p), do: []
+
+  defp skipped_lines(%Zone.Presence{character_id: id}, items) do
+    %{unknown: unknown, invalid: invalid} = Zone.Items.skipped(items)
+
+    skipped_line(id, unknown, "of unknown items") ++ skipped_line(id, invalid, "with unreadable attributes")
+  end
+
+  defp skipped_line(_id, 0, _what), do: []
+
+  defp skipped_line(id, n, what),
+    do: [{:log, :warning, "map login: character #{id}: #{n} item instances #{what} not sent"}]
 
   # The one close for a dead map instance; terminate/1 then has nothing to leave.
   defp lost(state),

@@ -6,7 +6,7 @@ The `Persistence` boundary is the only code that names a repo, a schema or a que
 
 | Module | What |
 |---|---|
-| `Persistence` | the public operations (`create_account/2`, `check_login/2`, `set_blocked/2`, `set_login_able/2`, `list_characters/2`, `load_character/3`, `create_character/1`, `delete_character/3`, `restore_character/1`, `rename_character/4`, `place_characters/2`, `set_admin_level/3`, `skip_tutorial/3`, `save_character/4`), each one `repo.transact` |
+| `Persistence` | the public operations (`create_account/2`, `check_login/2`, `set_blocked/2`, `set_login_able/2`, `list_characters/2`, `load_character/3`, `load_items/3`, `create_character/1`, `delete_character/3`, `restore_character/1`, `rename_character/4`, `place_characters/2`, `set_admin_level/3`, `skip_tutorial/4`, `save_character/4`), each one `repo.transact` |
 | `Persistence.Supervisor` | passes `game_log.enabled` to `Persistence.GameLog`, starts the repo and the migration step |
 | `Persistence.Repo` | private: maps `database.url` to a repo module and its config; `active/0` |
 | `Persistence.Repo.Postgres`, `Persistence.Repo.SQLite` | the two Ecto repos |
@@ -132,7 +132,7 @@ Order rule: every `:cen` stands before every instance statement, in strictly asc
 
 The switch: `Persistence.Supervisor.start_link/1` calls `Persistence.GameLog.configure/1` with `game_log.enabled` at every start (application environment `:game_log_enabled`); `write/4` then writes nothing. Without a start (release commands) the log is on.
 
-The event types are a closed set in `Persistence.GameLog` (`@types`), stored as text: `character_created` (`create_character/1`), `character_deleted` (`delete_character/3`), `world_entered` (`load_character/3`), `world_left` (`save_character/4` with `{:leave, minutes}`), `item_created` (`create_character/1`, one per starting item). A new type is added to `@types` and to the type `type()` by the issue that logs it, with its row in `operation.md`. Rule: one test per operation asserts its whole row (`test/persistence/game_log_test.exs`), one that the operation writes none with the log off, and one that a failing insert rolls the action back.
+The event types are a closed set in `Persistence.GameLog` (`@types`), stored as text: `character_created` (`create_character/1`), `character_deleted` (`delete_character/3`), `world_entered` (`load_character/3`), `world_left` (`save_character/4` with `{:leave, minutes}`), `item_created` (`create_character/1`, one per starting item; `skip_tutorial/4`, one per tutorial item). A new type is added to `@types` and to the type `type()` by the issue that logs it, with its row in `operation.md`. Rule: one test per operation asserts its whole row (`test/persistence/game_log_test.exs`), one that the operation writes none with the log off, and one that a failing insert rolls the action back.
 
 ## Create
 
@@ -148,9 +148,11 @@ The event types are a closed set in `Persistence.GameLog` (`@types`), stored as 
 
 ## Map entry
 
-`load_character/3` (the Zone at the entry into the world, once per entry; a map change does not call it) is one transaction with two reads: the character by `(world_id, account_id, id)` and its item instances in box 8 ordered by slot, then the game log row `world_entered` (`map` the stored map), so it is a write transaction. It returns the stored values the map-entry burst sends (level, experience, position, HP, SP, money, stones, look, admin level) with the equipment; no row is `{:error, :not_found}` and writes no game log row, a failure `{:error, :database}`.
+`load_character/3` (the Zone at the entry into the world, once per entry; a map change does not call it) is one transaction with one read, the character by `(world_id, account_id, id)`, then the game log row `world_entered` (`map` the stored map), so it is a write transaction. It returns the stored values the map-entry burst sends (level, experience, position, HP, SP, stones, look, admin level), without items and cen; no row is `{:error, :not_found}` and writes no game log row, a failure `{:error, :database}`.
 
-`list_characters/2`, `load_character/3` and `create_character/1` return the equipment as one type, `Persistence.Equipment`: the equipped items (box 8) keyed by slot. Its reads are `item_id/2` (`0xFFFF` for an empty slot), `upgrade/2` (the low four bits, 0 for an empty slot) and `worn/1` (the worn items in slot order); `look_slots/0` is the order of the 20 slots of the equipment look, shared by `0x0C14` (`WorldManager.Avatar`) and `0x1C06` (`Zone.Sight`).
+`load_items/3` (the Zone at every map login: a first entry and the new connection of a map change) is one transaction with two reads and no write: the cen (`money`) of the character by `(world_id, account_id, id)` and its item instances of boxes 9 (inventory) and 8 (equipment), ordered by box and slot, each as `item_instance()` (`key` is the item key `id`, the slot, item ID, lot, upgrade, `expires_at` and the stored attributes). No character row is `{:error, :not_found}`, a failure `{:error, :database}`. The Zone connection holds the result as `Zone.Items` (ADR 0015); the periodic save and the hand-over of a map change carry no items and no cen.
+
+`list_characters/2` and `create_character/1` return the equipment as one type, `Persistence.Equipment`; the Zone builds the same type from its item state (`Zone.Items.equipment/1`): the equipped items (box 8) keyed by slot. Its reads are `item_id/2` (`0xFFFF` for an empty slot), `upgrade/2` (the low four bits, 0 for an empty slot) and `worn/1` (the worn items in slot order); `look_slots/0` is the order of the 20 slots of the equipment look, shared by `0x0C14` (`WorldManager.Avatar`) and `0x1C06` (`Zone.Sight`).
 
 ## Save
 
@@ -158,7 +160,7 @@ The event types are a closed set in `Persistence.GameLog` (`@types`), stored as 
 
 ## Tutorial skip
 
-`skip_tutorial/3` is one transaction with one guarded `update_all` on `characters` by `(world_id, account_id, slot)` and `tutorial_state = 0`, setting `tutorial_state` to 2. One affected row is `:ok`, none (an empty slot or another state) is `{:error, :not_found}`, any other failure `{:error, :database}` with a logged line. Flow: [`flows/enter-world.md`](flows/enter-world.md).
+`skip_tutorial/4` takes the tutorial items the handler placed (`WorldManager.StartingItems`, rows of `tables/TutorialCharacterData/DEFAULT_ITEM.csv` of the class). It is one transaction: it reads the id of the character by `(world_id, account_id, slot)` and `tutorial_state = 0` (no row is `{:error, :not_found}`), runs one guarded `update_all` setting `tutorial_state` to 2 (none affected is `{:error, :not_found}`), checks the target cell (`character_id`, `box`, `slot`) of each item, and stores the free ones with `Persistence.ItemOperation` (upgrade 0, no expiry, default attribute) with one game log row `item_created` per stored item. An item whose cell is occupied is not stored (D02 §8, "Duplicate Inven Cell ... (Skipped)"); the result `{:ok, occupied}` lists these and the WorldManager writes one `warning` line per item. A mismatch of `ItemOperation` (a cell taken meanwhile) is `{:error, :database}` with the `error` line `Persistence: the database failed in skip_tutorial: a tutorial item cell is occupied`; any other failure is `{:error, :database}` with a logged line, and the transaction rolls back. Flow: [`flows/enter-world.md`](flows/enter-world.md).
 
 ## Delete
 

@@ -125,7 +125,6 @@ defmodule Zone.ChatTest do
       login_y: 9844,
       hp: 1,
       sp: 1,
-      money: 0,
       hp_stones: 0,
       sp_stones: 0,
       race: 0,
@@ -134,8 +133,7 @@ defmodule Zone.ChatTest do
       hair: 0,
       hair_color: 0,
       face: 0,
-      admin_level: 0,
-      equipment: Persistence.Equipment.new([])
+      admin_level: 0
     }
 
     %Zone.Player{

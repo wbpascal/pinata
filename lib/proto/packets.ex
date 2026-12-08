@@ -133,6 +133,8 @@ defmodule Proto.Packets do
     0x2428 => Proto.Packets.BatAbstateresetCmd,
     0x242A => Proto.Packets.BatAbstateinformNoeffectCmd,
     0x245F => Proto.Packets.BatLpchangeCmd,
+    0x3001 => Proto.Packets.ItemCellchangeCmd,
+    0x3002 => Proto.Packets.ItemEquipchangeCmd,
     0x3020 => Proto.Packets.ItemChargedinvenopenReq,
     0x3021 => Proto.Packets.ItemChargedinvenopenAck,
     0x302C => Proto.Packets.ItemRewardinvenopenReq,

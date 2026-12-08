@@ -5,7 +5,9 @@ defmodule Zone.Presence do
 
   A presence holds the map instance process, the object handle, the world number, the character id, the name, the
   admin level and the monotonic millisecond of the map entry. These are fixed for one map entry. Everything else
-  (level, map, position) is read from the live player on the map instance at the moment of use (`current/1`).
+  (level, map, position) is read from the live player on the map instance at the moment of use (`current/1`). The
+  item instances and the cen are read at every map login (`enter/3`, `Zone.Items.load/3`) and held by the
+  connection's handler state, not by the presence; the map instance holds only the equipment look.
 
   The two exits keep their own order:
 
@@ -72,24 +74,30 @@ defmodule Zone.Presence do
           :not_found | :database | :no_map | :game_data | :no_block_data | :full | :no_free_cell | unanswered()
 
   @doc """
-  The map entry of a connection (`conn`, peer `address`): a first entry loads the character from the database, a
-  map change takes the parked player of the reservation (`Zone.Player.arrive/4`). The player enters the map
-  instance of the entry, which the connection then monitors. Returns the presence and the entered player.
+  The map entry of a connection (`conn`, peer `address`). Both kinds read the item instances and the cen of the
+  character from the database (`Zone.Items.load/3`); the presence does not hold them, the handler state does. A
+  first entry then loads the character (`Persistence.load_character/3`), a map change takes the parked player of the
+  reservation (`Zone.Player.arrive/4`) and replaces its equipment look by the one read. The player enters the map
+  instance of the entry, which the connection then monitors. Returns the presence, the entered player and the item
+  state.
   """
   @spec enter(Cluster.Reservation.Entry.t(), String.t(), pid()) ::
-          {:ok, t(), Zone.Player.t()} | {:error, entry_failure()}
+          {:ok, t(), Zone.Player.t(), Zone.Items.t()} | {:error, entry_failure()}
   def enter(%Cluster.Reservation.Entry{kind: :map_change} = entry, address, conn) do
-    with {:ok, map} <- whereis(entry.world_no, entry.map),
+    with {:ok, items} <- Zone.Items.load(entry.world_no, entry.user_no, entry.character_id),
+         {:ok, map} <- whereis(entry.world_no, entry.map),
          {:ok, player} <- Zone.Player.arrive(entry.player, entry, address, conn) do
-      place(map, player)
+      place(map, %{player | equipment: Zone.Items.equipment(items)}, items)
     end
   end
 
+  # Items first: a failed item read leaves no world_entered game log row.
   def enter(%Cluster.Reservation.Entry{kind: :first_entry} = entry, address, conn) do
-    with {:ok, character} <- Persistence.load_character(entry.world_no, entry.user_no, entry.character_id),
+    with {:ok, items} <- Zone.Items.load(entry.world_no, entry.user_no, entry.character_id),
+         {:ok, character} <- Persistence.load_character(entry.world_no, entry.user_no, entry.character_id),
          {:ok, map} <- whereis(entry.world_no, entry.map),
-         {:ok, player} <- Zone.Player.new(character, entry, address, conn) do
-      place(map, player)
+         {:ok, player} <- Zone.Player.new(character, Zone.Items.equipment(items), entry, address, conn) do
+      place(map, player, items)
     end
   end
 
@@ -276,7 +284,7 @@ defmodule Zone.Presence do
     end
   end
 
-  defp place(map, player) do
+  defp place(map, player, items) do
     case guarded(fn -> Zone.MapInstance.enter(map, player) end) do
       {:ok, {:ok, entered}} ->
         _ = Process.monitor(map)
@@ -290,7 +298,7 @@ defmodule Zone.Presence do
            name: entered.character.name,
            admin_level: entered.admin_level,
            entered_at: Clock.monotonic_time(:millisecond)
-         }, entered}
+         }, entered, items}
 
       {:ok, {:error, reason}} ->
         {:error, reason}

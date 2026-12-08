@@ -50,7 +50,7 @@ defmodule Zone.NpcMenuTest do
       map: "RouN"
     }
 
-    assert {:ok, %Zone.Presence{} = p, %Zone.Player{}} = Zone.Presence.enter(entry, "127.0.0.1", self())
+    assert {:ok, %Zone.Presence{} = p, %Zone.Player{}, %Zone.Items{}} = Zone.Presence.enter(entry, "127.0.0.1", self())
     assert {:ok, _packets} = Zone.Presence.login_complete(p)
     {p, %Zone.Handler{checksums: [], step: :in_world, presence: p, session: self()}}
   end

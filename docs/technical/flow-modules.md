@@ -68,6 +68,24 @@ The handler names no request and no result of a flow.
 - A refactoring of a flow keeps the packets a connection receives and their order; transcripts, masks, deferrals and
   expected packet lists of existing tests are not edited.
 
+## Item flows
+
+The Zone connection owns the item state of its character (ADR 0015): the field `items` of `Zone.Handler.t()`, a
+`Zone.Items` with the item instances of inventory (box 9) and equipment (box 8) and the cen, read at every map login
+(`Zone.Items.load/3`, [`flows/map-entry.md`](flows/map-entry.md)). The map instance holds only the equipment look. An
+item flow follows the rule above with these additions:
+
+- `packet/2` checks the request against the item state (`Zone.Items.fetch/3` of each named cell: an empty cell, an
+  unknown item and an unreadable instance are refusals), not against the database.
+- `perform/1` calls one `Persistence` function, synchronously, which writes the change and its game log row in one
+  transaction.
+- `result/2` changes the item state and sends the packets (`Zone.Items.cell_change/3` for `0x3001`,
+  `Zone.Items.equip_change/3` for `0x3002`) only on `:ok`. A count of 0 (the stored state differs from the item
+  state) or a database failure closes the connection with one `error` line.
+
+No item flow is built yet; `Zone.Items` holds the shared part (the item state, the lookup of a cell, the builders of
+`0x1047`, `0x3001` and `0x3002`).
+
 ## Testing a flow
 
 A flow is tested through its own module, without sockets (`test/zone/link_test.exs`,

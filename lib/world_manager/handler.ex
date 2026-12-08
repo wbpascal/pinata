@@ -18,7 +18,7 @@ defmodule WorldManager.Handler do
   `Cluster.Reservation`) for the Zone node that runs the character's stored map and answers `0x1003` with that node's
   address, or `0x1002`. Right after `0x1003` it pushes `0x7032`, `0x7033` and `0x7034` empty (`WorldManager.Placeholders`); the client waits for them
   before it enters the world. A character with tutorial state 0 is first asked `0x1110`; a skip (`0x1111`) saves
-  state 2 and goes on. The Zone redeems the ticket with `handle_call/2` on `0x1801`; from then on the session monitors the Zone connection (flow:
+  state 2, gives the tutorial items of the class (D02 §8) and goes on. The Zone redeems the ticket with `handle_call/2` on `0x1801`; from then on the session monitors the Zone connection (flow:
   `docs/technical/flows/enter-world.md`).
 
   After a map login the client asks for its options and prison state: `0x7004`, `0x700C` and `0x7C06` get the empty
@@ -257,16 +257,21 @@ defmodule WorldManager.Handler do
   def handle_info(state, {:left_world, {:error, :timeout}}),
     do: {state, [{:log, :error, "the Zone connection did not confirm the leave within 5 s"}]}
 
-  def handle_info(state, {:characters, {:ok, characters}}),
-    do:
-      {state,
-       [
-         {:send,
-          %UserLoginworldAck{
-            worldmanager: state.handle,
-            avatars: Enum.map(characters, &WorldManager.Avatar.from_character/1)
-          }}
-       ]}
+  def handle_info(state, {:characters, {:ok, characters}}) do
+    # Zone.Items leaves a worn item without game data row out of the look; the list agrees (flows/character-list.md).
+    logs =
+      for c <- characters, i <- WorldManager.Avatar.unknown_items(c) do
+        {:log, :warning,
+         "character list: character #{c.id}: worn item #{i.item_id} in slot #{i.slot} has no game data row, not shown"}
+      end
+
+    ack = %UserLoginworldAck{
+      worldmanager: state.handle,
+      avatars: Enum.map(characters, &WorldManager.Avatar.from_character/1)
+    }
+
+    {state, logs ++ [{:send, ack}]}
+  end
 
   # W05-B10 fixed: one close
   def handle_info(state, {:characters, {:error, :database}}),
@@ -331,13 +336,32 @@ defmodule WorldManager.Handler do
        ]}
 
   # P02-B33 fixed narrowly: a skip enters the world on the stored map.
-  def handle_info(state, {:tutorial_skipped, c, :ok}), do: {state, [{:perform, {:find_zone, state.world_no, c}}]}
+  def handle_info(state, {:tutorial_skipped, c, {:ok, occupied}}) do
+    logs =
+      for i <- occupied do
+        {:log, :warning,
+         "tutorial skip: character #{c.id}: item #{i.item_id} not given, box #{i.box} slot #{i.slot} is occupied"}
+      end
+
+    {state, logs ++ [{:perform, {:find_zone, state.world_no, c}}]}
+  end
 
   def handle_info(state, {:tutorial_skipped, _c, {:error, :not_found}}),
     do: {state, [{:send, %CharLoginfailAck{error: 0x145}}]}
 
   def handle_info(state, {:tutorial_skipped, _c, {:error, :database}}),
     do: {state, [{:log, :warning, "tutorial skip failed, database failure"}, {:send, %CharLoginfailAck{error: 0x145}}]}
+
+  # W01 §6.2, D02 §8: any other result of the Character server than 0x31E8 is sent as `0x1002 {result}`; 0x31E9 is
+  # "Incorrect EquipInfo" or an item without ItemInfo row. The tutorial state stays 0.
+  def handle_info(state, {:tutorial_skipped, c, {:error, :unusable_item}}) do
+    {state,
+     [
+       {:log, :warning,
+        "tutorial skip refused: character #{c.id}: a tutorial item of class #{c.class} is unknown or a weapon for no hand"},
+       {:send, %CharLoginfailAck{error: 0x31E9}}
+     ]}
+  end
 
   def handle_info(state, {:zone_connected, pid}), do: {%{state | zone: pid}, []}
   def handle_info(%__MODULE__{zone: pid} = state, {:down, pid}), do: {%{state | zone: :none}, []}
@@ -535,8 +559,15 @@ defmodule WorldManager.Handler do
 
   def perform({:find_zone, world_no, c}), do: {:zone_found, c, WorldManager.World.zone_of(world_no, c.login_map)}
 
-  def perform({:skip_tutorial, world_no, user_no, c}),
-    do: {:tutorial_skipped, c, Persistence.skip_tutorial(world_no, user_no, c.slot)}
+  def perform({:skip_tutorial, world_no, user_no, c}) do
+    result =
+      with {:ok, items} <-
+             GameData.TutorialDefaultItem |> GameData.lookup(:class, c.class) |> WorldManager.StartingItems.place() do
+        Persistence.skip_tutorial(world_no, user_no, c.slot, items)
+      end
+
+    {:tutorial_skipped, c, result}
+  end
 
   def perform({:enter_world, world_no, name, pid}) do
     :ok = Cluster.Sessions.enter_world(world_no, name)
