@@ -86,6 +86,13 @@ defmodule Zone.ItemUseTest do
   defp used_rows,
     do: Persistence.Repo.active().all(from(g in Persistence.GameLog, where: g.type == "item_used", select: g.details))
 
+  defp dead_pid do
+    pid = spawn(fn -> :ok end)
+    ref = Process.monitor(pid)
+    assert_receive {:DOWN, ^ref, :process, ^pid, _reason}
+    pid
+  end
+
   # -- tests
 
   test "a potion at full HP answers 0x713; nothing is written", t do
@@ -262,5 +269,52 @@ defmodule Zone.ItemUseTest do
 
     loading = %{state | step: :loading}
     assert Zone.Handler.handle_packet(loading, %ItemUseReq{slot: 0, box: 9}) == {loading, []}
+  end
+
+  test "a dead map instance: :map_lost, a use closes with one line; nothing written", %{map: map} = t do
+    {p, state} = in_world!(t, [{9, 0, @potion, 13}])
+    set_hp(map, p, 100)
+    dead = %{p | map: dead_pid()}
+    {:ok, instance} = Zone.Items.fetch(state.items, 9, 0)
+
+    assert Zone.ItemUse.perform({:use, dead, state.items.owner, 9, {:instance, instance}, %{}}) == {:error, :map_lost}
+
+    {%{sent: [], closed?: true}, log} = use_item(%{state | presence: dead}, 0)
+    assert [_] = Regex.scan(~r/\[warning\] Zone: connection closed: map instance lost, peer flow-test/, log)
+    assert stored(p) == [{9, 0, @potion, 13}]
+    assert used_rows() == []
+  end
+
+  test "a map instance that does not answer: :map_timeout, a use closes with one line; nothing written",
+       %{map: map} = t do
+    {p, state} = in_world!(t, [{9, 0, @potion, 13}])
+    set_hp(map, p, 100)
+    {:ok, instance} = Zone.Items.fetch(state.items, 9, 0)
+    # suspended, not killed: alive, but no answer within :map_call_ms
+    Application.put_env(:pinata, :map_call_ms, 50)
+    on_exit(fn -> Application.delete_env(:pinata, :map_call_ms) end)
+    :ok = :sys.suspend(map)
+    on_exit(fn -> if Process.alive?(map), do: :sys.resume(map) end)
+
+    assert Zone.ItemUse.perform({:use, p, state.items.owner, 9, {:instance, instance}, %{}}) == {:error, :map_timeout}
+
+    {%{sent: [], closed?: true}, log} = use_item(state, 0)
+    assert [_] = Regex.scan(~r/\[warning\] Zone: connection closed: map instance did not answer, peer flow-test/, log)
+    refute log =~ "map instance lost"
+    :ok = :sys.resume(map)
+    assert stored(p) == [{9, 0, @potion, 13}]
+    assert used_rows() == []
+    assert live(map, p).character.hp == 100
+  end
+
+  test "a player no longer on the map: the use is dropped with a debug line; nothing written", %{map: map} = t do
+    {p, state} = in_world!(t, [{9, 0, @potion, 13}])
+    set_hp(map, p, 100)
+    assert {:ok, %Zone.Player{}} = Zone.MapInstance.leave(map, p.handle)
+
+    {%{sent: [], closed?: false}, log} = use_item(state, 0)
+    assert [_] = Regex.scan(~r/\[debug\] Zone: item use dropped: not on the map, peer flow-test/, log)
+    assert stored(p) == [{9, 0, @potion, 13}]
+    assert used_rows() == []
   end
 end
