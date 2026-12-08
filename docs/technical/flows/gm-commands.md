@@ -1,9 +1,12 @@
 # Flow: GM commands
 
-A `0x2001` chat line that starts with `&` is a GM command (`Zone.Handler`, `Zone.GmCommand`). The Zone connection
-parses it, looks the word up in the one command table and runs the handler; the commands reach the map instance
-(`&hide`, `&show`, `&dimension`), the map change (`&linkto`) or the WorldManager session of another character
-(`&kickout`). Source: `docs/pseudocode/zone/Z11-gm-commands.md` §1 and §3.1 (`so_ply_AdminCommand` @ FUN_00427a40,
+A `0x2001` chat line that starts with `&` is a GM command (`Zone.Handler`, `Zone.Flow`, `Zone.GmCommand`). The
+Zone connection (`Zone.Handler`) hands the line to the GM command flow module `Zone.GmCommand`
+([`../flow-modules.md`](../flow-modules.md)): `Zone.GmCommand.packet/2` cuts it, returns its log line as an effect,
+parses it and looks the word up in the one command table; `Zone.GmCommand.perform/1` runs `&hide`, `&show`,
+`&dimension` on the map instance and `&kickout` through the WorldManager session of another character, and
+`Zone.GmCommand.result/2` sends the answer. `&linkto` is handed to the map change flow (`Zone.Link.linkto/3`,
+[`map-change.md`](map-change.md)). Source: `docs/pseudocode/zone/Z11-gm-commands.md` §1 and §3.1 (`so_ply_AdminCommand` @ FUN_00427a40,
 `ListIter_AmpCmdArgument` @ FUN_00427550). User documentation: [`gm-commands.md`](../../user/gm-commands.md).
 
 ## The frame
@@ -16,19 +19,22 @@ sequenceDiagram
     C->>Z: 0x2001 {item_link_count, "&…", links}
     alt not in the world (before 0x1803)
         Note over Z: ignored, as every chat packet
-    else admin level 0
-        Note over Z: no answer, no log line, never shown as chat
-    else
-        Z->>Z: cut the line at 100 bytes, info line "GM command: character …: …"
-        Z->>G: parse(line), lookup(word, admin level)
-        alt unknown word
-            Z->>C: 0x2011 {0, "Invalid command : <word>"}
-        else known word, level too low
-            Note over Z: no answer
-        else &adminlevel
-            Z->>C: 0x2011 {0, "Admin level is <n>"}
-        else other command
-            Note over Z: runs the handler (below)
+    else in the world
+        Z->>G: packet(state, 0x2001)
+        alt admin level 0
+            G-->>Z: no effect: no answer, no log line, never shown as chat
+        else
+            Note over G: cut the line at 100 bytes, parse(line), lookup(word, admin level)
+            G-->>Z: info line "GM command: character …: …", then the effects below
+            alt unknown word
+                Z->>C: 0x2011 {0, "Invalid command : <word>"}
+            else known word, level too low
+                Note over Z: no answer
+            else &adminlevel
+                Z->>C: 0x2011 {0, "Admin level is <n>"}
+            else other command
+                Note over Z: perform/1 of the flow, then result/2 (below)
+            end
         end
     end
 ```
@@ -59,7 +65,7 @@ into the connection's `Zone.Presence` at every map entry. The task
 ```mermaid
 sequenceDiagram
     participant C as GM client
-    participant Z as GM's Zone connection
+    participant Z as GM's Zone connection (Zone.GmCommand.perform/1)
     participant M as Zone.MapInstance
     participant O as Other players' connections
     C->>Z: 0x2001 "&hide"
@@ -107,10 +113,11 @@ nothing runs per step.
 ```mermaid
 sequenceDiagram
     participant C as GM client
-    participant Z as Zone connection
+    participant Z as Zone connection (Zone.Link.perform/1)
     participant M as Zone.MapInstance
-    participant L as Zone.Link
+    participant L as Zone.Link.run/4
     C->>Z: 0x2001 "&linkto [<map> [<x> <y>]]"
+    Note over Z: Zone.GmCommand.packet/2 returns the effect of Zone.Link.linkto/3
     alt no argument
         Z->>M: free_spot()
         M-->>Z: {x, y} on the own map, or :error (info line, nobody moves)
@@ -145,7 +152,7 @@ reach, and `0x1809` carries the placed point; with no free cell around either th
 ```mermaid
 sequenceDiagram
     participant C as GM client
-    participant Z as GM's Zone connection
+    participant Z as GM's Zone connection (Zone.GmCommand.perform/1)
     participant G as Cluster.Sessions (:pg)
     participant S as Kicked session (WorldManager connection, any node)
     participant K as Kicked Zone connection (any node)

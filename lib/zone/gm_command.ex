@@ -2,7 +2,19 @@ defmodule Zone.GmCommand do
   @moduledoc """
   The GM command frame (`docs/technical/flows/gm-commands.md`): a `0x2001` chat line that starts with `&` is a
   command. `parse/1` splits the line, `lookup/2` finds its handler in the one command table and checks the admin
-  level, `number/1` reads a numeric argument. The Zone connection (`Zone.Handler`) runs the handler.
+  level, `number/1` reads a numeric argument.
+
+  `Zone.GmCommand` is the GM command flow module of the Zone connection (`Zone.Flow`, rule:
+  `docs/technical/flow-modules.md`); it changes no field of the connection state. `Zone.Handler` hands it every
+  `0x2001` line that starts with `&` in the world, before every chat rule: such a line is never shown as chat.
+  `packet/2`: a character with admin level 0 gets no answer and no log line. Otherwise the line is cut at 100 bytes,
+  logged (`info`, `GM command: character …: …`, Z11-B1 fixed) and parsed; an unknown word answers `0x2011`
+  "Invalid command : <word>", a known word with too low a level nothing. `&adminlevel` answers "Admin level is <n>".
+  `perform/1` runs `&hide`, `&show` and `&dimension <n>` on the map instance (`Zone.Presence.action/2`,
+  `Zone.MapInstance.action/3`) and `&kickout <name>`, which finds the session of the name on any node and kicks it
+  (`Cluster.Sessions.kick/2`), answering "<name> is banned" (P02-B41 fixed) or "<name> is not in game" (Z11-B6
+  fixed); it does not wait for the kick. `&linkto` is handed to the map change flow: `packet/2` returns the effect of
+  `Zone.Link.linkto/3`. A map instance found dead is `{:error, :map_lost}`, which the handler answers.
 
   Source: `docs/pseudocode/zone/Z11-gm-commands.md` §1 (`so_ply_AdminCommand` @ FUN_00427a40, the argument split
   `ListIter_AmpCmdArgument` @ FUN_00427550). Fixed original-server bugs: every command line of a character with an
@@ -10,7 +22,16 @@ defmodule Zone.GmCommand do
   longer than 32 bytes is cut, not copied past its buffer (Z11-B2).
   """
 
+  @behaviour Zone.Flow
+
+  alias Proto.Packets.ActChatReq
+  alias Proto.Packets.ActNoticeCmd
+
   @type handler :: :hide | :show | :dimension | :linkto | :kickout | :adminlevel
+  @type request ::
+          {:action, Zone.Presence.t(), :hide | :show | {:dimension, integer()}}
+          | {:kickout, Cluster.Registry.world_id(), name :: binary()}
+  @type result :: {:error, :map_lost} | {:packets, [struct()]} | {:notice, String.t()}
 
   @line_bytes 100
   @word_bytes 20
@@ -36,6 +57,68 @@ defmodule Zone.GmCommand do
     {"&adminlevel", 1, :adminlevel},
     {"&dimension", 100, :dimension}
   ]
+
+  @doc "The check of a GM command line (`0x2001` starting with `&`) of a player in the world."
+  @impl Zone.Flow
+  @spec packet(Zone.Handler.t(), struct()) :: {Zone.Handler.t(), Zone.Flow.effects()}
+  def packet(%Zone.Handler{presence: %Zone.Presence{admin_level: 0}} = state, %ActChatReq{}), do: {state, []}
+
+  # so_ply_AdminCommand (Z11 §1): the line is cut at 100 bytes and logged before the lookup (Z11-B1 fixed)
+  def packet(%Zone.Handler{presence: %Zone.Presence{} = p} = state, %ActChatReq{content: content}) do
+    line = binary_part(content, 0, min(byte_size(content), @line_bytes))
+    {word, args} = parse(line)
+    log = {:log, :info, "GM command: character #{inspect(p.name)}: #{inspect(line)}"}
+    {state, [log | command(lookup(word, p.admin_level), word, args, state, p)]}
+  end
+
+  defp command(:unknown, word, _args, _state, _p),
+    do: [{:send, %ActNoticeCmd{unused: 0, text: "Invalid command : " <> word}}]
+
+  defp command(:denied, _word, _args, _state, _p), do: []
+
+  defp command({:ok, :adminlevel}, _word, _args, _state, p),
+    do: [{:send, %ActNoticeCmd{unused: 0, text: "Admin level is #{p.admin_level}"}}]
+
+  defp command({:ok, :hide}, _word, _args, _state, p), do: [ask({:action, p, :hide})]
+  defp command({:ok, :show}, _word, _args, _state, p), do: [ask({:action, p, :show})]
+
+  defp command({:ok, :dimension}, _word, args, _state, p),
+    do: [ask({:action, p, {:dimension, number(first(args))}})]
+
+  defp command({:ok, :kickout}, _word, args, _state, p), do: [ask({:kickout, p.world_no, first(args)})]
+  defp command({:ok, :linkto}, _word, args, state, p), do: [Zone.Link.linkto(args, p, state.session)]
+
+  defp ask(request), do: {:perform, {:gm, request}}
+
+  defp first([arg | _]), do: arg
+  defp first([]), do: ""
+
+  @doc "Runs a GM command request in the connection process."
+  @impl Zone.Flow
+  @spec perform(request()) :: result()
+  def perform({:action, %Zone.Presence{} = p, action}) do
+    case Zone.Presence.action(p, action) do
+      {:ok, packets} -> {:packets, packets}
+      {:error, :map_lost} = lost -> lost
+    end
+  end
+
+  def perform({:kickout, world_no, name}) do
+    case Cluster.Sessions.find_character(world_no, name) do
+      {:ok, pid} ->
+        :ok = Cluster.Sessions.kick(pid, 0x068B)
+        {:notice, name <> " is banned"}
+
+      :error ->
+        {:notice, name <> " is not in game"}
+    end
+  end
+
+  @doc "The answer to the result of a GM command request (never `{:error, :map_lost}`: the handler answers it)."
+  @impl Zone.Flow
+  @spec result(Zone.Handler.t(), result()) :: {Zone.Handler.t(), Zone.Flow.effects()}
+  def result(state, {:packets, packets}), do: {state, for(p <- packets, do: {:send, p})}
+  def result(state, {:notice, text}), do: {state, [{:send, %ActNoticeCmd{unused: 0, text: text}}]}
 
   @doc """
   Splits a command line into its word and arguments. Only the first 100 bytes count. Tokens are separated by spaces;

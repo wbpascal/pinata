@@ -1,0 +1,87 @@
+# Flow modules of the Zone connection
+
+The rule for every request of the client on the Zone connection that is more than one packet in and one packet out:
+the map change and the GM commands now, the item flows of milestone 3 next.
+
+## What a flow is
+
+A flow is one request of the client on the Zone connection, from its packet to its answer: the check of the packet,
+the effect on the map instance, the cluster or the database, and the answer packets and log lines. Each flow lives in
+one module of the `Zone` part. Two are built:
+
+| Flow | Module | Tag | Diagram |
+|---|---|---|---|
+| map change: gate click, server menu answer, town portal, `&linkto` | `Zone.Link` | `:map_change` | [`flows/map-change.md`](flows/map-change.md) |
+| GM commands: the frame, `&adminlevel`, `&hide`, `&show`, `&dimension`, `&kickout` | `Zone.GmCommand` | `:gm` | [`flows/gm-commands.md`](flows/gm-commands.md) |
+
+## What a flow module holds
+
+The behaviour `Zone.Flow` names three functions; a flow module declares `@behaviour Zone.Flow` and defines them.
+
+- **`packet/2`** (pure): the connection state (`Zone.Handler.t()`) and the decoded packet in, the new state and the
+  effects out. It is the check at the trust boundary ([`AGENTS.md`](../../AGENTS.md), "Untrusted input"): the
+  answers that depend on the step of the connection, ownership, ranges. It turns every client value into a checked
+  value before anything else sees it. Its effects are the effects of `Net.Handler`, among them
+  `{:perform, {tag, request}}` with the flow's own tag.
+- **`perform/1`** (impure, runs in the connection process): the request in, the flow's result out. Here are the
+  calls to `Zone.Presence`, `Cluster.*` and `Persistence`. It returns `{:error, :map_lost}` when it found the map
+  instance dead; every other result is the flow's own.
+- **`result/2`** (pure): the connection state and the result in, the new state and the effects out: the answer
+  packets, the log lines, a close.
+- **The types** `@type request` and `@type result`: the requests `perform/1` takes and the results it returns, used
+  in `@spec perform(request()) :: result()` and in the `@spec` of `result/2`, so Dialyzer checks both sides. Tagged
+  tuples, no structs.
+- **The tables of the flow**: answer packets, refusal codes, log levels and texts (`Zone.Link`: `ack`, `refuse`,
+  `level`, `refusal_text`).
+
+## What stays in `Zone.Handler`
+
+- The state struct `Zone.Handler.t()`.
+- The dispatch: one `handle_packet/2` clause per packet type and step that names the flow and calls its `packet/2`;
+  one `perform/1` clause per flow tag (`{:map_change, request}` → `{:map_change, Zone.Link.perform(request)}`); one
+  `handle_info/2` clause per flow tag that calls its `result/2`.
+- The one close for `{:error, :map_lost}` of any flow (`Zone: connection closed: map instance lost`, `warning`): the
+  flow tag is in the tag list of the `map_lost` clause, and `result/2` of a flow never receives it.
+- Map login, map entry, leave, auto-save, sight, movement, chat and actions.
+
+The handler names no request and no result of a flow.
+
+## Rules
+
+- The effects are the list of `Net.Handler` (`{:send, …}`, `{:log, …}`, `{:close, …}`, `{:perform, …}`) and nothing
+  else. A flow does not call `Logger`; `Net.Connection` adds the part and the peer address.
+- A log line that goes with an answer comes before the send, so a reader of the answer finds the line written.
+- A flow changes only the state fields it owns, and its moduledoc names them (`Zone.Link`: `step`, `presence`,
+  `menu`; `Zone.GmCommand`: none).
+- One flow hands over to another only by returning the other's effect (`&linkto`: `Zone.GmCommand.packet/2` returns
+  `Zone.Link.linkto/3`), never by calling its `perform/1`.
+- No catch-all clause on the flow's own `result()`: it is a closed set of our own values.
+- `packet/2` covers every state the handler's dispatch clause lets through.
+- A refactoring of a flow keeps the packets a connection receives and their order; transcripts, masks, deferrals and
+  expected packet lists of existing tests are not edited.
+
+## Testing a flow
+
+A flow is tested through its own module, without sockets (`test/zone/link_test.exs`,
+`test/zone/gm_command_flow_test.exs`). The test process is the connection: it enters a character into a map instance
+of world 200 (`Zone.Presence.enter/3`, `Zone.Presence.login_complete/1`) and builds the `%Zone.Handler{}` state.
+`TestFlow.run/1` (`test/support/test_flow.ex`) takes what `packet/2` returned and carries the effects out as
+`Net.Connection` does: a send is collected, a log line is written as `Zone: <message>, peer flow-test`, a close as
+`Zone: connection closed: <reason>, peer flow-test` and ends the run, a perform goes through `Zone.Handler.perform/1`
+and `Zone.Handler.handle_info/2`. The test asserts the sent packets, the state and, through `TestLog.capture/1`, the
+lines (level, part, text). Every refusal gets its packets and its line, every outcome its state. A pure step is also
+asserted on its own (`result/2` with a hand-built result).
+
+The socket tests (`test/map_change_test.exs`, `test/gm_command_test.exs`) and the replay tests stay for what other
+connections see and for the bytes on the wire.
+
+## Adding a flow
+
+1. A module in `Zone` with `@behaviour Zone.Flow`, `@type request`, `@type result`, `packet/2`, `perform/1` and
+   `result/2`, and a moduledoc that names its packets, its state fields and its refusals.
+2. A tag for the flow (an atom, such as `:map_change`); `packet/2` returns `{:perform, {tag, request}}`.
+3. In `Zone.Handler`: the `handle_packet/2` clauses for its packets and steps, one `perform/1` clause and one
+   `handle_info/2` clause for the tag.
+4. The tag in the tag list of the `{tag, {:error, :map_lost}}` clause of `Zone.Handler.handle_info/2`.
+5. A test file in `test/zone/` that calls the module directly through `TestFlow.run/1`.
+6. The sequence diagram in `docs/technical/flows/` and a line in the table "What a flow is" above.
