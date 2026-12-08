@@ -58,6 +58,12 @@ sequenceDiagram
     end
 ```
 
+A map instance stopped in order sends the snapshot of the player; the connection saves it (`Zone.Presence.leave_stopped/2`)
+before it closes, so `left the world: ...` comes before `connection closed: map instance stopped`. A map instance
+that is lost (the `:DOWN`, or any request of the connection that finds it dead, `Zone.Presence`) closes the
+connection with one `warning` line and saves nothing; a leave that finds it dead writes
+`save at leave failed: character <id>, map instance lost` and goes on as after any failed save at a leave.
+
 A Zone part stopped in order (`Zone.Supervisor` terminated, a node stop) stops its listener first: each Zone
 connection writes `connection closed: listener stopped` and runs the leave path while its map instance still runs.
 
@@ -95,6 +101,8 @@ connection writes `connection closed: listener stopped` and runs the leave path 
 | auto-save, database | `error` from `Persistence` and `Zone: auto-save failed: character <id>, database failure` | the player stays |
 | auto-save, player not on the map | `error`, `Zone: auto-save failed: character <id>, not on the map` | none |
 | leave, row gone or database | `error`, `Zone: save at leave failed: character <id>, <reason>` | the player is removed anyway; `0x0C18 {1}` still goes on to the list |
+| leave, map instance dead | `error`, `Zone: save at leave failed: character <id>, map instance lost` | nothing saved since the last save; `0x0C18 {1}` still goes on to the list |
+| auto-save, map instance dead | `warning`, `Zone: connection closed: map instance lost` | the connection closes; nothing saved since the last save |
 | leave, saved | `info`, `Zone: left the world: character <id>, map <map>` | |
 | `0x0C18 {1}` with an open map-login ticket and no Zone connection | `info`, `WorldManager: map-login ticket dropped: back to the character list` | the ticket is void; a later `0x1801` with it is refused (`no map-login ticket`) |
 | WorldManager: the Zone connection does not answer the leave in 5 s | `error`, `WorldManager: the Zone connection did not confirm the leave within 5 s` | the session keeps the Zone connection: `0x1001` answers `0x1002 {0x145}` until it ends |

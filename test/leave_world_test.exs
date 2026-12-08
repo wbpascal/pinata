@@ -253,6 +253,12 @@ defmodule LeaveWorldTest do
     on_exit(fn -> Application.delete_env(:pinata, key) end)
   end
 
+  # the map instance (suspended) has the call of a connection in its mailbox
+  defp waiting?(map, request) do
+    {:messages, messages} = Process.info(map, :messages)
+    Enum.any?(messages, &match?({:"$gen_call", _from, call} when elem(call, 0) == request, &1))
+  end
+
   # -- tests
 
   test "auto-save with a shortened interval: position and HP, no logout time", %{cid: cid} do
@@ -463,5 +469,46 @@ defmodule LeaveWorldTest do
     zone |> send!(<<0x71, 0x10>>) |> send!(<<0x72, 0x10>>) |> nothing!()
     {:ok, map} = Zone.MapInstance.whereis(0, "RouN")
     assert map_size(:sys.get_state(map).players) == 1
+  end
+
+  test "a map instance that dies under a move closes the connection with one line", %{cid: cid} do
+    {_wm, zone, _wm_handle, _handle} = checked_entry(cid)
+    {:ok, map} = Zone.MapInstance.whereis(0, "RouN")
+    :ok = :sys.suspend(map)
+
+    log =
+      TestLog.capture(fn ->
+        _ = send!(zone, <<0x17, 0x20, 6477::little-32, 9844::little-32, 6500::little-32, 9844::little-32>>)
+        wait_until(fn -> waiting?(map, :move) end)
+        Process.exit(map, :kill)
+        closed!(zone)
+      end)
+
+    assert [_] = Regex.scan(~r/\[warning\] Zone: connection closed: map instance lost, peer/, log)
+    refute log =~ "Zone: save at leave failed"
+    assert row(cid).logout_at == nil
+    wait_until(fn -> match?({:ok, pid} when pid != map, Zone.MapInstance.whereis(0, "RouN")) end)
+  end
+
+  test "a leave on a dead map instance writes one error line; 0x0C1F still answers", %{cid: cid} do
+    {wm, _zone, _wm_handle, _handle} = checked_entry(cid)
+    wm = wm_burst(wm)
+    {:ok, map} = Zone.MapInstance.whereis(0, "RouN")
+    :ok = :sys.suspend(map)
+
+    log =
+      TestLog.capture(fn ->
+        wm = send!(wm, <<0x18, 0x0C, 1>>) |> send!(<<0x1F, 0x0C, 0>>)
+        wait_until(fn -> waiting?(map, :leave) end)
+        Process.exit(map, :kill)
+        assert {:ok, %UserLoginworldAck{}, _wm} = TestClient.recv(wm)
+      end)
+
+    assert [_] =
+             Regex.scan(~r/\[error\] Zone: save at leave failed: character #{cid}, map instance lost, peer/, log)
+
+    refute log =~ "connection closed: map instance lost"
+    assert row(cid).logout_at == nil
+    wait_until(fn -> match?({:ok, pid} when pid != map, Zone.MapInstance.whereis(0, "RouN")) end)
   end
 end

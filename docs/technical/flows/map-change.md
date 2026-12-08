@@ -2,7 +2,7 @@
 
 How a character in the world goes to another map instance through a Gate NPC, the town portal or the GM command
 `&linkto` (`Zone.Handler`,
-`Zone.Link`, `Zone.MapInstance`, `Cluster.WorldManager.zone_of/2`, `Cluster.Sessions.reserve/2`,
+`Zone.Link`, `Zone.Presence`, `Zone.MapInstance`, `Cluster.WorldManager.zone_of/2`, `Cluster.Sessions.reserve/2`,
 `WorldManager.Handler`, `Persistence.save_character/4`). The old Zone connection asks WorldManager for the Zone node
 of the target map, saves the player, removes it from its map instance, parks the player struct in the WorldManager
 session as the reservation and sends `0x180A`. The client opens a new Zone connection, which redeems the reservation
@@ -94,21 +94,23 @@ sequenceDiagram
 3. **Town portal** (`0x181A {index}`, step `:in_world`): the player must stand within 1000 units of a shown NPC with
    mob name `Gate_Town` on its map; then the `TownPortal.shn` row of the index (`MapName`, `X`, `Y`, `MinLevel`) is
    the destination, map and client map both `MapName`. In step `:loading` the answer is `0x181B {0x19C2}`.
-4. **The change** (`Zone.Link.run/5`), each step only when the one before it succeeded: the `MapInfo` row of the
-   client map (its `ID` is `mapIndex`), the current player from the map instance, then (the map instance places
+4. **The change** (`Zone.Link.run/4`), each step only when the one before it succeeded. The connection first fetches
+   the live player from the map instance (`Zone.Presence.current/1`: level, map, position) and hands it over with its
+   `Zone.Presence`; then the `MapInfo` row of the client map (its `ID` is `mapIndex`), then (the map instance places
    every arriving player on a free cell, see "Differences"; `0x1809` carries the placed point)
-   - the same map instance: an auto-save (`:auto`), `relocate/3` (`0x1805` to the players in sight, the new position,
-     mode 0, mover and chat state reset, the handle kept) and `0x1809`; the connection goes back to step `:loading`
+   - the same map instance (`Zone.Presence.relocate/3`): an auto-save (`:auto`), `relocate/3` (`0x1805` to the
+     players in sight, the new position and the reset of `Zone.Player.reset/2`: mode 0, mover and chat state reset,
+     the handle and the direction kept) and `0x1809`; the connection goes back to step `:loading`
      and the client's next `0x1803` runs the burst and the WorldManager burst again. The auto-save timer of the first
      `0x1803` runs on (one timer per connection);
-   - another map instance: `Cluster.WorldManager.zone_of/2` (one call, single-node mode too), the save with
-     `{:map_change, minutes}` (play minutes since the map entry, `logout_at` set as at a leave, but no game log row:
-     a map change is never logged), `leave/2` on the map
-     instance, `Cluster.Sessions.reserve/2` and `0x180A` with the node's `public_host`, its Zone port and the session
+   - another map instance: `Cluster.WorldManager.zone_of/2` (one call, single-node mode too), then
+     `Zone.Presence.depart/2`: the save with `{:map_change, minutes}` (play minutes since the map entry, `logout_at`
+     set as at a leave, but no game log row: a map change is never logged) and `leave/2` on the map instance; then
+     `Cluster.Sessions.reserve/2` and `0x180A` with the node's `public_host`, its Zone port and the session
      handle. The connection goes to step `:left`: it saves nothing more and stays open until the client closes it.
    - another map instance of this node (the node `zone_of/2` names is this one, `Zone.MapInstance.whereis/2` finds
-     the instance) whose first `FieldList` row has the machine number (column `Fiesta`) of the player's map: an
-     auto-save (`:auto`, the old map and position), `Zone.MapInstance.enter/3` on the target instance under the
+     the instance) whose first `FieldList` row has the machine number (column `Fiesta`) of the player's map
+     (`Zone.Presence.hand_over/4`): an auto-save (`:auto`, the old map and position), `Zone.MapInstance.enter/3` on the target instance under the
      player's handle (mode 0, the target position, the reset of `Zone.Player.arrive/4`), `leave/2` on the old
      instance (`0x1805` to the players in sight) and `0x1809` on the same connection, which goes back to step
      `:loading` with the target instance as its map. The handle is kept, as the client keeps it. Handles are per map
@@ -116,7 +118,8 @@ sequenceDiagram
      falls back to the reconnect above, `0x180A`. Play minutes go on counting on the same connection.
 5. **Arrival**: the client connects to the address of `0x180A` (in single-node mode the same address and port) and
    sends `0x1801` with the session handle. The redeem returns an entry of kind `:map_change`; the new connection does
-   not load the character from the database but takes the parked struct (`Zone.Player.arrive/4`: the reserved map
+   not load the character from the database but takes the parked struct (`Zone.Presence.enter/3`,
+   `Zone.Player.arrive/4`, which shares the reset of `Zone.Player.reset/2`: the reserved map
    and position, the `FieldList` map type, the new connection, handle, mode 0, direction 90, dimension and sub-layer
    0, no mover, a fresh chat state) and runs the map entry of [`map-entry.md`](map-entry.md). The session does not
    join the character group a second time; it only monitors the new Zone connection.
@@ -165,6 +168,7 @@ A gate answers nothing on a refusal.
 | `warning` | `Zone: map change failed: not on the map` | the player was gone from the map instance |
 | `warning` | `Zone: map change refused: no free cell on <map> around (<x>, <y>)` | neither the target point nor the map's regen point has a free cell in reach; refused (`0x19C2` for a town portal) |
 | `info` | `Zone: map <map>: no free cell around (<x>, <y>), placed at the regen point` | an arriving player was placed around the map's regen point instead |
+| `warning` | `Zone: connection closed: map instance lost` | the map instance died during the change; nothing more is sent |
 | `warning` | `Zone: connection closed: map change failed: no session` | the session ended, or the player went back to the character list, between the save and the reservation; the player is saved and removed |
 | `info` | `WorldManager: map-login ticket dropped: back to the character list` | `0x0C18 {1}` while the reservation is open |
 | `debug` | `Zone: NPC click dropped: role <role> is not built` | a click on an NPC of another role |
@@ -202,6 +206,11 @@ A gate answers nothing on a refusal.
 - **The option pushes** `0x7032` to `0x7034` are not repeated at a map change in the capture `walk-run-portals`:
   after each of the five changes the WorldManager connection sends only `0x5826` and `0x182A`. The rebuild does the
   same: the pushes follow `0x1003` only.
+
+- **Known limit** (issue 176): a change to another Zone connection saves the player fetched before the change, but
+  the reservation parks the newer snapshot the removal returns. Closing the gap would mean putting the player back
+  on the map after a failed save, which sends disappear and appear packets. Harmless for items (issue 159: no item
+  or cen in the periodic save).
 
 ## Not checked
 

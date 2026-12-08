@@ -311,6 +311,32 @@ defmodule MapEntryTest do
     assert [_] = Regex.scan(~r/map entry failed/, log)
   end
 
+  # the map instance (suspended) has the call of a connection in its mailbox
+  defp waiting?(map, request) do
+    {:messages, messages} = Process.info(map, :messages)
+    Enum.any?(messages, &match?({:"$gen_call", _from, call} when elem(call, 0) == request, &1))
+  end
+
+  test "a map instance that dies under the entry closes without 0x1804, one line" do
+    {wm, handle} = world_login("admin")
+    {body, _wm} = char_login(wm, 0)
+    assert body == ack_1003()
+    {:ok, map} = Zone.MapInstance.whereis(0, "RouN")
+    :ok = :sys.suspend(map)
+
+    log =
+      TestLog.capture(fn ->
+        zone = TestPorts.endpoint(:zone) |> connect() |> send!(map_login(handle))
+        wait_until(fn -> waiting?(map, :enter) end)
+        Process.exit(map, :kill)
+        assert TestClient.recv_raw(zone) == {:error, :closed}
+      end)
+
+    assert [_] = Regex.scan(~r/\[warning\] Zone: connection closed: map instance lost, peer/, log)
+    refute log =~ "map entry failed"
+    wait_until(fn -> match?({:ok, pid} when pid != map, Zone.MapInstance.whereis(0, "RouN")) end)
+  end
+
   defp saved_at!(cid, {x, y}),
     do: Persistence.Repo.active().query!("UPDATE characters SET login_x = #{x}, login_y = #{y} WHERE id = #{cid}")
 
