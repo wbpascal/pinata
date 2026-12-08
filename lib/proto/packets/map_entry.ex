@@ -150,12 +150,17 @@ defmodule Proto.Packets.CharClientPassiveCmd do
 end
 
 defmodule Proto.Packets.CharClientItemCmd do
-  @moduledoc "0x1047 NC_CHAR_CLIENT_ITEM_CMD, server to client: the items of one box (the list is milestone 3)."
+  @moduledoc """
+  0x1047 NC_CHAR_CLIENT_ITEM_CMD, server to client: the items of one box. `items` are `count` records
+  `<<datasize, location::little-16, item_id::little-16, attr::binary>>` with `datasize = 4 + byte_size(attr)` and
+  `location = box <<< 10 ||| slot` (`Proto.Packets.ItemAttr` encodes `attr`). Flag bit 0 clears the box first.
+  """
   use Proto.Packet, opcode: 0x1047
   # official: numofitem
   field :count, :u8
   field :box, :u8
   field :flag, :u8
+  field :items, :rest
 end
 
 defmodule Proto.Packets.CharClientChartitleCmd do

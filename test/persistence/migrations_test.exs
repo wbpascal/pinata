@@ -103,8 +103,13 @@ defmodule Persistence.MigrationsTest do
     assert :ok = Application.start(:pinata)
     assert_copied(Persistence.Repo.active())
     more.()
-    assert {:ok, %{name: "Oldie", login_map: "Rou", admin_level: 0} = loaded} = Persistence.load_character(0, 7, 1)
-    assert Persistence.Equipment.worn(loaded.equipment) == [%{slot: 12, item_id: 250, upgrade: 3}]
+    assert {:ok, %{name: "Oldie", login_map: "Rou", admin_level: 0}} = Persistence.load_character(0, 7, 1)
+    assert {:ok, %{instances: instances}} = Persistence.load_items(0, 7, 1)
+
+    assert for(%{box: 8} = i <- instances, do: Map.take(i, [:slot, :item_id, :upgrade])) == [
+             %{slot: 12, item_id: 250, upgrade: 3}
+           ]
+
     assert %{rows: [["world_entered"]]} = game_log_types()
   end
 

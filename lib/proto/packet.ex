@@ -9,6 +9,7 @@ defmodule Proto.Packet do
       field :equip, {:u16s, 20}                   # list of integers
       field :text, {:counted, :u8}                # u8 length, then that many bytes; must be the last entry or be followed only by a `:records` field
       field :links, {:records, :count, 0x67}      # count (an earlier integer field) x 0x67 opaque bytes; must be the last entry or be followed only by `:records` fields
+      field :items, :rest                         # the rest of the payload, untouched; must be the last entry
       field :avatar, MyApp.Avatar                 # nested struct (any module using this DSL)
       bits [gender: 1, chrclass: 5, race: 2]      # one byte, most significant bit first
       array :worlds, MyApp.World, count: :u8      # must be the last entry
@@ -143,6 +144,22 @@ defmodule Proto.Packet do
       size: nil,
       sub: nil,
       doc: [{name, "bytes[#{count_field} x #{n}]"}]
+    }
+  end
+
+  # the rest of the payload, untouched; must be the last entry
+  defp entry({:field, name, :rest}) do
+    v = Macro.var(name, nil)
+
+    %{
+      keys: [{name, quote(do: binary())}],
+      pat: [bin_seg(v)],
+      pre: [],
+      vals: [{name, v}],
+      enc: [bin_seg(v)],
+      size: nil,
+      sub: nil,
+      doc: [{name, "bytes[rest]"}]
     }
   end
 

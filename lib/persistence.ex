@@ -19,6 +19,7 @@ defmodule Persistence do
   alias Persistence.Skill
 
   @equipped 8
+  @inventory 9
 
   @type character :: %{
           id: pos_integer(),
@@ -101,7 +102,6 @@ defmodule Persistence do
           login_y: non_neg_integer(),
           hp: non_neg_integer(),
           sp: non_neg_integer(),
-          money: non_neg_integer(),
           hp_stones: non_neg_integer(),
           sp_stones: non_neg_integer(),
           race: non_neg_integer(),
@@ -110,11 +110,22 @@ defmodule Persistence do
           hair: non_neg_integer(),
           hair_color: non_neg_integer(),
           face: non_neg_integer(),
-          admin_level: 0..255,
-          equipment: Equipment.t()
+          admin_level: 0..255
         }
 
-  @loaded_keys [:id, :slot, :name, :level, :exp, :login_map, :login_x, :login_y, :hp, :sp, :money] ++
+  @type item_instance :: %{
+          key: pos_integer(),
+          box: 8 | 9,
+          slot: integer(),
+          item_id: 0..0xFFFF,
+          lot: pos_integer(),
+          upgrade: 0..255,
+          expires_at: DateTime.t() | nil,
+          attributes: %{optional(String.t()) => term()}
+        }
+  @type loaded_items :: %{cen: non_neg_integer(), instances: [item_instance()]}
+
+  @loaded_keys [:id, :slot, :name, :level, :exp, :login_map, :login_x, :login_y, :hp, :sp] ++
                  [:hp_stones, :sp_stones, :race, :class, :gender, :hair, :hair_color, :face, :admin_level]
 
   @doc "The characters of an account in a world, ordered by slot, each with its equipment (`Persistence.Equipment`)."
@@ -145,8 +156,8 @@ defmodule Persistence do
   end
 
   @doc """
-  The character of the entry into the world (Zone): its stored state and its equipment (`Persistence.Equipment`).
-  The entry calls it once; a map change does not. It writes the game log row `world_entered` in its transaction.
+  The character of the entry into the world (Zone): its stored state, without items and cen (`load_items/3`). The
+  entry calls it once; a map change does not. It writes the game log row `world_entered` in its transaction.
   """
   @spec load_character(non_neg_integer(), pos_integer(), pos_integer()) ::
           {:ok, loaded_character()} | {:error, :not_found | :database}
@@ -165,15 +176,54 @@ defmodule Persistence do
   end
 
   defp loaded(repo, character, now) do
-    equipment =
-      from(i in ItemInstance, where: i.character_id == ^character.id and i.box == @equipped, order_by: i.slot)
-      |> repo.all()
-      |> Equipment.new()
-
     entered = %{account_id: character.account_id, character_id: character.id, map: character.login_map}
 
-    with :ok <- GameLog.write(repo, :world_entered, now, entered),
-         do: {:ok, character |> Map.take(@loaded_keys) |> Map.put(:equipment, equipment)}
+    with :ok <- GameLog.write(repo, :world_entered, now, entered), do: {:ok, Map.take(character, @loaded_keys)}
+  end
+
+  @doc """
+  The item instances of inventory (box 9) and equipment (box 8) of a character, in box and slot order, and its cen,
+  read by the Zone at every map login (ADR 0015). It writes nothing.
+  """
+  @spec load_items(non_neg_integer(), pos_integer(), pos_integer()) ::
+          {:ok, loaded_items()} | {:error, :not_found | :database}
+  def load_items(world_id, account_id, character_id) do
+    repo = Repo.active()
+
+    transact(repo, "load_items", fn ->
+      money =
+        repo.one(
+          from(c in Character,
+            where: c.world_id == ^world_id and c.account_id == ^account_id and c.id == ^character_id,
+            select: c.money
+          )
+        )
+
+      case money do
+        nil -> {:error, :not_found}
+        cen -> {:ok, %{cen: cen, instances: instances(repo, character_id)}}
+      end
+    end)
+  end
+
+  defp instances(repo, character_id) do
+    from(i in ItemInstance,
+      where: i.character_id == ^character_id and (i.box == @inventory or i.box == @equipped),
+      order_by: [i.box, i.slot]
+    )
+    |> repo.all()
+    |> Enum.map(
+      &%{
+        key: &1.id,
+        box: &1.box,
+        slot: &1.slot,
+        item_id: &1.item_id,
+        lot: &1.lot,
+        upgrade: &1.upgrade,
+        expires_at: &1.expires_at,
+        attributes: &1.attributes
+      }
+    )
   end
 
   @doc """

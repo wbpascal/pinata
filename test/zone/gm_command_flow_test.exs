@@ -30,7 +30,7 @@ defmodule Zone.GmCommandFlowTest do
       map: "RouN"
     }
 
-    assert {:ok, %Zone.Presence{} = p, %Zone.Player{}} = Zone.Presence.enter(entry, "127.0.0.1", self())
+    assert {:ok, %Zone.Presence{} = p, %Zone.Player{}, %Zone.Items{}} = Zone.Presence.enter(entry, "127.0.0.1", self())
     assert {:ok, _packets} = Zone.Presence.login_complete(p)
     %{map: map, p: p}
   end

@@ -193,7 +193,7 @@ defmodule Replay.HarnessTest do
 
     @impl Net.Handler
     def handle_packet(state, %MiscSeedAck{seed: 20}),
-      do: {state, [{:send, %Proto.Packets.CharClientItemCmd{count: 0, box: 15, flag: 1}}]}
+      do: {state, [{:send, %Proto.Packets.CharClientItemCmd{count: 0, box: 15, flag: 1, items: <<>>}}]}
 
     def handle_packet(state, %MiscSeedAck{seed: 21}),
       do: {state, [{:send, %Replay.Unbuilt.ItemSellItemInsertCmd{handle: 0, item_id: 3000, attr: <<1, 0::800>>}}]}

@@ -360,6 +360,67 @@ defmodule EnterWorldTest do
                Zone.Handler.handle_packet(loading, %Proto.Packets.MapLogincompleteCmd{})
     end
 
+    defp entered_player do
+      character = %{
+        id: 1,
+        slot: 0,
+        name: "X",
+        level: 1,
+        exp: 0,
+        login_map: "RouN",
+        login_x: 100,
+        login_y: 200,
+        hp: 10,
+        sp: 10,
+        hp_stones: 0,
+        sp_stones: 0,
+        race: 0,
+        class: 1,
+        gender: 0,
+        hair: 0,
+        hair_color: 0,
+        face: 0,
+        admin_level: 0
+      }
+
+      %Zone.Player{
+        character: character,
+        world_no: 0,
+        map: "RouN",
+        x: 100,
+        y: 200,
+        walk_speed: 33,
+        run_speed: 127,
+        map_type: 0,
+        equipment: Persistence.Equipment.new([]),
+        address: "127.0.0.1",
+        last_good: {100, 200},
+        handle: 8000
+      }
+    end
+
+    defp entered_items(cells),
+      do: %Zone.Items{owner: %{world_id: 0, account_id: 1, character_id: 1}, cen: 0, cells: cells}
+
+    test "the map login stores the item state and writes the skipped lines before the burst" do
+      state = %Zone.Handler{checksums: [], step: :login}
+      items = entered_items(%{{9, 0} => :unknown, {9, 1} => :invalid, {8, 7} => :invalid})
+
+      assert {%{step: :loading, items: ^items}, effects} =
+               Zone.Handler.handle_info(state, {:entered, {:ok, presence(), entered_player(), items}})
+
+      assert [
+               {:log, :warning, "map login: character 1: 1 item instances of unknown items not sent"},
+               {:log, :warning, "map login: character 1: 2 item instances with unreadable attributes not sent"},
+               {:send, %Proto.Packets.CharClientBaseCmd{}} | _
+             ] = effects
+
+      assert {_, [{:send, _} | _] = sends} =
+               Zone.Handler.handle_info(state, {:entered, {:ok, presence(), entered_player(), entered_items(%{})}})
+
+      assert Enum.all?(sends, &match?({:send, _}, &1))
+    end
+
     test "a dead map instance closes with one line whatever was asked" do
       state = %Zone.Handler{checksums: [], step: :in_world, presence: presence()}
       e = {:error, :map_lost}

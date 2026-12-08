@@ -65,9 +65,9 @@ defmodule Zone.MapEntry.Placeholders do
   @spec passives(Zone.Player.t()) :: [struct()]
   def passives(%Zone.Player{}), do: [%CharClientPassiveCmd{count: 0}]
 
-  @doc "Placeholder until milestone 3 (items): `0x1047` for the boxes 9, 8, 12 and 15, each empty with flag 1 (clear the box)."
-  @spec items(Zone.Player.t()) :: [struct()]
-  def items(%Zone.Player{}), do: for(box <- [9, 8, 12, 15], do: %CharClientItemCmd{count: 0, box: box, flag: 1})
+  @doc "Placeholder until milestone 9 (charged items: the action box): `0x1047` for box 15, empty with flag 1. The original sends it for an empty box too."
+  @spec action_box(Zone.Player.t()) :: [struct()]
+  def action_box(%Zone.Player{}), do: [%CharClientItemCmd{count: 0, box: 15, flag: 1, items: <<>>}]
 
   @doc "Placeholder until milestone 6 (titles): `0x1049` with no title."
   @spec titles(Zone.Player.t()) :: [struct()]
@@ -168,7 +168,7 @@ defmodule Zone.MapEntry.Placeholders do
     ]
   end
 
-  @doc "Placeholder until milestone 3 (reward inventory): the answer `0x302D` to `0x302C`, empty (P02-B3: the stray byte of the original is 0)."
+  @doc "Placeholder until milestone 5 (quests: the reward inventory): the answer `0x302D` to `0x302C`, empty (P02-B3: the stray byte of the original is 0)."
   @spec reward_inventory() :: ItemRewardinvenopenAck.t()
   def reward_inventory, do: %ItemRewardinvenopenAck{count: 0, stray: 0}
 

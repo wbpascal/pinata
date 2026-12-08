@@ -125,7 +125,9 @@ sequenceDiagram
      instance: when the handle is in use on the target instance (or the target cannot take the player), the change
      falls back to the reconnect above, `0x180A`. Play minutes go on counting on the same connection.
 5. **Arrival**: the client connects to the address of `0x180A` (in single-node mode the same address and port) and
-   sends `0x1801` with the session handle. The redeem returns a `Cluster.Reservation.Entry` of kind `:map_change`; the new connection does
+   sends `0x1801` with the session handle. The redeem returns a `Cluster.Reservation.Entry` of kind `:map_change`; the
+   new connection reads the item instances and the cen again (`Zone.Items.load/3`, `Persistence.load_items/3`; the
+   parked struct carries neither, and its equipment look is replaced by the one read), does
    not load the character from the database but takes the parked struct (`Zone.Presence.enter/3`,
    `Zone.Player.arrive/4`, which shares the reset of `Zone.Player.reset/2`: the reserved map
    and position, the `FieldList` map type, the new connection, handle, mode 0, direction 90, dimension and sub-layer

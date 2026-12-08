@@ -56,7 +56,7 @@ A number argument is read as `sscanf("%d")` (`Zone.GmCommand.number/1`): no digi
 32-bit range.
 
 The admin level is the column `characters.admin_level`, loaded with the character at the first map login
-(`Persistence.load_character/3`, `Zone.Player.new/4`), kept in the player struct across map changes and copied
+(`Persistence.load_character/3`, `Zone.Player.new/5`), kept in the player struct across map changes and copied
 into the connection's `Zone.Presence` at every map entry. The task
 `Persistence.Release.set_admin_level/3` writes only the database.
 

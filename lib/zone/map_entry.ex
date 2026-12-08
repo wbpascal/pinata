@@ -5,7 +5,9 @@ defmodule Zone.MapEntry do
   functions here, placeholder steps are in `Zone.MapEntry.Placeholders`, tagged with the milestone that owns them.
   A packet the rebuild does not send yet has a comment at its original position.
 
-  `login/1` is the answer to an accepted `0x1801` (`0x1038` … `0x1802`), `login_complete/2` the answer to `0x1803`;
+  `login/2` is the answer to an accepted `0x1801` (`0x1038` … `0x1802`); its second argument is the item state of the
+  connection (`Zone.Items`), which gives the cen of `0x1038` and the boxes of `0x1047`. `login_complete/2` is the
+  answer to `0x1803`;
   its second argument are the packets of the sight exchange (`0x1C07` / `0x1C09`, `Zone.Sight.entry/2`), which the
   map instance computes and which go out after `0x583A`.
   """
@@ -21,18 +23,18 @@ defmodule Zone.MapEntry do
   alias Proto.Packets.MapLoginAck
   alias Zone.MapEntry.Placeholders
 
-  @doc "The burst after an accepted `0x1801`, in wire order."
-  @spec login(Zone.Player.t()) :: [struct()]
-  def login(%Zone.Player{} = player), do: Enum.flat_map(login_steps(), & &1.(player))
+  @doc "The burst after an accepted `0x1801`, in wire order, with the cen and the item boxes of the item state."
+  @spec login(Zone.Player.t(), Zone.Items.t()) :: [struct()]
+  def login(%Zone.Player{} = player, %Zone.Items{} = items), do: Enum.flat_map(login_steps(items), & &1.(player))
 
   @doc "The burst after `0x1803`, in wire order."
   @spec login_complete(Zone.Player.t(), [struct()]) :: [struct()]
   def login_complete(%Zone.Player{} = player, sight_packets),
     do: Enum.flat_map(login_complete_steps(sight_packets), & &1.(player))
 
-  defp login_steps do
+  defp login_steps(items) do
     [
-      &base/1,
+      fn player -> base(player, items) end,
       &shape/1,
       &Placeholders.quest_doing/1,
       &Placeholders.quest_done/1,
@@ -40,7 +42,9 @@ defmodule Zone.MapEntry do
       &Placeholders.quest_repeat/1,
       &Placeholders.skills/1,
       &Placeholders.passives/1,
-      &Placeholders.items/1,
+      fn _player -> item_boxes(items) end,
+      # absent: 0x1047 box 12 (mini-house items), milestone 11; the original sends none for an empty box
+      &Placeholders.action_box/1,
       &Placeholders.titles/1,
       &Placeholders.charged_buffs/1,
       &Placeholders.party/1,
@@ -77,7 +81,7 @@ defmodule Zone.MapEntry do
     ]
   end
 
-  defp base(%Zone.Player{character: c} = p) do
+  defp base(%Zone.Player{character: c} = p, %Zone.Items{cen: cen}) do
     [
       %CharClientBaseCmd{
         chrregnum: c.id,
@@ -93,7 +97,7 @@ defmodule Zone.MapEntry do
         sp: c.sp,
         lp: 0,
         fame: 0,
-        money: c.money,
+        money: cen,
         map: p.map,
         x: p.x,
         y: p.y,
@@ -119,6 +123,9 @@ defmodule Zone.MapEntry do
         faceshape: c.face
       }
     ]
+
+  # 0x1047 of box 9, then box 8, with the attribute bytes of each instance; nothing for an empty box
+  defp item_boxes(%Zone.Items{} = items), do: Zone.Items.box_packets(items)
 
   defp map_login_ack(%Zone.Player{} = p),
     do: [%MapLoginAck{handle: p.handle, param: Placeholders.parameters(p), x: p.x, y: p.y}]

@@ -111,6 +111,10 @@ The three WorldManager lines are written before their `0x1002` is sent. Telemetr
 
 No `0x104B` / `0x101C` round trip to the Character server and no `0x0C1A`. No `0x111D` (tutorial map). The WorldManager option pushes `0x7032`, `0x7033` and `0x7034` after `0x1003` are sent empty (count 0): milestone 4 fills the shortcut bar (`0x7032`), milestone 6 the key map and the game options (`0x7033`, `0x7034`). The client needs all three to leave "Connecting to the server"; with an empty list it keeps its built-in key map and options. The original sends them about 50 ms after `0x1003`, the rebuild at once. What an accepted `0x1801` sends: [`map-entry.md`](map-entry.md).
 
+The tutorial skip `0x1111 {1}` gives no item. The original gives the new character its tutorial weapon there
+(`DEFAULT_ITEM` of `TutorialCharacterData.txt`, D02 §8; weapon 1750 of `X14B` in the capture
+`26_11_15_14_second-client-in-sight`); no issue owns it yet.
+
 ## Not checked
 
 What the client shows for `0x141` and `0x590`, and the text of `0x147` during a map change.

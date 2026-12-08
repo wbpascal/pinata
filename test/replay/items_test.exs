@@ -35,7 +35,7 @@ defmodule Replay.ItemsTest do
     assert seeds != []
 
     for seed <- seeds do
-      assert Factory.item_attr(owner, seed.box, seed.slot) == Items.without_stale(seed.item_id, seed.attr),
+      assert Factory.item_attr(owner, seed.box, seed.slot, TestClock) == Items.without_stale(seed.item_id, seed.attr),
              "#{inspect(owner)} box #{seed.box} slot #{seed.slot} item #{seed.item_id}"
     end
   end

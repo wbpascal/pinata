@@ -254,7 +254,7 @@ defmodule Persistence.CharactersTest do
   end
 
   describe "load_character/3" do
-    test "the stored values and the equipment in slot order", %{id: id} do
+    test "the stored values, without items and cen", %{id: id} do
       c =
         Factory.character(id, %{
           slot: 1,
@@ -293,7 +293,6 @@ defmodule Persistence.CharactersTest do
                login_y: 9844,
                hp: 52,
                sp: 10,
-               money: 99_999_634_524,
                hp_stones: 3,
                sp_stones: 4,
                race: 2,
@@ -302,12 +301,7 @@ defmodule Persistence.CharactersTest do
                hair: 4,
                hair_color: 5,
                face: 6,
-               admin_level: 100,
-               equipment:
-                 Persistence.Equipment.new([
-                   %{slot: 10, item_id: 1250, upgrade: 3},
-                   %{slot: 25, item_id: 30_817, upgrade: 0}
-                 ])
+               admin_level: 100
              }
     end
 
@@ -322,6 +316,107 @@ defmodule Persistence.CharactersTest do
       Persistence.Repo.active().query!("ALTER TABLE characters RENAME TO characters_off")
       on_exit(fn -> Persistence.Repo.active().query!("ALTER TABLE characters_off RENAME TO characters") end)
       assert {:error, :database} = Persistence.load_character(0, id, 1)
+    end
+  end
+
+  describe "load_items/3" do
+    test "the cen and the instances of inventory and equipment in box and slot order", %{id: id} do
+      c = Factory.character(id, %{slot: 0, name: "Items", money: 99_999_634_524})
+      other = Factory.character(id, %{slot: 1, name: "Other"})
+      expires_at = ~U[2026-11-15 21:30:00Z]
+      repo = Persistence.Repo.active()
+
+      worn = Factory.item(c.id, 12, 1250, 3)
+      Factory.item(c.id, 7, 5000)
+      Factory.item(other.id, 7, 5000)
+
+      seed = fn owner, box, slot, item_id, lot ->
+        Factory.item_instance(%{owner: owner, box: box, slot: slot, item_id: item_id, lot: lot, attr: nil})
+      end
+
+      seed.({:character, c.id}, 9, 3, 3203, 50)
+      seed.({:character, c.id}, 9, 0, 1250, 1)
+      seed.({:character, c.id}, 12, 0, 31_000, 1)
+      seed.({:character, other.id}, 9, 0, 3203, 2)
+      seed.({:account, id}, 6, 0, 3203, 7)
+
+      {1, _} =
+        repo.update_all(
+          from(i in Persistence.ItemInstance, where: i.character_id == ^c.id and i.box == 9 and i.slot == 0),
+          set: [expires_at: expires_at, attributes: %{"bound" => true}]
+        )
+
+      key = fn box, slot ->
+        repo.one!(
+          from(i in Persistence.ItemInstance,
+            where: i.character_id == ^c.id and i.box == ^box and i.slot == ^slot,
+            select: i.id
+          )
+        )
+      end
+
+      assert {:ok, %{cen: 99_999_634_524, instances: instances}} = Persistence.load_items(0, id, c.id)
+
+      assert instances == [
+               %{
+                 key: key.(8, 7),
+                 box: 8,
+                 slot: 7,
+                 item_id: 5000,
+                 lot: 1,
+                 upgrade: 0,
+                 expires_at: nil,
+                 attributes: %{}
+               },
+               %{
+                 key: worn.id,
+                 box: 8,
+                 slot: 12,
+                 item_id: 1250,
+                 lot: 1,
+                 upgrade: 3,
+                 expires_at: nil,
+                 attributes: %{}
+               },
+               %{
+                 key: key.(9, 0),
+                 box: 9,
+                 slot: 0,
+                 item_id: 1250,
+                 lot: 1,
+                 upgrade: 0,
+                 expires_at: expires_at,
+                 attributes: %{"bound" => true}
+               },
+               %{
+                 key: key.(9, 3),
+                 box: 9,
+                 slot: 3,
+                 item_id: 3203,
+                 lot: 50,
+                 upgrade: 0,
+                 expires_at: nil,
+                 attributes: %{}
+               }
+             ]
+    end
+
+    test "a character without items has an empty list", %{id: id} do
+      c = Factory.character(id, %{slot: 0, name: "Empty", money: 12})
+      assert {:ok, %{cen: 12, instances: []}} = Persistence.load_items(0, id, c.id)
+    end
+
+    test "another account's character and another world are not found", %{id: id} do
+      {:ok, other} = Persistence.create_account("other", "pw")
+      c = Factory.character(other, %{name: "Theirs"})
+      assert {:error, :not_found} = Persistence.load_items(0, id, c.id)
+      assert {:error, :not_found} = Persistence.load_items(1, other, c.id)
+    end
+
+    test "a database failure is an error value", %{id: id} do
+      Persistence.Repo.active().query!("ALTER TABLE characters RENAME TO characters_off")
+      on_exit(fn -> Persistence.Repo.active().query!("ALTER TABLE characters_off RENAME TO characters") end)
+      assert {:error, :database} = Persistence.load_items(0, id, 1)
     end
   end
 

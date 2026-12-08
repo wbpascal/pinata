@@ -4,6 +4,10 @@ defmodule Zone.Player do
   (`Zone.MapEntry`). Built by the Zone connection from the stored character and the session entry; the map
   instance sets `handle` and `mode` (0 after the entry, 1 after `0x1803`).
 
+  `equipment` is the equipment look (`Persistence.Equipment`), built by the Zone connection from its item state
+  (`Zone.Items.equipment/1`) at every map login. The item instances and the cen are not here: the connection holds
+  them (`Zone.Items`, ADR 0015).
+
   `admin_level` is the stored admin level of the character (0 for a player, above 0 for a GM), read at every map
   login; the GM commands check it (`Zone.GmCommand`).
 
@@ -88,12 +92,18 @@ defmodule Zone.Player do
 
   @doc """
   The player of a loaded character entering the map of the session entry. Speeds come from `ChrCommon`
-  (`WalkSpeed`, `RunSpeed`), the map type from the first `FieldList` row of the map, the equipment is the loaded one
-  (`Persistence.Equipment`; its briefs: `Zone.Equipment`). A missing `ChrCommon` or `FieldList` row is `{:error, :game_data}`.
+  (`WalkSpeed`, `RunSpeed`), the map type from the first `FieldList` row of the map, `equipment` is the look the
+  connection built from its item state (`Zone.Items.equipment/1`; its briefs: `Zone.Equipment`). A missing
+  `ChrCommon` or `FieldList` row is `{:error, :game_data}`.
   """
-  @spec new(Persistence.loaded_character(), Cluster.Reservation.Entry.t(), String.t(), pid()) ::
-          {:ok, t()} | {:error, :game_data}
-  def new(character, %Cluster.Reservation.Entry{} = entry, address, conn) do
+  @spec new(
+          Persistence.loaded_character(),
+          Persistence.Equipment.t(),
+          Cluster.Reservation.Entry.t(),
+          String.t(),
+          pid()
+        ) :: {:ok, t()} | {:error, :game_data}
+  def new(character, %Persistence.Equipment{} = equipment, %Cluster.Reservation.Entry{} = entry, address, conn) do
     with {:ok, %{argument: walk}} <- GameData.fetch(GameData.ChrCommon, "WalkSpeed"),
          {:ok, %{argument: run}} <- GameData.fetch(GameData.ChrCommon, "RunSpeed"),
          [field | _] <- GameData.lookup(GameData.FieldList, :map_id_client, entry.map) do
@@ -108,7 +118,7 @@ defmodule Zone.Player do
          walk_speed: walk,
          run_speed: run,
          map_type: field.kq,
-         equipment: character.equipment,
+         equipment: equipment,
          address: address,
          conn: conn,
          admin_level: character.admin_level

@@ -74,9 +74,13 @@ defmodule Factory do
   Inserts an item instance from a seed (`Replay.Items.seed/0`): the seed's lot and the stored form of its attribute
   bytes (the class's default for `attr: nil`). A character's instance takes the character's world and account; an
   instance of the account storage is stored in world 0 without a character.
+
+  `clock` converts the wire end time (server-local) to the stored UTC `expires_at`: the server's `Clock` by default;
+  a replay setup passes `TestClock`, the clock of every replay (UTC+1, as the captures were recorded), so that the
+  stored `expires_at` does not depend on the time zone of the host.
   """
-  @spec item_instance(Replay.Items.seed()) :: :stored
-  def item_instance(%{owner: owner, box: box, slot: slot, item_id: item_id, lot: lot, attr: attr}) do
+  @spec item_instance(Replay.Items.seed(), module()) :: :stored
+  def item_instance(%{owner: owner, box: box, slot: slot, item_id: item_id, lot: lot, attr: attr}, clock \\ Clock) do
     repo = Persistence.Repo.active()
     stored = stored(item_id, attr)
 
@@ -100,7 +104,7 @@ defmodule Factory do
             item_id: item_id,
             lot: lot,
             upgrade: stored.upgrade,
-            expires_at: expires_at(stored.end_time),
+            expires_at: expires_at(stored.end_time, clock),
             attributes: stored.attributes
           })
         )
@@ -128,12 +132,12 @@ defmodule Factory do
     end
   end
 
-  # The inverse of `Clock.local_time/1`: the wire end time is server-local wall-clock time, `expires_at` is UTC.
-  defp expires_at(nil), do: nil
+  # The inverse of `local_time/1` of the clock: the wire end time is server-local wall-clock time, `expires_at` is UTC.
+  defp expires_at(nil, _clock), do: nil
 
-  defp expires_at(%NaiveDateTime{} = local) do
+  defp expires_at(%NaiveDateTime{} = local, clock) do
     g = :calendar.datetime_to_gregorian_seconds(NaiveDateTime.to_erl(local)) - @epoch
-    offset = :calendar.datetime_to_gregorian_seconds(Clock.local_time(g)) - @epoch - g
+    offset = :calendar.datetime_to_gregorian_seconds(clock.local_time(g)) - @epoch - g
     DateTime.from_unix!(g - offset)
   end
 
@@ -148,16 +152,19 @@ defmodule Factory do
     )
   end
 
-  @doc "The wire attribute of the stored instance of an owner, box and slot (`Proto.Packets.ItemAttr.encode/1`)."
-  @spec item_attr(Replay.Items.owner(), non_neg_integer(), non_neg_integer()) :: binary()
-  def item_attr(owner, box, slot) do
+  @doc """
+  The wire attribute of the stored instance of an owner, box and slot (`Proto.Packets.ItemAttr.encode/1`); `clock`
+  converts `expires_at` as in `item_instance/2`.
+  """
+  @spec item_attr(Replay.Items.owner(), non_neg_integer(), non_neg_integer(), module()) :: binary()
+  def item_attr(owner, box, slot, clock \\ Clock) do
     row = Persistence.Repo.active().one!(from i in owner_query(owner), where: i.box == ^box and i.slot == ^slot)
 
     case GameData.fetch(GameData.ItemInfo, row.item_id) do
       {:ok, %{class: class}} ->
         end_time =
           if row.expires_at,
-            do: NaiveDateTime.from_erl!(Clock.local_time(DateTime.to_unix(row.expires_at))),
+            do: NaiveDateTime.from_erl!(clock.local_time(DateTime.to_unix(row.expires_at))),
             else: nil
 
         stored = %{lot: row.lot, upgrade: row.upgrade, end_time: end_time, attributes: row.attributes}

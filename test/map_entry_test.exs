@@ -85,9 +85,14 @@ defmodule MapEntryTest do
       <<0xD7, 0x10, cid::little-32, 0::16>>,
       <<0x3D, 0x10, 0, 3, 0::16, cid::little-32, 0::16>>,
       <<0x3E, 0x10, 0::16>>,
-      <<0x47, 0x10, 0, 9, 1>>,
-      <<0x47, 0x10, 0, 8, 1>>,
-      <<0x47, 0x10, 0, 12, 1>>,
+      # box 8 with the worn weapon 1250 in slot 10: the payload of index 33 of 26_11_15_walk-run-portals with the
+      # flag byte 0x01; no box 9 (empty) and no box 12; box 15 empty
+      <<0x47, 0x10>> <>
+        Base.decode16!(
+          "010801450a20e20400000000000000ffff00000000ffff00000000ffff00000000ffff000000000000000000000000" <>
+            "000000000000000000ffffffffffffffffff0000000000000000",
+          case: :lower
+        ),
       <<0x47, 0x10, 0, 15, 1>>,
       <<0x49, 0x10, 0, 0, 0::16, 0::16>>,
       <<0x4A, 0x10, 0::16>>,
@@ -412,5 +417,70 @@ defmodule MapEntryTest do
       |> first_burst(cid)
 
     assert map_size(:sys.get_state(map).players) == 1
+  end
+
+  describe "the item boxes of the map login" do
+    @transcripts Path.expand("replay/transcripts", __DIR__)
+
+    defp item_bodies(bodies), do: for(<<0x47, 0x10, _::binary>> = body <- bodies, do: body)
+
+    # the captured 0x1047 of boxes 9 and 8 of the connection, with flag bits 1 to 7 cleared (unwritten in the original)
+    defp captured_boxes(transcript, conn) do
+      for %{dir: :server, opcode: 0x1047, conn: ^conn, payload: <<count, box, flag, items::binary>>} <-
+            transcript.packets,
+          box in [8, 9],
+          do: <<0x47, 0x10, count, box, Bitwise.band(flag, 1), items::binary>>
+    end
+
+    for {name, conn, n} <- [
+          {"26_11_15_21c_expired-item", "zone#1", 1},
+          {"26_12_04_53_items-bound-storage-arrange-equip-briefs", "zone#1", 2}
+        ] do
+      test "the 0x1047 of a captured burst: #{name}" do
+        transcript = Replay.Transcript.read!(Path.join(@transcripts, unquote(name) <> ".txt"))
+        character = TestDriver.account("items#{unquote(n)}", "Items#{unquote(n)}")
+
+        transcript
+        |> Replay.Items.from_burst(unquote(conn), {:character, character.id})
+        |> Enum.each(&Factory.item_instance/1)
+
+        player = TestDriver.in_world(TestDriver.endpoints(), "items#{unquote(n)}", "Items#{unquote(n)}")
+        bodies = item_bodies(player.first)
+        expected = captured_boxes(transcript, unquote(conn))
+
+        assert expected != []
+        assert Enum.drop(bodies, -1) == expected
+        refute Enum.any?(bodies, &match?(<<0x47, 0x10, _count, 12, _::binary>>, &1))
+        assert List.last(bodies) == <<0x47, 0x10, 0, 15, 1>>
+        TestDriver.leave!([player])
+      end
+    end
+
+    test "an instance of an unknown item is not sent, its row stays, one warning line" do
+      unknown = 65_535
+      assert GameData.item(unknown) == :error
+      character = TestDriver.account("unknown", "Unknown")
+      Factory.item(character.id, 10, 1250)
+      Factory.item(character.id, 12, unknown)
+
+      log =
+        TestLog.capture(fn ->
+          Process.put(:player, TestDriver.in_world(TestDriver.endpoints(), "unknown", "Unknown"))
+        end)
+
+      line =
+        ~r/\[warning\] Zone: map login: character #{character.id}: 1 item instances of unknown items not sent, peer /
+
+      assert [_] = Regex.scan(line, log)
+
+      player = Process.get(:player)
+      # one record in box 8: the known weapon in slot 10, not the unknown item in slot 12
+      assert [<<0x47, 0x10, 1, 8, 1, records::binary>>, <<0x47, 0x10, 0, 15, 1>>] = item_bodies(player.first)
+      assert <<size, 10, 0x20, 1250::little-16, _::binary>> = records
+      assert byte_size(records) == 1 + size
+
+      TestDriver.leave!([player])
+      assert {8, 12, unknown, 1} in Factory.item_instances({:character, character.id})
+    end
   end
 end

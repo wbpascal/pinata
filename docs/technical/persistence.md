@@ -6,7 +6,7 @@ The `Persistence` boundary is the only code that names a repo, a schema or a que
 
 | Module | What |
 |---|---|
-| `Persistence` | the public operations (`create_account/2`, `check_login/2`, `set_blocked/2`, `set_login_able/2`, `list_characters/2`, `load_character/3`, `create_character/1`, `delete_character/3`, `rename_character/4`, `place_characters/2`, `set_admin_level/3`, `skip_tutorial/3`, `save_character/4`), each one `repo.transact` |
+| `Persistence` | the public operations (`create_account/2`, `check_login/2`, `set_blocked/2`, `set_login_able/2`, `list_characters/2`, `load_character/3`, `load_items/3`, `create_character/1`, `delete_character/3`, `rename_character/4`, `place_characters/2`, `set_admin_level/3`, `skip_tutorial/3`, `save_character/4`), each one `repo.transact` |
 | `Persistence.Supervisor` | passes `game_log.enabled` to `Persistence.GameLog`, starts the repo and the migration step |
 | `Persistence.Repo` | private: maps `database.url` to a repo module and its config; `active/0` |
 | `Persistence.Repo.Postgres`, `Persistence.Repo.SQLite` | the two Ecto repos |
@@ -147,9 +147,11 @@ The event types are a closed set in `Persistence.GameLog` (`@types`), stored as 
 
 ## Map entry
 
-`load_character/3` (the Zone at the entry into the world, once per entry; a map change does not call it) is one transaction with two reads: the character by `(world_id, account_id, id)` and its item instances in box 8 ordered by slot, then the game log row `world_entered` (`map` the stored map), so it is a write transaction. It returns the stored values the map-entry burst sends (level, experience, position, HP, SP, money, stones, look, admin level) with the equipment; no row is `{:error, :not_found}` and writes no game log row, a failure `{:error, :database}`.
+`load_character/3` (the Zone at the entry into the world, once per entry; a map change does not call it) is one transaction with one read, the character by `(world_id, account_id, id)`, then the game log row `world_entered` (`map` the stored map), so it is a write transaction. It returns the stored values the map-entry burst sends (level, experience, position, HP, SP, stones, look, admin level), without items and cen; no row is `{:error, :not_found}` and writes no game log row, a failure `{:error, :database}`.
 
-`list_characters/2`, `load_character/3` and `create_character/1` return the equipment as one type, `Persistence.Equipment`: the equipped items (box 8) keyed by slot. Its reads are `item_id/2` (`0xFFFF` for an empty slot), `upgrade/2` (the low four bits, 0 for an empty slot) and `worn/1` (the worn items in slot order); `look_slots/0` is the order of the 20 slots of the equipment look, shared by `0x0C14` (`WorldManager.Avatar`) and `0x1C06` (`Zone.Sight`).
+`load_items/3` (the Zone at every map login: a first entry and the new connection of a map change) is one transaction with two reads and no write: the cen (`money`) of the character by `(world_id, account_id, id)` and its item instances of boxes 9 (inventory) and 8 (equipment), ordered by box and slot, each as `item_instance()` (`key` is the item key `id`, the slot, item ID, lot, upgrade, `expires_at` and the stored attributes). No character row is `{:error, :not_found}`, a failure `{:error, :database}`. The Zone connection holds the result as `Zone.Items` (ADR 0015); the periodic save and the hand-over of a map change carry no items and no cen.
+
+`list_characters/2` and `create_character/1` return the equipment as one type, `Persistence.Equipment`; the Zone builds the same type from its item state (`Zone.Items.equipment/1`): the equipped items (box 8) keyed by slot. Its reads are `item_id/2` (`0xFFFF` for an empty slot), `upgrade/2` (the low four bits, 0 for an empty slot) and `worn/1` (the worn items in slot order); `look_slots/0` is the order of the 20 slots of the equipment look, shared by `0x0C14` (`WorldManager.Avatar`) and `0x1C06` (`Zone.Sight`).
 
 ## Save
 
