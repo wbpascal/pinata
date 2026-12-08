@@ -55,7 +55,7 @@ defmodule Persistence.MigrationsTest do
   # SQLite: a fresh file at the published version, upgraded by the application start, read through `Persistence`.
   # PostgreSQL: the test database is shared and already migrated, so the upgrade runs in a scratch database
   # (`pinata_upgrade_test`) by the migrator alone and checks the copied rows; CI's test-postgres job also runs every
-  # migration from empty.
+  # migration from empty. Both adapters check the partial unique indexes of `characters` (`assert_soft_delete/1`).
   test "a database of version 0.1.0 upgrades", %{tmp_dir: tmp_dir, url: url} do
     # the last migration that version 0.1.0 contains
     upgrade(url, tmp_dir, "v0_1_0", 20_261_119_000_000, fn ->
@@ -82,7 +82,7 @@ defmodule Persistence.MigrationsTest do
     for module <-
           [Migrations.CreateAccounts, Migrations.CreateCharacters] ++
             [Migrations.AddCharacterPlayTime, Migrations.AddCharacterAdminLevel, Migrations.CreateGameLog] ++
-            [Migrations.CreateItemInstances] do
+            [Migrations.CreateItemInstances, Migrations.SoftDeleteCharacters] do
       :code.purge(module)
       :code.delete(module)
     end
@@ -102,6 +102,7 @@ defmodule Persistence.MigrationsTest do
     unload_migrations()
     assert :ok = Application.start(:pinata)
     assert_copied(Persistence.Repo.active())
+    assert_soft_delete(Persistence.Repo.active())
     more.()
     assert {:ok, %{name: "Oldie", login_map: "Rou", admin_level: 0} = loaded} = Persistence.load_character(0, 7, 1)
     assert Persistence.Equipment.worn(loaded.equipment) == [%{slot: 12, item_id: 250, upgrade: 3}]
@@ -123,6 +124,7 @@ defmodule Persistence.MigrationsTest do
         unload_migrations()
         Ecto.Migrator.run(repo, migrations(), :up, all: true)
         assert_copied(repo)
+        assert_soft_delete(repo)
       end)
   end
 
@@ -145,6 +147,24 @@ defmodule Persistence.MigrationsTest do
     repo.query!(
       "INSERT INTO items (character_id, storage, slot, item_id, upgrade, lot) VALUES (1, 8, 12, 250, 3, 1), (1, 9, 0, 3500, 0, 7)"
     )
+  end
+
+  # The old character is live; the unique indexes of slot and name are partial: a deleted duplicate is accepted,
+  # a live one is refused.
+  defp assert_soft_delete(repo) do
+    assert %{rows: [[nil]]} = repo.query!("SELECT deleted_at FROM characters WHERE id = 1")
+
+    insert = fn id, slot, key, deleted_at ->
+      repo.query("""
+      INSERT INTO characters (id, world_id, account_id, slot, name, name_key, login_map, race, class, gender,
+                              hair, hair_color, face, kq_date, tutorial_state, deleted_at)
+      VALUES (#{id}, 0, 7, #{slot}, '#{key}', '#{key}', 'Rou', 0, 1, 0, 0, 0, 0, '2026-11-21T00:00:00Z', 0, #{deleted_at})
+      """)
+    end
+
+    assert {:ok, _} = insert.(2, 0, "oldie", "'2026-11-22T00:00:00Z'")
+    assert {:error, _} = insert.(3, 0, "other", "NULL")
+    assert {:error, _} = insert.(4, 1, "oldie", "NULL")
   end
 
   # The rows of `items` are instances, in the order of character, box and slot; `items` is gone.

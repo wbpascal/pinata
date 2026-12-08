@@ -1,6 +1,6 @@
 defmodule Persistence.Release do
   @moduledoc """
-  Operator commands that need no Mix: `bin/pinata eval 'Persistence.Release.migrate()'` and the account commands.
+  Operator commands that need no Mix: `bin/pinata eval 'Persistence.Release.migrate()'` and the account and character commands.
   Every function returns `:ok` and raises `RuntimeError` with a readable message on failure; the crash is intended,
   so `mix` and `bin/pinata eval` both exit non-zero.
   """
@@ -131,6 +131,37 @@ defmodule Persistence.Release do
 
         {:error, :unknown} ->
           raise "No character named #{name} in world #{world}."
+
+        {:error, :database} ->
+          raise "The database failed; see the log line above."
+      end
+    end)
+  end
+
+  @doc "Restores a deleted character by its id. Refused when its slot or its name is taken by another character."
+  @spec restore_character(integer()) :: :ok
+  def restore_character(id) do
+    ready(fn ->
+      if not (is_integer(id) and id > 0), do: raise("The character id must be a whole number above 0.")
+
+      case Persistence.restore_character(id) do
+        {:ok, r} ->
+          IO.puts(
+            "Character #{id} restored: slot #{r.slot} of account #{r.account_id} in world #{r.world_id}. " <>
+              "An account at character select sees it after its next login."
+          )
+
+        {:error, :not_found} ->
+          raise "No character with the id #{id}."
+
+        {:error, :not_deleted} ->
+          raise "Character #{id} is not deleted."
+
+        {:error, :slot_in_use} ->
+          raise "Character #{id} is not restored: its slot is taken by another character of the account."
+
+        {:error, :name_taken} ->
+          raise "Character #{id} is not restored: its name is taken by another character of the world."
 
         {:error, :database} ->
           raise "The database failed; see the log line above."
