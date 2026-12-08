@@ -79,6 +79,15 @@ defmodule WorldManager.CharacterRenameTest do
     Factory.character(id, %{slot: 2, name: "X37-Ren"})
   end
 
+  # runs fun with the log captured at :debug; returns its result and the log
+  defp logged(fun) do
+    log = TestLog.capture(fn -> send(self(), {:logged, fun.()}) end)
+    assert_received {:logged, result}
+    {result, log}
+  end
+
+  defp refused(reason), do: ~r/\[debug\] WorldManager: rename with the rename right refused: #{reason}, peer /
+
   defp names(client) do
     {:ok, client} = TestClient.send_packet(client, %UserAvatarListReq{unset: 0})
     assert {:ok, %UserLoginworldAck{avatars: avatars}, client} = TestClient.recv(client)
@@ -164,17 +173,22 @@ defmodule WorldManager.CharacterRenameTest do
   # the capture answered 0x20D1 with slot 7 (index 227) and 0x20C0 (index 231)
   test "0xB409 without the rename right answers 0x20C3 with the slot of the request (P02-B34 fixed)", %{id: id} do
     three(id)
-    seven = request(7, "Other")
+    payloads = [capture(@capture, 226), capture(@capture, 230), request(7, "Other"), request(4, "Other")]
+    client = world_login()
 
-    {client, _} =
-      Enum.reduce([capture(@capture, 226), capture(@capture, 230), seven], {world_login(), nil}, fn payload,
-                                                                                                    {client, _} ->
-        {:ok, client} = TestClient.send_raw(client, <<0x09, 0xB4, payload::binary>>)
-        assert {:ok, body, client} = TestClient.recv_raw(client)
-        assert body == <<0x0C, 0xB4, 0xC3, 0x20>> <> payload
-        {client, nil}
+    {client, log} =
+      logged(fn ->
+        Enum.reduce(payloads, client, fn payload, client ->
+          {:ok, client} = TestClient.send_raw(client, <<0x09, 0xB4, payload::binary>>)
+          assert {:ok, body, client} = TestClient.recv_raw(client)
+          assert body == <<0x0C, 0xB4, 0xC3, 0x20>> <> payload
+          client
+        end)
       end)
 
+    assert length(Regex.scan(refused("no rename right"), log)) == 2
+    assert [_] = Regex.scan(refused("no character in slot 7"), log)
+    assert [_] = Regex.scan(refused("no character in slot 4"), log)
     assert {[{0, "Test1235"}, {1, "Test2"}, {2, "X37-Ren"}], _} = names(client)
   end
 
@@ -193,7 +207,9 @@ defmodule WorldManager.CharacterRenameTest do
 
     test "capture 37b index 226: a taken name answers 0x20D1 with the slot of the request", %{id: id} do
       three(id, %{rename_right: true})
-      {body, client} = world_login() |> change_id(capture(@capture, 226))
+      client = world_login()
+      {{body, client}, log} = logged(fn -> change_id(client, capture(@capture, 226)) end)
+      assert [_] = Regex.scan(refused("name taken or unchanged"), log)
       # the capture's index 227 carries slot 7 (stack garbage, P02-B34 fixed)
       assert body == <<0x0C, 0xB4, 0xD1, 0x20>> <> capture(@capture, 226)
       assert {%{1 => {"Test2", 1, 0, 1}}, _} = change_ids(client)
@@ -201,11 +217,17 @@ defmodule WorldManager.CharacterRenameTest do
 
     test "capture 37b index 230: renamed, the bytes of index 231; the right is spent", %{id: id} do
       three(id, %{rename_right: true})
-      {body, client} = world_login() |> change_id(capture(@capture, 230))
+      client = world_login()
+      {{body, client}, log} = logged(fn -> change_id(client, capture(@capture, 230)) end)
       assert body == <<0x0C, 0xB4>> <> capture(@capture, 231)
+
+      renamed = ~r/\[info\] WorldManager: character renamed with the rename right: account \d+, slot 1, peer /
+      assert [_] = Regex.scan(renamed, log)
+
       assert {%{1 => {"X37Id", 0, 0x64, 0}}, client} = change_ids(client)
-      {body, _client} = change_id(client, request(1, "X37Again"))
+      {{body, _client}, log} = logged(fn -> change_id(client, request(1, "X37Again")) end)
       assert body == <<0x0C, 0xB4, 0xC3, 0x20>> <> request(1, "X37Again")
+      assert [_] = Regex.scan(refused("no rename right"), log)
     end
 
     test "the unchanged name answers 0x20D1, the own name in another case is accepted", %{id: id} do
@@ -219,8 +241,10 @@ defmodule WorldManager.CharacterRenameTest do
     test "an invalid name answers 0x20D3 and the right stays", %{id: id} do
       three(id, %{rename_right: true})
       long = String.duplicate("a", 17)
-      {body, client} = world_login() |> change_id(request(1, long))
+      client = world_login()
+      {{body, client}, log} = logged(fn -> change_id(client, request(1, long)) end)
       assert body == <<0x0C, 0xB4, 0xD3, 0x20>> <> request(1, long)
+      assert [_] = Regex.scan(refused("invalid name"), log)
       {body, client} = change_id(client, request(1, "X37 Sp"))
       assert body == <<0x0C, 0xB4, 0xD3, 0x20>> <> request(1, "X37 Sp")
       assert {%{1 => {"Test2", 1, 0, 1}}, _} = change_ids(client)

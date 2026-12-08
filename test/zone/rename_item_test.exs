@@ -137,8 +137,9 @@ defmodule Zone.RenameItemTest do
   test "through the handler: 0x20B1 while loading, nothing at login", %{c: c} do
     seed(c, 0, @basic, 1)
     state = state(c)
-    {run, _log} = run(fn -> Zone.Handler.handle_packet(%{state | step: :loading}, %Req{slot: 0}) end)
+    {run, log} = run(fn -> Zone.Handler.handle_packet(%{state | step: :loading}, %Req{slot: 0}) end)
     assert run.sent == [%Ack{error: 0x20B1, used_item_id: 0}]
+    assert [_] = Regex.scan(~r/\[debug\] Zone: rename item refused: not in the world, peer flow-test/, log)
 
     login = %Zone.Handler{checksums: []}
     assert Zone.Handler.handle_packet(login, %Req{slot: 0}) == {login, []}

@@ -72,6 +72,16 @@ defmodule Persistence.GameLogTest do
     )
   end
 
+  defp rename_item(c, lot) do
+    :stored =
+      Factory.item_instance(%{owner: {:character, c.id}, box: 9, slot: 3, item_id: 30_175, lot: lot, attr: nil})
+
+    key = repo().one!(from(i in ItemInstance, where: i.character_id == ^c.id, select: i.id))
+    %{key: key, slot: 3, item_id: 30_175, lot: lot}
+  end
+
+  defp owner(c), do: %{world_id: 0, account_id: c.account_id, character_id: c.id}
+
   defp log_off, do: Application.put_env(:pinata, :game_log_enabled, false)
 
   defp table_off do
@@ -212,6 +222,10 @@ defmodule Persistence.GameLogTest do
       assert :ok = Persistence.delete_character(0, id, 2)
       Factory.character(id, %{slot: 4, name: "Tut", tutorial_state: 0})
       assert {:ok, []} = Persistence.skip_tutorial(0, id, 4, [%{box: 8, slot: 12, item_id: 1750, lot: 1}])
+      r = Factory.character(id, %{slot: 5, name: "Ren"})
+      assert :ok = Persistence.grant_rename_right(owner(r), rename_item(r, 1), false)
+      assert :ok = Persistence.rename_character_by_right(0, id, 5, "Renamed")
+      assert %{name: "Renamed", rename_right: false} = repo().get!(Persistence.Character, r.id)
       assert rows() == []
     end
   end
@@ -241,6 +255,32 @@ defmodule Persistence.GameLogTest do
       log = TestLog.capture(fn -> assert {:error, :database} = Persistence.delete_character(0, id, 4) end)
       assert_failed(log, "delete_character")
       assert {:ok, [%{name: "Kept"}]} = Persistence.list_characters(0, id)
+    end
+
+    test "grant_rename_right/3", %{id: id} do
+      c = Factory.character(id, %{slot: 4, name: "Ren"})
+      item = rename_item(c, 2)
+      table_off()
+
+      log =
+        TestLog.capture(fn -> assert {:error, :database} = Persistence.grant_rename_right(owner(c), item, false) end)
+
+      assert_failed(log, "grant_rename_right")
+      assert %{rename_right: false} = repo().get!(Persistence.Character, c.id)
+      assert Factory.item_instances({:character, c.id}) == [{9, 3, 30_175, 2}]
+    end
+
+    test "rename_character_by_right/4", %{id: id} do
+      c = Factory.character(id, %{slot: 4, name: "Ren", rename_right: true})
+      table_off()
+
+      log =
+        TestLog.capture(fn ->
+          assert {:error, :database} = Persistence.rename_character_by_right(0, id, 4, "Renamed")
+        end)
+
+      assert_failed(log, "rename_character_by_right")
+      assert %{name: "Ren", rename_right: true} = repo().get!(Persistence.Character, c.id)
     end
 
     test "load_character/3", %{id: id} do
