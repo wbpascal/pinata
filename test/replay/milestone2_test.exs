@@ -293,7 +293,6 @@ defmodule Replay.Milestone2Test do
       )
 
   @target "0x2401 target select and its 0x2402 (combat)"
-  @town_npc "0x200A on the town portal NPC with 0x243D and the menu 0x201C (NPC menus); only the Gate role is built"
 
   @kq_again "a later 0x581B of the session, answered by nothing: with the first one left out (the order race at 49) the rebuild would answer this one with 0x581C; only the first of a session is answered (test/map_entry_test.exs)"
 
@@ -316,10 +315,8 @@ defmodule Replay.Milestone2Test do
                           {:unsent, 445, [448], 4, @target},
                           {:unsent, 567, [568], 4, @target},
                           {:unsent, 846, [849], 4, @target},
-                          {:unsent, 224, [225, 227], 3, @town_npc},
-                          {:unsent, 338, [340, 341], 3, @town_npc},
-                          {:unsent, 446, [449, 450], 3, @town_npc},
-                          {:unsent, 569, [571, 572], 3, @town_npc},
+                          {:absent, [225, 340, 450, 571], 4,
+                           "0x243D cease fire after the click on the town portal NPC (combat)"},
                           {:absent, [851], 4, "0x243D cease fire after the target select of the gate click (combat)"},
                           {:absent, [706, 733], 4, @border},
                           {:absent, [761], 4,
@@ -544,7 +541,8 @@ defmodule Replay.Milestone2Test do
     {:absent, [307], 9, "the 0x9010 at 114.8 s with the item change (charged items)"},
     {:absent, [297, 310], 11,
      "the 0x3001 of the mushroom house 31000 in box 12: the original creates it at the first map login of the new character and sets its end time later (mini-house)"},
-    {:unsent, 299, [300], 3, "0x200A on an NPC whose role is not Gate and its 0x4401 menu (NPC menus)"},
+    {:unsent, 299, [300], 5,
+     "0x200A on a QuestNpc: the capture answers the quest dialog 0x4401 (quests), the rebuild 0x201C"},
     {:unsent, 214, [216], 2, @prison_race},
     {:absent,
      [139, 142, 143, 304, 305, 306, 308, 309, 462, 463, 464, 465, 639, 640, 641, 642, 711, 712, 713, 714] ++

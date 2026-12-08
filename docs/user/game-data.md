@@ -31,14 +31,16 @@ Files that are not listed here are not read yet, and changing them has no effect
 | `tables/World/Field/FieldList.csv` | the maps that run, chat and shout per map | | [reference](../technical/tables.md#fieldlist) |
 | `tables/World/NPC/ShineNPC.csv` | NPCs on the maps | | [reference](../technical/tables.md#shinenpc) |
 | `tables/World/NPC/LinkTable.csv` | destinations of gates | | [reference](../technical/tables.md#linktable) |
+| `tables/NPCItemList` | the shop list of each merchant: one file or folder per merchant, named after its `MobName` | put an item in a shop | [reference](../technical/tables.md#npcitemlist) |
 | `tables/World/ChrCommon/Common.csv` | move speeds, shout level and delay | | [reference](../technical/tables.md#chrcommon) |
 | `shn/MobInfo.shn` | how an NPC is shown | | [reference](../technical/tables.md#mobinfo) |
 | `shn/TownPortal.shn` | destinations of the town portal | | [reference](../technical/tables.md#townportal) |
 | `shn/SpamerPenalty.shn` | penalties of the chat spam filter | | [reference](../technical/tables.md#spamerpenalty) |
 | `shn/SpamerPenaltyRule.shn` | the rule of the chat spam filter | | [reference](../technical/tables.md#spamerpenaltyrule) |
 
-A node with the WorldManager part reads the character creation tables, `tables/TutorialCharacterData/DEFAULT_ITEM.csv` and the four item tables; a node with the Zone
-part reads the map tables, `MapInfo.shn` and the four item tables.
+A node with the WorldManager part reads the character creation tables, `tables/TutorialCharacterData/DEFAULT_ITEM.csv`
+and the four item tables; a node with the Zone part reads the map tables, `MapInfo.shn`, the four item tables and the
+shop lists in `tables/NPCItemList`.
 
 ## Where the client must match
 
@@ -80,3 +82,26 @@ changed price has no effect in the game yet.
 2. Start every node again.
 
 A character that skips the tutorial gets these items afterwards; characters that already skipped it keep what they have.
+
+### Put an item in a shop
+
+1. Find the merchant in `tables/World/NPC/ShineNPC.csv`: a row with `Role` `Merchant` and `RoleArg0` `Item`,
+   `WeaponTitle`, `Weapon` or `Skill`. Its `MobName` names its shop list.
+2. The shop list is `tables/NPCItemList/<MobName>.csv` (one tab) or the folder `tables/NPCItemList/<MobName>/` with
+   one file per tab of the shop window: `Tab00.csv`, `Tab01.csv`, and so on. Only files named `Tab` plus two digits
+   count; any other file in the folder is read but not sold.
+3. Write the item's `InxName` (as in `shn/ItemInfo.shn`, letter case included) over a `-` cell, or add a row with the
+   next `Rec`. Each row is one line of six cells in the window; a `-` cell stays empty.
+4. A new merchant needs a file or folder named after its `MobName`, letter case included.
+5. A name that is no item, and a merchant without a shop list, are not sold; each writes a `warning` line at start:
+
+   ```
+   [warning] Zone: shop list of BeraSkillHal: no item named ManaBurn13, left out
+   [warning] Zone: merchant UrgSwaItemMct sells nothing: no shop list in tables/NPCItemList
+   ```
+
+6. No client file changes, but the item must be in the client's `ItemInfo.shn` (see "Add an item").
+7. Start every node again.
+
+This version opens the shop window with the goods of the list; buying and selling come with a later change of this
+milestone.

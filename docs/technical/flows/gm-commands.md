@@ -50,7 +50,9 @@ sequenceDiagram
    dropped; the word cut at 20 bytes, at most 12 arguments, each cut at 32 bytes (Z11-B2 fixed: the original copies
    an argument of any length into its 32-byte buffer).
 6. `Zone.GmCommand.lookup/2`: exact, case-sensitive word; the level of the table (`&adminlevel` 1, `&hide`, `&show`,
-   `&linkto`, `&kickout` 10, `&dimension` 100) against the character's admin level.
+   `&linkto`, `&kickout` 10, `&dimension` 100) against the character's admin level. The table holds only the English
+   word of each command: the Korean alias words of the original's table are unknown words (rule: module doc of
+   `Zone.GmCommand`).
 
 A number argument is read as `sscanf("%d")` (`Zone.GmCommand.number/1`): no digits is 0, clamped to the signed
 32-bit range.

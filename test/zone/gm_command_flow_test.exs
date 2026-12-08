@@ -69,6 +69,19 @@ defmodule Zone.GmCommandFlowTest do
     assert lines(log, ~s([info] Zone: GM command: character "Gm1": "&dimensio 1", peer flow-test)) == 1
   end
 
+  test "a Korean alias word of the original is an unknown word", %{p: p} do
+    # & + the original's alias of &hide in CP949
+    word = <<"&", 0xBC, 0xFB, 0xBE, 0xEE>>
+    state = state(p, 100)
+
+    {%{sent: sent}, log} = run(state, word)
+    assert sent == [%ActNoticeCmd{unused: 0, text: "Invalid command : " <> word}]
+    assert lines(log, ~s([info] Zone: GM command: character "Gm1": <<38, 188, 251, 190, 238>>, peer flow-test)) == 1
+
+    # not hidden: &show answers nothing
+    {%{sent: []}, _log} = run(state, "&show")
+  end
+
   test "a known word with too low a level: nothing, the line", %{p: p} do
     {%{sent: []}, log} = run(state(p, 10), "&dimension 1")
     assert log =~ ~s([info] Zone: GM command: character "Gm1": "&dimension 1", peer flow-test)
@@ -79,7 +92,7 @@ defmodule Zone.GmCommandFlowTest do
     assert sent == [%ActNoticeCmd{unused: 0, text: "Admin level is 100"}]
   end
 
-  test "&hide and &show, the Korean alias of &hide", %{p: p} do
+  test "&hide and &show", %{p: p} do
     state = state(p, 100)
 
     {%{sent: sent}, _log} = run(state, "&hide")
@@ -90,9 +103,6 @@ defmodule Zone.GmCommandFlowTest do
 
     # not hidden: nothing
     {%{sent: []}, _log} = run(state, "&show")
-
-    {%{sent: sent}, _log} = run(state, <<"&", 0xBC, 0xFB, 0xBE, 0xEE>>)
-    assert Enum.map(sent, &Proto.encode/1) == [@hidden]
   end
 
   test "&dimension <n> sets the dimension of the live player", %{p: p} do

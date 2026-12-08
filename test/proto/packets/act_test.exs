@@ -98,4 +98,23 @@ defmodule Proto.Packets.ActTest do
 
     assert {:error, :bad_size} = ActEmoticonCmd.decode(<<7, 0>>)
   end
+
+  test "the NPC menu: 0x201D decodes, 0x201C encodes the mob id (Blacksmith James, 28)" do
+    assert {:ok, %Proto.Packets.ActNpcmenuopenAck{ack: 1}} = Proto.decode(<<0x1D, 0x20, 1>>)
+    assert {:error, :bad_size} = Proto.decode(<<0x1D, 0x20>>)
+    assert Proto.encode(%Proto.Packets.ActNpcmenuopenReq{mob_id: 28}) == <<0x1C, 0x20, 0x1C, 0x00>>
+  end
+
+  test "a shop window encodes its records after the count and the NPC handle" do
+    for mod <- [
+          Proto.Packets.MenuShopopentableWeaponCmd,
+          Proto.Packets.MenuShopopentableSkillCmd,
+          Proto.Packets.MenuShopopentableItemCmd
+        ] do
+      packet = struct!(mod, item_num: 2, npc_handle: 0x42BF, items: <<0, 0x10, 0x27, 6, 0x13, 0x27>>)
+      body = Proto.encode(packet)
+      assert body == <<mod.opcode()::little-16, 2, 0, 0xBF, 0x42, 0, 0x10, 0x27, 6, 0x13, 0x27>>
+      assert {:ok, ^packet} = Proto.decode(body)
+    end
+  end
 end

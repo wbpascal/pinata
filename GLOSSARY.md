@@ -101,6 +101,10 @@ _Avoid_: connection (alone), client, login
 The state of a session whose character is on a map instance or between two. A session on the character list is not in the world.
 _Avoid_: in game, online, playing
 
+**Deleted character**:
+A character whose player deleted it on the character list. Its row stays with a delete time, it keeps what it owns, the client never sees it, and its slot and name are free. An administrator can restore it until it is purged.
+_Avoid_: erased character, soft-deleted character (in user documentation)
+
 **Leave**:
 The one way a character stops being in the world, whatever the cause: it is saved and removed from its map instance.
 _Avoid_: logout (for the general case), disconnect, exit
@@ -156,7 +160,7 @@ A number from 0 to 255 on a character. A GM command runs when it is at least the
 _Avoid_: GM level, rank
 
 **Flow module**:
-The module of the Zone part that holds one request of the client on the Zone connection that is more than one packet in and one packet out, from its packet to its answer: the check of the packet, the effect on the map instance, the cluster or the database, and the answer packets and log lines. The packet handler only dispatches to it. Two exist: the map change (`Zone.Link`) and the GM commands (`Zone.GmCommand`); the rule is in `docs/technical/flow-modules.md`.
+The module of the Zone part that holds one request of the client on the Zone connection that is more than one packet in and one packet out, from its packet to its answer: the check of the packet, the effect on the map instance, the cluster or the database, and the answer packets and log lines. The packet handler only dispatches to it. Three exist: the map change (`Zone.Link`), the GM commands (`Zone.GmCommand`) and the NPC menu with the open NPC (`Zone.NpcMenu`); the rule is in `docs/technical/flow-modules.md`.
 _Avoid_: handler module, command module, service
 
 **Tick**:

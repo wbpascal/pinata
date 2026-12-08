@@ -156,6 +156,15 @@ defmodule Persistence.ItemOperationTest do
     assert repo().get!(ItemInstance, key).lot == 6
   end
 
+  test "a :cen statement on a deleted character is a mismatch", %{id: id, a: a} do
+    assert :ok = Persistence.delete_character(0, id, a.slot)
+    before = snapshot()
+
+    assert run([{:cen, %{world_id: 0, character_id: a.id, expected: 100, new: 70}}]) == {:error, :mismatch}
+    assert snapshot() == before
+    assert Factory.cen(a.id) == 100
+  end
+
   test "an occupied cell and an existing key are a mismatch", %{a: a, b: b} do
     first = create(a, 9, 0)
     second = create(a, 9, 1)

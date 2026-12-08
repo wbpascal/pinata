@@ -283,3 +283,20 @@ defmodule Proto.Packets.ActNpcclickCmd do
   # official: npchandle
   field :npc_handle, :u16
 end
+
+defmodule Proto.Packets.ActNpcmenuopenReq do
+  @moduledoc """
+  0x201C NC_ACT_NPCMENUOPEN_REQ, server to client: open the NPC menu of the client for the clicked NPC (its `NPCMenu`
+  is not 0); the client answers `0x201D` (`InteractWithNPC` @ FUN_004c4660, Z02 §6.2).
+  """
+  use Proto.Packet, opcode: 0x201C
+  # official: mobid
+  field :mob_id, :u16
+end
+
+defmodule Proto.Packets.ActNpcmenuopenAck do
+  @moduledoc "0x201D NC_ACT_NPCMENUOPEN_ACK, client to server: the answer to the NPC menu `0x201C`; 1 runs the role of the NPC (Z02 §6.3)."
+  use Proto.Packet, opcode: 0x201D
+  # official: ack
+  field :ack, :u8
+end

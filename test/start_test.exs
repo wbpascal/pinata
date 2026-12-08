@@ -64,6 +64,14 @@ defmodule Pinata.StartTest do
     assert log =~ "[info] WorldManager: listening on 0.0.0.0:#{wm}\n"
     assert log =~ "[info] Zone: listening on 0.0.0.0:#{zone}\n"
     assert log =~ "[info] Zone: 12 of 537 NPC rows skipped: their map does not run\n"
+
+    for line <- [
+          "[warning] Zone: merchant UrgSwaItemMct sells nothing: no shop list in tables/NPCItemList\n",
+          "[warning] Zone: shop list of BeraSkillHal: no item named ManaBurn13, left out\n"
+        ] do
+      assert length(String.split(log, line)) == 2
+    end
+
     assert log =~ "[info] WorldManager: Zone node #{node()} joined world 0 at 127.0.0.1:#{zone}, 88 maps\n"
     assert log =~ "[info] Zone: world 0: 88 map instances started\n"
     assert Registry.count(Zone.MapRegistry) == 88

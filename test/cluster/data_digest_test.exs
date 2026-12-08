@@ -25,7 +25,8 @@ defmodule Cluster.DataDigestTest do
       source = GameData.DataFile.path(good_dir, rel)
       target = Path.join(bad_dir, Path.relative_to(source, good_dir))
       File.mkdir_p!(Path.dirname(target))
-      File.cp!(source, target)
+      # a folder source (tables/NPCItemList) is copied whole
+      if File.dir?(source), do: File.cp_r!(source, target), else: File.cp!(source, target)
     end
 
     File.write!(Path.join(bad_dir, "x.txt"), "x")
