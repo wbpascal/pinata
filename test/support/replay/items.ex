@@ -6,7 +6,8 @@ defmodule Replay.Items do
 
   The size table follows the reconstruction (`docs/pseudocode/db/D07-character-reward-items.md` §1.3) and is checked
   against every item record of the transcripts (`test/replay/items_test.exs`); it is an oracle independent of
-  server code. The issue "Item instances" (183) builds the real attribute structs, whose sizes must agree with it.
+  server code. `test/proto/item_attr_test.exs` checks that the attribute structs (`Proto.Packets.ItemAttr`) agree
+  with it.
   """
 
   import Bitwise
@@ -68,6 +69,22 @@ defmodule Replay.Items do
 
   defp byte_at(bin, at) when byte_size(bin) > at, do: :binary.at(bin, at)
   defp byte_at(_bin, _at), do: 0
+
+  @doc """
+  The attribute without the stale bytes the original leaves behind the NUL of a weapon's `usertitle` (offsets 0x1B
+  to 0x2F): those bytes are zeroed from the first NUL on. Every other attribute is returned unchanged.
+  """
+  @spec without_stale(0..0xFFFF, binary()) :: binary()
+  def without_stale(item_id, attr) do
+    case {class_no(item_id), attr} do
+      {{:ok, 5}, <<head::binary-size(0x1B), title::binary-size(21), rest::binary>>} ->
+        [text | _] = :binary.split(title, <<0>>)
+        <<head::binary, text::binary, 0::size((21 - byte_size(text)) * 8), rest::binary>>
+
+      _other ->
+        attr
+    end
+  end
 
   @doc """
   Reads `count` item records `<<datasize, location::little-16, item_id::little-16, attr::binary-size(datasize - 4)>>`

@@ -165,9 +165,9 @@ The table layout is a documented interface: a change to it gets a changelog line
 | `character_id` | integer | the character that acted |
 | `actor_account_id` | integer | the account of a GM who acted on someone else's character (not written yet) |
 | `map` | text | the map of the action |
-| `item_key` | integer | the key of the item (not written yet) |
-| `item_id` | integer | the item type (not written yet) |
-| `count` | integer | the number of items (not written yet) |
+| `item_key` | integer | the key of the item instance (`item_instances.id`); a key is never issued twice |
+| `item_id` | integer | the item type |
+| `count` | integer | the number of items |
 | `cen_delta` | integer | the change of the character's money (not written yet) |
 | `cen_after` | integer | the character's money after the action (not written yet) |
 | `other_character_id` | integer | the other character of a trade or a gift (not written yet) |
@@ -181,6 +181,7 @@ A column that does not apply to an event type is null. Two indexes serve the usu
 | `character_deleted` | a character is deleted | `account_id`, `character_id` (the deleted id), `details` `{"slot": n}` |
 | `world_entered` | a character enters the world from character select | `account_id`, `character_id`, `map` (the stored map it enters) |
 | `world_left` | a character leaves the world: back to character select, quit, a lost connection, a second login, a stop of the server | `account_id`, `character_id`, `map` (the saved map), `details` `{"play_minutes": n}` |
+| `item_created` | a character is created: one row per starting item | `account_id`, `character_id`, `item_key`, `item_id`, `count`, `details` `{"box": b, "slot": s}` |
 
 Later versions add types (items, money, trades). Never logged: chat, map changes, emotes and refused requests; refusals are in the server log. A `world_entered` row has no `world_left` row when the entry fails after the character was loaded, when the map process or the node crashes, and when the client never arrives on the new map after a map change to another node.
 

@@ -3,6 +3,7 @@ defmodule Persistence.MigrationsTest do
   # Stops and restarts the application and sets environment variables, so it cannot run async.
   use ExUnit.Case, async: false
 
+  import Ecto.Query
   import ExUnit.CaptureIO
 
   @moduletag :tmp_dir
@@ -51,68 +52,21 @@ defmodule Persistence.MigrationsTest do
   end
 
   # ADR 0010: a database of a published version reaches the current one by its pending migrations.
-  # shortcut: SQLite only, since the PostgreSQL test database is shared and already migrated; CI's test-postgres job runs the same migrations from empty.
+  # SQLite: a fresh file at the published version, upgraded by the application start, read through `Persistence`.
+  # PostgreSQL: the test database is shared and already migrated, so the upgrade runs in a scratch database
+  # (`pinata_upgrade_test`) by the migrator alone and checks the copied rows; CI's test-postgres job also runs every
+  # migration from empty.
   test "a database of version 0.1.0 upgrades", %{tmp_dir: tmp_dir, url: url} do
-    if String.starts_with?(url, "sqlite:") do
-      db_url = "sqlite:" <> Path.join(tmp_dir, "v0_1_0.db")
-      System.put_env("DATABASE_URL", db_url)
-      {:ok, repo} = Persistence.Repo.configure(db_url)
-      migrations = Application.app_dir(:pinata, "priv/repo/migrations")
-
-      {:ok, _, _} =
-        Ecto.Migrator.with_repo(repo, fn repo ->
-          # the last migration that version 0.1.0 contains
-          Ecto.Migrator.run(repo, migrations, :up, to: 20_261_119_000_000)
-
-          repo.query!("""
-          INSERT INTO accounts (id, name, name_key, password_hash, password_salt, password_iterations)
-          VALUES (7, 'Old', 'old', x'00', x'00', 1)
-          """)
-
-          repo.query!("""
-          INSERT INTO characters (id, world_id, account_id, slot, name, name_key, login_map, race, class, gender,
-                                  hair, hair_color, face, kq_date, tutorial_state)
-          VALUES (1, 0, 7, 0, 'Oldie', 'oldie', 'Rou', 0, 1, 0, 0, 0, 0, '2026-11-21T00:00:00Z', 0)
-          """)
-        end)
-
-      unload_migrations()
-      assert :ok = Application.start(:pinata)
-      assert {:ok, [%{name: "Oldie"}]} = Persistence.list_characters(0, 7)
-      assert {:ok, %{name: "Oldie", login_map: "Rou", admin_level: 0}} = Persistence.load_character(0, 7, 1)
-      assert %{rows: [["world_entered"]]} = game_log_types()
-    end
+    # the last migration that version 0.1.0 contains
+    upgrade(url, tmp_dir, "v0_1_0", 20_261_119_000_000, fn ->
+      assert {:ok, [%{name: "Oldie"} = listed]} = Persistence.list_characters(0, 7)
+      assert Persistence.Equipment.worn(listed.equipment) == [%{slot: 12, item_id: 250, upgrade: 3}]
+    end)
   end
 
   test "a database of version 0.2.0 upgrades", %{tmp_dir: tmp_dir, url: url} do
-    if String.starts_with?(url, "sqlite:") do
-      db_url = "sqlite:" <> Path.join(tmp_dir, "v0_2_0.db")
-      System.put_env("DATABASE_URL", db_url)
-      {:ok, repo} = Persistence.Repo.configure(db_url)
-      migrations = Application.app_dir(:pinata, "priv/repo/migrations")
-
-      {:ok, _, _} =
-        Ecto.Migrator.with_repo(repo, fn repo ->
-          # the last migration that version 0.2.0 contains
-          Ecto.Migrator.run(repo, migrations, :up, to: 20_261_126_000_000)
-
-          repo.query!("""
-          INSERT INTO accounts (id, name, name_key, password_hash, password_salt, password_iterations)
-          VALUES (7, 'Old', 'old', x'00', x'00', 1)
-          """)
-
-          repo.query!("""
-          INSERT INTO characters (id, world_id, account_id, slot, name, name_key, login_map, race, class, gender,
-                                  hair, hair_color, face, kq_date, tutorial_state)
-          VALUES (1, 0, 7, 0, 'Oldie', 'oldie', 'Rou', 0, 1, 0, 0, 0, 0, '2026-11-21T00:00:00Z', 0)
-          """)
-        end)
-
-      unload_migrations()
-      assert :ok = Application.start(:pinata)
-      assert {:ok, %{name: "Oldie", login_map: "Rou", admin_level: 0}} = Persistence.load_character(0, 7, 1)
-      assert %{rows: [["world_entered"]]} = game_log_types()
-    end
+    # the last migration that version 0.2.0 contains
+    upgrade(url, tmp_dir, "v0_2_0", 20_261_126_000_000, fn -> :ok end)
   end
 
   test "an unknown URL scheme" do
@@ -127,10 +81,85 @@ defmodule Persistence.MigrationsTest do
 
     for module <-
           [Migrations.CreateAccounts, Migrations.CreateCharacters] ++
-            [Migrations.AddCharacterPlayTime, Migrations.AddCharacterAdminLevel, Migrations.CreateGameLog] do
+            [Migrations.AddCharacterPlayTime, Migrations.AddCharacterAdminLevel, Migrations.CreateGameLog] ++
+            [Migrations.CreateItemInstances] do
       :code.purge(module)
       :code.delete(module)
     end
+  end
+
+  defp upgrade("sqlite:" <> _, tmp_dir, name, version, more) do
+    db_url = "sqlite:" <> Path.join(tmp_dir, name <> ".db")
+    System.put_env("DATABASE_URL", db_url)
+    {:ok, repo} = Persistence.Repo.configure(db_url)
+
+    {:ok, _, _} =
+      Ecto.Migrator.with_repo(repo, fn repo ->
+        Ecto.Migrator.run(repo, migrations(), :up, to: version)
+        insert_old_rows(repo)
+      end)
+
+    unload_migrations()
+    assert :ok = Application.start(:pinata)
+    assert_copied(Persistence.Repo.active())
+    more.()
+    assert {:ok, %{name: "Oldie", login_map: "Rou", admin_level: 0} = loaded} = Persistence.load_character(0, 7, 1)
+    assert Persistence.Equipment.worn(loaded.equipment) == [%{slot: 12, item_id: 250, upgrade: 3}]
+    assert %{rows: [["world_entered"]]} = game_log_types()
+  end
+
+  defp upgrade(url, _tmp_dir, _name, version, _more) do
+    scratch = url |> URI.parse() |> Map.put(:path, "/pinata_upgrade_test") |> URI.to_string()
+    opts = Ecto.Repo.Supervisor.parse_url(scratch)
+    _ = Ecto.Adapters.Postgres.storage_down(opts)
+    :ok = Ecto.Adapters.Postgres.storage_up(opts)
+    on_exit(fn -> _ = Ecto.Adapters.Postgres.storage_down(opts) end)
+    {:ok, repo} = Persistence.Repo.configure(scratch)
+
+    {:ok, _, _} =
+      Ecto.Migrator.with_repo(repo, fn repo ->
+        Ecto.Migrator.run(repo, migrations(), :up, to: version)
+        insert_old_rows(repo)
+        unload_migrations()
+        Ecto.Migrator.run(repo, migrations(), :up, all: true)
+        assert_copied(repo)
+      end)
+  end
+
+  defp migrations, do: Application.app_dir(:pinata, "priv/repo/migrations")
+
+  defp insert_old_rows(repo) do
+    byte = if repo.__adapter__() == Ecto.Adapters.Postgres, do: "'\\x00'", else: "x'00'"
+
+    repo.query!("""
+    INSERT INTO accounts (id, name, name_key, password_hash, password_salt, password_iterations)
+    VALUES (7, 'Old', 'old', #{byte}, #{byte}, 1)
+    """)
+
+    repo.query!("""
+    INSERT INTO characters (id, world_id, account_id, slot, name, name_key, login_map, race, class, gender,
+                            hair, hair_color, face, kq_date, tutorial_state)
+    VALUES (1, 0, 7, 0, 'Oldie', 'oldie', 'Rou', 0, 1, 0, 0, 0, 0, '2026-11-21T00:00:00Z', 0)
+    """)
+
+    repo.query!(
+      "INSERT INTO items (character_id, storage, slot, item_id, upgrade, lot) VALUES (1, 8, 12, 250, 3, 1), (1, 9, 0, 3500, 0, 7)"
+    )
+  end
+
+  # The rows of `items` are instances, in the order of character, box and slot; `items` is gone.
+  defp assert_copied(repo) do
+    rows = repo.all(from(i in Persistence.ItemInstance, order_by: i.id))
+
+    assert Enum.map(
+             rows,
+             &{&1.world_id, &1.account_id, &1.character_id, &1.box, &1.slot, &1.item_id, &1.lot, &1.upgrade,
+              &1.attributes}
+           ) == [{0, 7, 1, 8, 12, 250, 1, 3, %{}}, {0, 7, 1, 9, 0, 3500, 7, 0, %{}}]
+
+    [first, second] = rows
+    assert first.id < second.id
+    assert {:error, _} = repo.query("SELECT 1 FROM items")
   end
 
   defp game_log_types, do: Persistence.Repo.active().query!("SELECT type FROM game_log WHERE character_id = 1")

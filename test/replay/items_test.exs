@@ -29,6 +29,17 @@ defmodule Replay.ItemsTest do
 
   defp character(id), do: Persistence.Repo.active().get!(Persistence.Character, id)
 
+  # The stored rows give back the seeded wire bytes of every seed of the transcript's first Zone burst.
+  defp assert_stored_attrs(name, owner) do
+    seeds = Items.from_burst(read(name), "zone#1", owner)
+    assert seeds != []
+
+    for seed <- seeds do
+      assert Factory.item_attr(owner, seed.box, seed.slot) == Items.without_stale(seed.item_id, seed.attr),
+             "#{inspect(owner)} box #{seed.box} slot #{seed.slot} item #{seed.item_id}"
+    end
+  end
+
   test "the size table agrees with every item record of the transcripts" do
     checked =
       for path <- Path.wildcard(Path.join(@transcripts, "*.txt")),
@@ -126,8 +137,9 @@ defmodule Replay.ItemsTest do
     test "item_instance/1, item_instances/1 and cen/1", %{admin: admin} do
       assert Factory.item_instances({:character, 2}) == @rows
       seed = %{owner: {:account, admin}, box: 6, slot: 0, item_id: 750, lot: 1, attr: nil}
-      assert Factory.item_instance(seed) == :not_stored
-      assert Factory.item_instances({:account, admin}) == []
+      assert Factory.item_instance(seed) == :stored
+      assert Factory.item_instances({:account, admin}) == [{6, 0, 750, 1}]
+      assert Factory.item_attr({:character, 2}, 9, 4) == <<7>>
       assert Factory.cen(2) == 0
     end
 
@@ -215,6 +227,16 @@ defmodule Replay.ItemsTest do
         cen: [{2, 99_999_634_524}],
         items: [{{:character, 2}, items}, {{:character, 5}, [{8, 12, 751, 1}]}]
       )
+
+      assert_stored_attrs("26_11_15_21c_expired-item", {:character, 2})
+
+      boots =
+        Persistence.Repo.active().one!(
+          from i in Persistence.ItemInstance, where: i.character_id == 2 and i.box == 9 and i.slot == 27
+        )
+
+      assert boots.item_id == 0
+      assert DateTime.compare(boots.expires_at, ~U[2020-01-02 00:00:00Z]) == :lt
     end
 
     test "items_merge_buyback_refusals" do
@@ -225,7 +247,7 @@ defmodule Replay.ItemsTest do
         items: [
           {{:character, 11}, [{9, 0, 46_003, 1}, {12, 0, 31_000, 1}]},
           {{:character, 7}, [{8, 12, 57_363, 1}]},
-          {{:account, admin_id()}, []}
+          {{:account, admin_id()}, [{6, 0, 750, 1}, {6, 1, 3004, 1}, {6, 2, 3005, 1}]}
         ]
       )
 
@@ -240,7 +262,8 @@ defmodule Replay.ItemsTest do
         items: [
           {{:character, 17}, [{9, 0, 3203, 50}, {9, 1, 3203, 40}, {9, 3, 3501, 10}, {12, 0, 31_000, 1}]},
           {{:character, 18}, [{9, 0, 46_003, 1}, {12, 0, 31_000, 1}]},
-          {{:character, 8}, [{8, 12, 1750, 1}]}
+          {{:character, 8}, [{8, 12, 1750, 1}]},
+          {{:account, admin_id()}, [{6, 0, 750, 1}, {6, 1, 3004, 1}, {6, 2, 3005, 1}, {6, 3, 3203, 20}]}
         ]
       )
     end
@@ -266,6 +289,7 @@ defmodule Replay.ItemsTest do
       )
 
       assert %{level: 8, hp: 140, sp: 165} = character(5)
+      assert_stored_attrs("26_11_15_buy-equip-storage-sell", {:character, 5})
     end
   end
 end
