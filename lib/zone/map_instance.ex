@@ -10,7 +10,7 @@ defmodule Zone.MapInstance do
   gets the next free handle from 8000 to 9499, counting on from the last one given and wrapping to 8000, so a freed
   handle is not reused before the wrap; 1500 players fill the map. A player enters in mode 0 (receives nothing,
   shown to nobody) and is in mode 1 after `login_complete/2`. The instance monitors the connection of each player
-  and removes its players when it ends. It never touches the database: the connection saves its player (flow:
+  and removes its players when it ends. It never touches the database: the connection saves its player through `Zone.Presence` (flow:
   `docs/technical/flows/leave-world.md`). Stopped in order (`:normal`, `:shutdown`), it sends each player's
   connection `{:cluster, {:map_stopped, player}}` so the connection saves that snapshot and closes; a crash sends
   nothing. The map ticks every 100 ms through `Clock.send_after/3`, only while it has
@@ -29,6 +29,15 @@ defmodule Zone.MapInstance do
   slice runs the block check and the sight rule (`step/3`); a mover stuck in blocked cells is pulled back to its last
   good position (`0x2013` to the players in sight, `0x204A` to the player). Packets for the requesting player go to
   its connection like all others, so their order holds.
+
+  Delivery: each operation that answers its caller with packets names its mode in its spec. Reply mode
+  (`t:in_reply/0`: `login_complete/2`, `inform/3`, `chat/4`): the caller's packets come in the reply, and the
+  connection sends them when it handles the reply, ahead of packets pushed earlier that still wait in its mailbox.
+  Mailbox mode (`t:in_mailbox/0`: `move/5`, `stop/3`, `action/3`): the caller's packets are pushed to its connection
+  before the reply, behind every packet pushed earlier, so their order with the packets of ticks holds. Both modes
+  stay: merging them would change which packets can overtake which. Every other operation sends its caller no answer
+  packet; a mover step run by `player/2`, `npc/3` or `near_npc?/3` pushes its sight packets like a tick. A
+  connection calls the map instance only through `Zone.Presence`.
 
   Chat (`Zone.Chat`, `docs/technical/flows/chat.md`): `chat/4` checks a line of a player in mode 1 against the map's
   rules and the player's `chat` state, sends a passed line to the other receivers (the players in sight for normal
@@ -102,6 +111,19 @@ defmodule Zone.MapInstance do
           | :show
           | {:dimension, integer()}
 
+  @typedoc """
+  Reply mode: the list is every packet for the caller's own connection. The connection sends it when it handles the
+  reply, so these packets overtake packets that still wait in its mailbox.
+  """
+  @type in_reply :: [struct()]
+
+  @typedoc """
+  Mailbox mode: the reply carries no packet. The caller's packets were sent to its connection as
+  `{:cluster, {:packets, packets}}` before the reply, behind every packet pushed earlier, so their order with the
+  packets of ticks holds. `Zone.Presence` takes them from the mailbox right after the call.
+  """
+  @type in_mailbox :: :ok
+
   # STA_GMHIDEMODE and the keep time of &hide (capture 14, 392.45 s)
   @gm_hide 288
   @gm_hide_ms 4_200_000_000
@@ -138,7 +160,7 @@ defmodule Zone.MapInstance do
     do: GenServer.call(pid, {:enter, player, handle})
 
   @doc "The player of the handle has loaded the map (`0x1803`): mode 1, and the answer packets of `Zone.MapEntry`."
-  @spec login_complete(pid(), 8000..9499) :: {:ok, [struct()]} | {:error, :not_entered}
+  @spec login_complete(pid(), 8000..9499) :: {:ok, in_reply()} | {:error, :not_entered}
   def login_complete(pid, handle), do: GenServer.call(pid, {:login_complete, handle})
 
   @doc "Removes the player of the handle and returns it as it was on the map; `:error` for an unknown handle."
@@ -163,7 +185,8 @@ defmodule Zone.MapInstance do
   has no free cell around it, or when the line to the target is blocked. Otherwise the mover starts and the move
   packet goes to the players in sight with the server position as `from`. A player in mode 0 is ignored.
   """
-  @spec move(pid(), 8000..9499, :walk | :run, Zone.Grid.point(), Zone.Grid.point()) :: :ok | {:error, :not_entered}
+  @spec move(pid(), 8000..9499, :walk | :run, Zone.Grid.point(), Zone.Grid.point()) ::
+          in_mailbox() | {:error, :not_entered}
   def move(pid, handle, kind, {fx, fy} = from, {tx, ty} = to)
       when kind in [:walk, :run] and is_integer(fx) and fx >= 0 and is_integer(fy) and fy >= 0 and is_integer(tx) and
              tx >= 0 and is_integer(ty) and ty >= 0,
@@ -173,7 +196,7 @@ defmodule Zone.MapInstance do
   A stop request (`0x2012`) at `loc`: when `loc` lies within 200 units and has a free cell, the mover ends and
   `0x2013 {server position}` goes to the players in sight; else `0x201B`. `loc` is never stored.
   """
-  @spec stop(pid(), 8000..9499, Zone.Grid.point()) :: :ok | {:error, :not_entered}
+  @spec stop(pid(), 8000..9499, Zone.Grid.point()) :: in_mailbox() | {:error, :not_entered}
   def stop(pid, handle, {x, y} = loc) when is_integer(x) and x >= 0 and is_integer(y) and y >= 0,
     do: GenServer.call(pid, {:stop, handle, loc})
 
@@ -190,7 +213,7 @@ defmodule Zone.MapInstance do
   players that see it under the new number. The mover is stepped to the millisecond first and keeps running. A
   player in mode 0 is ignored.
   """
-  @spec action(pid(), 8000..9499, action()) :: :ok | {:error, :not_entered}
+  @spec action(pid(), 8000..9499, action()) :: in_mailbox() | {:error, :not_entered}
   def action(pid, handle, {:emote, id} = action) when id in 0..255, do: GenServer.call(pid, {:action, handle, action})
 
   def action(pid, handle, {:emote_stop, id, frame} = action) when id in 0..255 and frame in 0..0xFFFF,
@@ -218,7 +241,7 @@ defmodule Zone.MapInstance do
     do: GenServer.call(pid, {:set_layer, handle, dimension, sub_layer})
 
   @doc "The answer to `0x1C01` of the player of `requester` for an object handle; `[]` when it is not on the map."
-  @spec inform(pid(), 8000..9499, non_neg_integer()) :: [struct()]
+  @spec inform(pid(), 8000..9499, non_neg_integer()) :: in_reply()
   def inform(pid, requester, handle), do: GenServer.call(pid, {:inform, requester, handle})
 
   @doc """
@@ -226,7 +249,7 @@ defmodule Zone.MapInstance do
   copy of the line, or `0x0848`, or nothing) and sends the line to the other receivers: the players in sight for
   `:normal`, every player in mode 1 for `:shout`. `[]` for an unknown handle or a player in mode 0.
   """
-  @spec chat(pid(), 8000..9499, :normal | :shout, Zone.Chat.line()) :: [struct()]
+  @spec chat(pid(), 8000..9499, :normal | :shout, Zone.Chat.line()) :: in_reply()
   def chat(pid, handle, kind, line) when kind in [:normal, :shout],
     do: GenServer.call(pid, {:chat, handle, kind, line})
 
@@ -386,18 +409,7 @@ defmodule Zone.MapInstance do
          {:ok, {x, y}} <- mark(state, point) do
       if player.mode == 1, do: broadcast(state, player, [%MapLogoutCmd{handle: handle}])
 
-      moved = %{
-        player
-        | x: x,
-          y: y,
-          last_good: {x, y},
-          mover: :none,
-          move: :none,
-          mode: 0,
-          dimension: 0,
-          sub_layer: 0,
-          chat: Zone.Player.__struct__().chat
-      }
+      moved = Zone.Player.reset(player, {x, y})
 
       grid = state.grid |> Zone.Grid.delete(handle, {player.x, player.y}) |> put_grid(moved)
       {:reply, {:ok, moved}, %{state | players: Map.put(state.players, handle, moved), grid: grid}}

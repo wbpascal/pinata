@@ -50,7 +50,8 @@ A number argument is read as `sscanf("%d")` (`Zone.GmCommand.number/1`): no digi
 32-bit range.
 
 The admin level is the column `characters.admin_level`, loaded with the character at the first map login
-(`Persistence.load_character/3`, `Zone.Player.new/4`) and kept in the player struct across map changes. The task
+(`Persistence.load_character/3`, `Zone.Player.new/4`), kept in the player struct across map changes and copied
+into the connection's `Zone.Presence` at every map entry. The task
 `Persistence.Release.set_admin_level/3` writes only the database.
 
 ## `&hide`, `&show`, `&dimension` through the map instance
@@ -119,7 +120,7 @@ sequenceDiagram
         Note over Z: MapInfo row of the map, else "Invalid map name"
         Note over Z: (x, y) = the two numbers, else RegenX / RegenY; negative: info line, nobody moves
     end
-    Z->>L: run(map, player, entered_at, session, dest)
+    Z->>L: run(presence, live player, session, dest)
     alt same map instance
         L-->>Z: {:same, …}
         Z->>C: 0x1809 {map index, x, y}

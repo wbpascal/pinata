@@ -36,7 +36,7 @@ sequenceDiagram
     Note over I: stop block check (a pull-back when on a blocked cell)
     I->>Z: {:cluster, {:packets, [0x201B {server position}]}}
     I-->>Z: :ok
-    Note over Z: takes the pushed packets from its mailbox right after the call
+    Note over Z: Zone.Presence takes the pushed packets from the mailbox right after the call (mailbox mode)
     Z->>C: 0x201B
 ```
 

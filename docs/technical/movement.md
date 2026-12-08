@@ -90,9 +90,10 @@ blocked cell that is not its last good position, the same pull-back.
 "SendSpeedIfChanged(force = 1)" of Z02 §2.2; the capture wins.
 
 Every packet for the requesting player goes to its connection as `{:cluster, {:packets, packets}}`, like the packets
-of a tick. The map instance sends them before it replies to the call; the connection takes them from its mailbox
-right after the call (same sender, so they are there) and sends them before it reads the next frame, so a heartbeat
-that arrived in the same TCP read is answered after them.
+of a tick (mailbox mode, `Zone.MapInstance.in_mailbox/0`). The map instance sends them before it replies to the call;
+`Zone.Presence` takes them from the connection's mailbox right after the call (same sender, so they are there) and
+the connection sends them before it reads the next frame, so a heartbeat that arrived in the same TCP read is
+answered after them.
 
 **Appear of a moving player.** Its `0x1C06` is followed by its remembered move packet with `from` = its current
 position (`ResendLastMove` FUN_005555e0). In a step the mover's own appear carries its position **before** the step:
