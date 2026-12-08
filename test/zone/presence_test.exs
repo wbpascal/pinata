@@ -273,8 +273,7 @@ defmodule Zone.PresenceTest do
           free_spot: fn -> Zone.Presence.free_spot(p) end,
           auto_save: fn -> Zone.Presence.auto_save(p) end,
           leave: fn -> Zone.Presence.leave(p) end,
-          relocate: fn -> Zone.Presence.relocate(p, live, pt) end,
-          depart: fn -> Zone.Presence.depart(p, live) end
+          relocate: fn -> Zone.Presence.relocate(p, live, pt) end
         ] do
       assert {name, {:error, :map_timeout}} == {name, call.()}
     end
@@ -303,16 +302,58 @@ defmodule Zone.PresenceTest do
     assert {:ok, _} = on_map(map, h)
   end
 
-  test "hand_over whose old instance does not answer: :map_timeout, the target is empty", %{map: map, entry: entry} do
+  defp world_left(cid),
+    do:
+      Persistence.Repo.active().query!("SELECT type FROM game_log WHERE character_id = #{cid} AND type = 'world_left'").rows
+
+  test "hand_over whose old instance does not answer: the target is empty, the connection saves the leave itself",
+       %{map: map, cid: cid, entry: entry} do
     target = target()
     p = enter!(entry)
     {:ok, live} = Zone.Presence.current(p)
+    # two play minutes
+    p = %{p | entered_at: p.entered_at - 125_000}
+    assert row(cid).logout_at == nil
     silent!(map, 50)
 
-    assert {:error, :map_timeout} = Zone.Presence.hand_over(p, live, "RouVal01", {1000, 1000})
+    assert {:error, {:removal_timeout, {:ok, %Zone.Player{map: "Rou"}}}} =
+             Zone.Presence.hand_over(p, live, "RouVal01", {1000, 1000})
+
     assert :sys.get_state(target).players == %{}
+    r = row(cid)
+    assert r.play_minutes == 2
+    assert r.logout_at != nil
+    assert {r.login_map, r.login_x, r.login_y} == {"Rou", live.x, live.y}
+    assert [_] = world_left(cid)
+
+    # the queued removal runs once the map instance answers again; a later leave finds nothing to save
+    :ok = :sys.resume(map)
+    wait_until(fn -> :sys.get_state(map).players == %{} end)
+    assert {:error, :not_on_map} = Zone.Presence.leave(p)
+    assert row(cid).play_minutes == 2
+    assert [_] = world_left(cid)
+  end
+
+  test "depart whose removal the map instance does not answer: the leave is saved once",
+       %{map: map, cid: cid, entry: entry} do
+    p = enter!(entry)
+    {:ok, live} = Zone.Presence.current(p)
+    # two play minutes
+    p = %{p | entered_at: p.entered_at - 125_000}
+    assert row(cid).logout_at == nil
+    silent!(map, 50)
+
+    assert {:error, {:removal_timeout, {:ok, ^live}}} = Zone.Presence.depart(p, live)
+    r = row(cid)
+    # added once, by the save before the removal
+    assert r.play_minutes == 2
+    assert r.logout_at != nil
+    assert [_] = world_left(cid)
 
     :ok = :sys.resume(map)
     wait_until(fn -> :sys.get_state(map).players == %{} end)
+    assert {:error, :not_on_map} = Zone.Presence.leave(p)
+    assert row(cid).play_minutes == 2
+    assert [_] = world_left(cid)
   end
 end

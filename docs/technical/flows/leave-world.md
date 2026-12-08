@@ -60,6 +60,7 @@ sequenceDiagram
         Z->>I: leave(handle)
         Z->>P: save_character(..., {:leave, minutes})
         Note over Z: no answer to the leave in 5 s either: save at leave failed (error), nothing saved
+        Note over Z: the request was the removal of a map change: Z saves the leave itself, writes left the world, then the close; no second leave(handle)
     end
 ```
 
@@ -76,6 +77,19 @@ map instance answers that call (`left the world: ...`). A leave that gets no ans
 or for `0x0C18 {1}`, writes `save at leave failed: character <id>, map instance did not answer` and saves nothing; it
 is not tried again: the removal stays in the map instance's mailbox, and the map instance's monitor of the
 connection removes the player when the connection ends.
+
+The removal of a map change is the exception (`{:error, {:removal_timeout, outcome}}`, `Zone.Presence`): the queued
+removal runs before any later call, so a leave on the way out would find the player gone. A map change to another map
+instance of the same node (`0x1809`, `hand_over/4`) whose removal from the old instance gets no answer in 5 s takes
+the player out of the target again; the connection saves the leave itself from the player it fetched before the
+change (`{:leave, minutes}`: old map and position, play minutes, logout time, `world_left` row), writes
+`left the world: ...` (or `save at leave failed: ..., character not found` / `database failure`), then closes with
+`map instance did not answer` and asks the map instance nothing more. A map change with a reconnect (`0x180A`,
+`depart/2`) whose removal gets no answer has made its `{:map_change, minutes}` save already; the connection adds the
+leave (`{:leave, 0}`: the `world_left` row with `play_minutes` 0, the logout time again), writes the same lines and
+closes; no reservation is made and no `0x19C1` or `0x180A` is sent. In both cases the queued removal runs when the
+map instance answers again (or its monitor of the connection removes the player), and nothing is lost; the limit of
+issue 176 applies (the saved player is the one fetched before the change).
 
 A Zone part stopped in order (`Zone.Supervisor` terminated, a node stop) stops its listener first: each Zone
 connection writes `connection closed: listener stopped` and runs the leave path while its map instance still runs.
@@ -116,8 +130,19 @@ connection writes `connection closed: listener stopped` and runs the leave path 
 | leave, row gone or database | `error`, `Zone: save at leave failed: character <id>, <reason>` | the player is removed anyway; `0x0C18 {1}` still goes on to the list |
 | leave, map instance dead | `error`, `Zone: save at leave failed: character <id>, map instance lost` | nothing saved since the last save; `0x0C18 {1}` still goes on to the list |
 | auto-save, map instance dead | `warning`, `Zone: connection closed: map instance lost` | the connection closes; nothing saved since the last save |
-| any request (auto-save too), map instance silent for 5 s | `warning`, `Zone: connection closed: map instance did not answer` | the connection closes; the leave on the way out saves the player if the map instance answers it |
+| any request (auto-save too) but the removal of a map change, map instance silent for 5 s | `warning`, `Zone: connection closed: map instance did not answer` | the connection closes; the leave on the way out saves the player if the map instance answers it |
+| map change, the removal silent for 5 s | `info`, `Zone: left the world: character <id>, map <map>`, then `warning`, `Zone: connection closed: map instance did not answer` | saved by the connection itself, the map instance is not asked again; after a reconnect change (`depart/2`) the `world_left` row carries 0 minutes (the save before the removal added them) |
 | leave, map instance silent for 5 s | `error`, `Zone: save at leave failed: character <id>, map instance did not answer` | nothing saved since the last save; `0x0C18 {1}` still goes on to the list |
 | leave, saved | `info`, `Zone: left the world: character <id>, map <map>` | |
 | `0x0C18 {1}` with an open map-login ticket and no Zone connection | `info`, `WorldManager: map-login ticket dropped: back to the character list` | the ticket is void; a later `0x1801` with it is refused (`no map-login ticket`) |
-| WorldManager: the Zone connection does not answer the leave in 5 s | `error`, `WorldManager: the Zone connection did not confirm the leave within 5 s` | the session keeps the Zone connection: `0x1001` answers `0x1002 {0x145}` until it ends |
+| WorldManager: the Zone connection does not answer the leave in 5 s | `error`, `WorldManager: the Zone connection did not confirm the leave within 5 s` | the session keeps the Zone connection: `0x1001` answers `0x1002 {0x145}` until it ends; with a silent map instance it races the Zone line above (see below) |
+
+**A silent map instance at `0x0C18 {1}`.** The session waits 5 s for the Zone connection
+(`Cluster.Sessions.leave_world/1`) and the Zone connection's leave waits 5 s for the map instance, so with a map
+instance that does not answer the two timeouts end at the same moment and either can win. If the Zone connection
+answers first, it has written `save at leave failed: character <id>, map instance did not answer`, the session clears
+its Zone connection and `0x1001` is accepted again. If the session gives up first, it writes
+`the Zone connection did not confirm the leave within 5 s` and keeps the Zone connection (`0x1001` answers
+`0x1002 {0x145}` until it ends); the Zone line follows. In both outcomes nothing is saved and each `error` line is
+written once. Known, older than issue 219 and not changed by it: a fix must choose the outcome and changes the
+WorldManager's wait, which needs its own issue.

@@ -405,6 +405,24 @@ defmodule EnterWorldTest do
       end
     end
 
+    test "a removal the map instance did not answer: the leave line of the connection's own save, then the close" do
+      state = %Zone.Handler{checksums: [], step: :in_world, presence: presence(), menu: :none}
+      close = {:close, :warning, "map instance did not answer"}
+
+      cases = [
+        {{:ok, %{map: "RouN"}}, {:log, :info, "left the world: character 1, map RouN"}},
+        {{:error, {:save, :database}}, {:log, :error, "save at leave failed: character 1, database failure"}}
+      ]
+
+      for tag <- [:map_change, :gm], {outcome, line} <- cases do
+        assert {closed, [^line, ^close]} =
+                 Zone.Handler.handle_info(state, {tag, {:error, {:removal_timeout, outcome}}})
+
+        assert closed == %{state | step: :left, presence: :none, menu: :none}
+        assert Zone.Handler.terminate(closed) == []
+      end
+    end
+
     test "a map stopped in order: the snapshot is saved, then the close" do
       state = %Zone.Handler{checksums: [], step: :in_world, presence: presence()}
 

@@ -25,6 +25,13 @@ defmodule TestSessions do
     end
   end
 
+  @doc """
+  The `call` of the test VM, for `wait_none/1` and `count/1`: the players of `TestDriver.endpoints/0` connect to
+  the application of the test VM, also under `PINATA_TEST_TOPOLOGY=multi`, where the default looks at the peers.
+  """
+  @spec here(atom(), module(), atom(), list()) :: term()
+  def here(_part, module, function, args), do: apply(module, function, args)
+
   @doc "The number of sessions (`:pg` groups `{:session, _}`) that still have a process on one of the three nodes."
   @spec count((atom(), module(), atom(), list() -> term())) :: non_neg_integer()
   def count(call \\ &Replay.Topology.call/4), do: call |> left() |> Enum.uniq_by(&elem(&1, 1)) |> length()

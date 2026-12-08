@@ -22,7 +22,9 @@ defmodule Zone.Presence do
   - A map instance that is alive but does not answer in 5 s (`Zone.MapInstance`, application environment key
     `:map_call_ms`) yields `{:error, :map_timeout}`; the request stays in its mailbox. The connection closes but keeps
     its presence, so the leave of `Zone.Handler.terminate/1` (`leave/1`, one more call of at most 5 s) removes and
-    saves the player if the map instance answers that call.
+    saves the player if the map instance answers that call. The two removals of a map change (`depart/2`, the old
+    instance in `hand_over/4`) are the exception: that leave would find the player gone, so the connection saves
+    the leave itself and returns `t:removal_timeout/0`.
 
   A late enter: an `enter/2` of the map entry that timed out needs nothing, the connection closes and the monitor
   of the map instance removes the late player. An `enter/3` on a map change target that timed out is followed by
@@ -58,6 +60,14 @@ defmodule Zone.Presence do
   not answer in 5 s (`:map_timeout`).
   """
   @type unanswered :: :map_lost | :map_timeout
+
+  @typedoc """
+  A removal of the player that the map instance did not answer in 5 s (`depart/2`, the old instance in
+  `hand_over/4`). The removal stays in the mailbox of the map instance and runs before any later call, so a leave
+  on the way out would find the player gone and save nothing. The connection has therefore made the leave itself,
+  from the player it fetched before the change; the tuple carries the result of that leave. The presence is over.
+  """
+  @type removal_timeout :: {:removal_timeout, {:ok, Zone.Player.t()} | {:error, save_failure()}}
   @type entry_failure ::
           :not_found | :database | :no_map | :game_data | :no_block_data | :full | :no_free_cell | unanswered()
 
@@ -196,11 +206,22 @@ defmodule Zone.Presence do
   @doc """
   A map change to another Zone connection (`0x180A`): `current` (the live player) is saved with the play minutes and
   the logout time (kind `{:map_change, minutes}`, no game log row), then removed from the map. A failed save refuses
-  the change; the player stays. Returns the removed player, the one the reservation parks.
+  the change; the player stays. Returns the removed player, the one the reservation parks. A removal the map
+  instance does not answer in 5 s is `{:error, {:removal_timeout, _}}`: the connection saved the leave itself
+  (`{:leave, 0}`: the `world_left` row and the logout time; the minutes are in the save before the removal).
   """
-  @spec depart(t(), Zone.Player.t()) :: {:ok, Zone.Player.t()} | {:error, save_failure() | :not_on_map | unanswered()}
+  @spec depart(t(), Zone.Player.t()) ::
+          {:ok, Zone.Player.t()} | {:error, save_failure() | :not_on_map | :map_lost | removal_timeout()}
   def depart(%__MODULE__{} = p, %Zone.Player{} = current) do
-    with :ok <- save(current, {:map_change, minutes(p)}), do: remove(p.map, p.handle)
+    with :ok <- save(current, {:map_change, minutes(p)}) do
+      case remove(p.map, p.handle) do
+        {:ok, removed} -> {:ok, removed}
+        {:error, :not_on_map} = gone -> gone
+        {:error, :map_lost} = lost -> lost
+        # the minutes are saved already: the leave adds none
+        {:error, :map_timeout} -> {:error, {:removal_timeout, leave_unanswered(current, 0)}}
+      end
+    end
   end
 
   @doc """
@@ -209,19 +230,20 @@ defmodule Zone.Presence do
   the old instance. Returns the new presence (the target monitored) and the entered player. A failed save or no free
   cell refuses the change; a target that cannot take the player is `{:error, :unavailable}` (the caller falls back to
   the reconnect). A target that does not answer the enter in 5 s is `{:error, :unavailable}` too, after
-  `Zone.MapInstance.discard/3` took a late player out of it again. An old instance that does not answer the removal is
-  `{:error, :map_timeout}`; the player is taken out of the target again.
+  `Zone.MapInstance.discard/3` took a late player out of it again. An old instance that does not answer the removal in
+  5 s: the player is taken out of the target again and the result is `{:error, {:removal_timeout, _}}`; the
+  connection saved the leave itself (`{:leave, minutes}`).
   """
   @spec hand_over(t(), Zone.Player.t(), binary(), Zone.Grid.point()) ::
           {:ok, t(), Zone.Player.t()}
-          | {:error, save_failure() | :no_free_cell | :not_on_map | unanswered() | :unavailable}
+          | {:error, save_failure() | :no_free_cell | :not_on_map | :map_lost | removal_timeout() | :unavailable}
   def hand_over(%__MODULE__{} = p, %Zone.Player{} = current, map_name, {x, y}) do
     with {:ok, target} <- whereis(p.world_no, map_name),
          {:ok, arriving} <-
            Zone.Player.arrive(current, %{kind: :map_change, map: map_name, x: x, y: y}, current.address, current.conn),
          :ok <- save(current, :auto),
          {:ok, entered} <- enter_as(target, %{arriving | handle: p.handle}, p.handle) do
-      swap(p, target, entered)
+      swap(p, target, current, entered)
     else
       {:error, {:save, _reason}} = refused ->
         refused
@@ -237,13 +259,18 @@ defmodule Zone.Presence do
   end
 
   # removed from the old instance, or taken out of the target again
-  defp swap(p, target, entered) do
+  defp swap(p, target, current, entered) do
     case remove(p.map, p.handle) do
       {:ok, _left} ->
         _ = Process.monitor(target)
         {:ok, %{p | map: target}, entered}
 
-      {:error, reason} ->
+      # the removal is in the old instance's mailbox: the connection leaves by itself
+      {:error, :map_timeout} ->
+        _ = remove(target, p.handle)
+        {:error, {:removal_timeout, leave_unanswered(current, minutes(p))}}
+
+      {:error, reason} when reason in [:not_on_map, :map_lost] ->
         _ = remove(target, p.handle)
         {:error, reason}
     end
@@ -311,6 +338,12 @@ defmodule Zone.Presence do
       :ok -> :ok
       {:error, reason} -> {:error, {:save, reason}}
     end
+  end
+
+  # The leave the connection makes itself after a removal the map instance did not answer (t:removal_timeout/0):
+  # the player fetched before the change, saved as a leave with the play minutes that are not saved yet.
+  defp leave_unanswered(%Zone.Player{} = current, minutes) do
+    with :ok <- save(current, {:leave, minutes}), do: {:ok, current}
   end
 
   # max/2: a test clock can be set back while a connection is still in the world.

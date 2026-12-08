@@ -3,6 +3,7 @@ defmodule Zone.LinkTest do
   # world 200 with the real block data and NPCs, TestFlow runs the effects. No sockets
   # (docs/technical/flow-modules.md, "Testing a flow").
   use ExUnit.Case, async: false
+  import TestDriver, only: [wait_until: 1]
 
   alias Proto.Packets.ActNoticeCmd
   alias Proto.Packets.ActNpcclickCmd
@@ -89,6 +90,12 @@ defmodule Zone.LinkTest do
     start_supervised!({WorldManager.World, %{number: 200, name: "T"}})
     zone = spawn(fn -> Process.sleep(:infinity) end)
     assert ["RouVal01"] = Cluster.WorldManager.join_zone(200, zone, {"127.0.0.1", 1}, ["RouVal01"])
+  end
+
+  # a GenServer call of the request kind waits in the mailbox of the process
+  defp waiting?(pid, request) do
+    {:messages, messages} = Process.info(pid, :messages)
+    Enum.any?(messages, &match?({:"$gen_call", _from, call} when elem(call, 0) == request, &1))
   end
 
   defp dead_pid do
@@ -366,5 +373,47 @@ defmodule Zone.LinkTest do
     refute log =~ "map instance lost"
     assert {closed.step, closed.presence} == {:in_world, p}
     :ok = :sys.resume(map)
+  end
+
+  test "a reconnect whose removal the map instance does not answer: the connection saves the leave itself",
+       %{map: map} = t do
+    running_rouval01!()
+    {:ok, world} = Cluster.Registry.whereis_world_manager(200)
+    {:ok, session} = GenServer.start_link(FakeSession, :ok)
+    {cid, p, state} = in_world!(t, @town, %{}, session)
+    # two play minutes
+    state = %{state | presence: %{p | entered_at: p.entered_at - 125_000}}
+    Application.put_env(:pinata, :map_call_ms, 50)
+    on_exit(fn -> Application.delete_env(:pinata, :map_call_ms) end)
+
+    # the World holds the change between the fetch of the live player and the removal
+    :ok = :sys.suspend(world)
+    on_exit(fn -> if Process.alive?(world), do: :sys.resume(world) end)
+    task = Task.async(fn -> run(fn -> Zone.Link.packet(state, %MapTownportalReq{index: 1}) end) end)
+    wait_until(fn -> waiting?(world, :zone_of) end)
+    :ok = :sys.suspend(map)
+    on_exit(fn -> if Process.alive?(map), do: :sys.resume(map) end)
+    :ok = :sys.resume(world)
+
+    {%{sent: [], closed?: true, state: closed}, log} = Task.await(task)
+
+    assert [_] = Regex.scan(~r/\[info\] Zone: left the world: character #{cid}, map RouN, peer flow-test/, log)
+    assert [_] = Regex.scan(~r/\[warning\] Zone: connection closed: map instance did not answer, peer flow-test/, log)
+    refute log =~ "save at leave failed"
+    r = row(cid)
+    assert r.play_minutes == 2
+    assert r.logout_at != nil
+
+    assert [_] =
+             Persistence.Repo.active().query!(
+               "SELECT type FROM game_log WHERE character_id = #{cid} AND type = 'world_left'"
+             ).rows
+
+    assert {closed.step, closed.presence} == {:left, :none}
+    assert Zone.Handler.terminate(closed) == []
+
+    # the queued removal runs once the map instance answers again
+    :ok = :sys.resume(map)
+    wait_until(fn -> :sys.get_state(map).players == %{} end)
   end
 end

@@ -282,12 +282,16 @@ defmodule LeaveWorldTest do
     assert map_size(:sys.get_state(map).players) == 1
     nothing!(zone)
 
-    # the save at the leave fails too: keep its line out of the next test
-    TestLog.capture(fn ->
-      TestClient.close(wm)
-      TestClient.close(zone)
-      :ok = TestSessions.wait_none()
-    end)
+    # the save at the leave fails too: its line, kept out of the next test
+    closing =
+      TestLog.capture(fn ->
+        TestClient.close(wm)
+        TestClient.close(zone)
+        :ok = TestSessions.wait_none(&TestSessions.here/4)
+      end)
+
+    assert [_] =
+             Regex.scan(~r/\[error\] Zone: save at leave failed: character #{cid}, character not found, peer/, closing)
   end
 
   test "a second login finds the character saved when its login answer arrives", %{cid: cid} do

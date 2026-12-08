@@ -31,7 +31,9 @@ defmodule Zone.Handler do
   `save at leave failed: character <id>, map instance lost`. A map instance that is alive but does not answer a
   request in 5 s closes the connection with `map instance did not answer` (`warning`); the connection keeps its
   presence, so the leave of `terminate/1` removes and saves the player if the map instance answers that call, and
-  writes `save at leave failed: character <id>, map instance did not answer` if not. From `0x1803` on the player is auto-saved every
+  writes `save at leave failed: character <id>, map instance did not answer` if not. A map change whose removal of
+  the player got no answer (`Zone.Presence.removal_timeout/0`) is the exception: the connection saves the leave
+  itself, writes the leave line and closes with `map instance did not answer`. From `0x1803` on the player is auto-saved every
   10 minutes; a failed auto-save writes an `error` line and the player stays. `0x1071` and `0x1072` are accepted
   without effect: there are no logout timers.
 
@@ -70,7 +72,9 @@ defmodule Zone.Handler do
   by step and packet type to `packet/2` of the flow, runs a `{:perform, {tag, request}}` through `perform/1` of the
   flow and hands the tagged result to its `result/2`; it names no request and no result of a flow. A
   `{:error, :map_lost}` of any flow closes the connection with `map instance lost`, a `{:error, :map_timeout}` with
-  `map instance did not answer` (then `terminate/1` leaves and saves). A kick of this connection's
+  `map instance did not answer` (then `terminate/1` leaves and saves). A `{:error, {:removal_timeout, outcome}}` of a
+  map change writes the line of the leave the connection saved itself, then closes with `map instance did not answer`;
+  `terminate/1` then has nothing to leave. A kick of this connection's
   character (`{:cluster, :kicked}` from the session) closes the connection; `terminate/1` saves the player.
   """
 
@@ -104,7 +108,8 @@ defmodule Zone.Handler do
   # above it the relayed 0x201F can exceed the frame limit of Net.Connection
   @max_item_links 76
 
-  # The tags of the results of map instance calls that the handler answers itself on :map_lost and :map_timeout.
+  # The tags of the results of map instance calls that the handler answers itself on :map_lost, :map_timeout and
+  # :removal_timeout.
   @map_call_tags [:login_completed, :informed, :moved, :chatted, :map_change, :gm]
 
   @enforce_keys [:checksums]
@@ -279,6 +284,17 @@ defmodule Zone.Handler do
 
   # Any request the map instance did not answer in time: one close; the presence stays, terminate/1 leaves and saves.
   def handle_info(state, {tag, {:error, :map_timeout}}) when tag in @map_call_tags, do: timed_out(state)
+
+  # A removal the map instance did not answer (Zone.Presence.removal_timeout/0): the connection has made the leave
+  # itself. The leave line, then the one close; the presence ends here, so terminate/1 does not leave again.
+  def handle_info(
+        %__MODULE__{presence: %Zone.Presence{} = p} = state,
+        {tag, {:error, {:removal_timeout, outcome}}}
+      )
+      when tag in @map_call_tags,
+      do:
+        {%{state | step: :left, presence: :none, menu: :none},
+         left(outcome, p) ++ [{:close, :warning, "map instance did not answer"}]}
 
   def handle_info(state, {:login_completed, {:ok, packets}}),
     do: {%{state | step: :in_world, auto_save?: true}, for(p <- packets, do: {:send, p})}

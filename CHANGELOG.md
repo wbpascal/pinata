@@ -12,7 +12,7 @@ A character has an inventory: items can be moved, split, stacked, sorted, worn, 
 
 ### Fixed
 
-- A map that is alive but does not answer a player's request within 5 s no longer counts as crashed: the connection closes with the new `warning` line `Zone: connection closed: map instance did not answer` and the character is saved on the way out when the map answers within another 5 s; before, the line was `map instance lost` and nothing was saved (#219).
+- A map that is alive but does not answer a player's request within 5 s no longer counts as crashed: the connection closes with the new `warning` line `Zone: connection closed: map instance did not answer` and the character is saved on the way out when the map answers within another 5 s; when the unanswered request was the removal of the character during a map change, the connection saves the character itself; before, the line was `map instance lost` and nothing was saved (#219).
 
 ### Moving from the previous version
 

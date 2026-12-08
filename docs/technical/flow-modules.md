@@ -25,8 +25,9 @@ The behaviour `Zone.Flow` names three functions; a flow module declares `@behavi
   `{:perform, {tag, request}}` with the flow's own tag.
 - **`perform/1`** (impure, runs in the connection process): the request in, the flow's result out. Here are the
   calls to `Zone.Presence`, `Cluster.*` and `Persistence`. It returns `{:error, :map_lost}` when it found the map
-  instance dead and `{:error, :map_timeout}` when the map instance did not answer in 5 s; every other result is the
-  flow's own.
+  instance dead and `{:error, :map_timeout}` when the map instance did not answer in 5 s; a map change also returns
+  `{:error, {:removal_timeout, outcome}}` when the removal of the player got no answer and the connection saved the
+  leave itself (`Zone.Presence.removal_timeout/0`); every other result is the flow's own.
 - **`result/2`** (pure): the connection state and the result in, the new state and the effects out: the answer
   packets, the log lines, a close.
 - **The types** `@type request` and `@type result`: the requests `perform/1` takes and the results it returns, used
@@ -45,7 +46,8 @@ The behaviour `Zone.Flow` names three functions; a flow module declares `@behavi
   the one close for `{:error, :map_timeout}` (`Zone: connection closed: map instance did not answer`, `warning`; the
   connection keeps its presence, so the leave of `terminate/1` saves the player if the map instance answers): the
   flow tag is in the module attribute `@map_call_tags` that both clauses use, and `result/2` of a flow never receives
-  either.
+  either. The same tags answer `{:error, {:removal_timeout, outcome}}`: the line of the leave the connection saved
+  itself, the presence dropped, then the same close `map instance did not answer`.
 - Map login, map entry, leave, auto-save, sight, movement, chat and actions.
 
 The handler names no request and no result of a flow.
@@ -86,7 +88,8 @@ connections see and for the bytes on the wire.
 2. A tag for the flow (an atom, such as `:map_change`); `packet/2` returns `{:perform, {tag, request}}`.
 3. In `Zone.Handler`: the `handle_packet/2` clauses for its packets and steps, one `perform/1` clause and one
    `handle_info/2` clause for the tag.
-4. The tag in `@map_call_tags` of `Zone.Handler`, the tag list of the `{tag, {:error, :map_lost}}` and
-   `{tag, {:error, :map_timeout}}` clauses of `Zone.Handler.handle_info/2`.
+4. The tag in `@map_call_tags` of `Zone.Handler`, the tag list of the `{tag, {:error, :map_lost}}`,
+   `{tag, {:error, :map_timeout}}` and `{tag, {:error, {:removal_timeout, outcome}}}` clauses of
+   `Zone.Handler.handle_info/2`.
 5. A test file in `test/zone/` that calls the module directly through `TestFlow.run/1`.
 6. The sequence diagram in `docs/technical/flows/` and a line in the table "What a flow is" above.
