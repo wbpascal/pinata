@@ -12,13 +12,48 @@ defmodule Zone.Equipment do
   alias Proto.Packets.BriefinfoChangeweaponCmd
   alias Proto.Packets.BriefinfoUnequipCmd
 
-  @type class :: integer() | :unknown
+  @type class :: GameData.ItemInfo.class() | :unknown
 
-  @doc "The `ItemInfo` class of an item, `:unknown` without a row."
+  # Every class that shows nothing special: the last clause of brief/3, without a catch-all on the closed set.
+  @unequip_classes [
+    :unknown,
+    :bytelot,
+    :wordlot,
+    :dwrdlot,
+    :questitem,
+    :furniture,
+    :skillscroll,
+    :recallscroll,
+    :binditem,
+    :upsource,
+    :itemchest,
+    :wtlicence,
+    :kq,
+    :houseskin,
+    :upred,
+    :upblue,
+    :kqstep,
+    :feed,
+    :riding,
+    :amount,
+    :upgold,
+    :actionitem,
+    :gbcoin,
+    :capsule,
+    :closedcard,
+    :opencard,
+    :money,
+    :noeffect,
+    :enchant,
+    :activeskill,
+    :pup
+  ]
+
+  @doc "The `ItemInfo` class of an item, `:unknown` for an unknown item (no `ItemInfo` or `ItemInfoServer` row)."
   @spec class(non_neg_integer()) :: class()
   def class(item_id) do
-    case GameData.fetch(GameData.ItemInfo, item_id) do
-      {:ok, %{class: class}} -> class
+    case GameData.item(item_id) do
+      {:ok, {%{class: class}, _server}} -> class
       :error -> :unknown
     end
   end
@@ -31,7 +66,7 @@ defmodule Zone.Equipment do
   @doc "The brief packets that show one worn item of the given class."
   @spec brief(non_neg_integer(), Equipment.worn(), class()) :: [struct()]
   # Z18-B10: the original leaves the slot of 0x1C05 unwritten; we write the slot.
-  def brief(h, i, 5),
+  def brief(h, i, :weapon),
     do: [
       %BriefinfoChangeweaponCmd{
         handle: h,
@@ -43,13 +78,13 @@ defmodule Zone.Equipment do
       }
     ]
 
-  def brief(h, i, class) when class in [6, 7, 8],
+  def brief(h, i, class) when class in [:armor, :shield, :boot],
     do: [%BriefinfoChangeupgradeCmd{handle: h, item: i.item_id, upgrade: i.upgrade, slot: i.slot}]
 
-  def brief(h, i, class) when class in [10, 26, 37],
+  def brief(h, i, class) when class in [:decoration, :cosweapon, :cosshield],
     do: [%BriefinfoChangedecorateCmd{handle: h, item: i.item_id, slot: i.slot}]
 
   # amulet and bracelet: not shown on the character
-  def brief(_h, _i, class) when class in [4, 38], do: []
-  def brief(h, i, _class), do: [%BriefinfoUnequipCmd{handle: h, slot: i.slot}]
+  def brief(_h, _i, class) when class in [:amulet, :bracelet], do: []
+  def brief(h, i, class) when class in @unequip_classes, do: [%BriefinfoUnequipCmd{handle: h, slot: i.slot}]
 end
