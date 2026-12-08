@@ -33,7 +33,7 @@ No code gives a neutral text with the unmodified client.
 
 ## What is deleted
 
-The `characters` row and, by cascade, its `item_instances`, `character_skills` and `character_shortcuts`. The account storage rows of the account (no character) stay. The row is gone for good; slot and name are free at once (captured: `37` creates "X37Del" again 27 s later). Character numbers are not reused. The game log row `character_deleted` is written in the same transaction and stays ([`persistence.md`](../persistence.md), "Game log").
+Nothing is removed. The `characters` row stays with `deleted_at` set, and its `item_instances`, `character_skills` and `character_shortcuts` stay with it; the client never sees it again. Slot and name are free at once (captured: `37` creates "X37Del" again 27 s later). Character numbers are not reused. The game log row `character_deleted` is written in the same transaction and stays ([`persistence.md`](../persistence.md), "Game log"). An administrator restores the character by its id or removes it for good with a `DELETE` statement ([`persistence.md`](../persistence.md), "Restore"; [`operation.md`](../../user/operation.md), "Deleted characters").
 
 ## Original-server bugs
 

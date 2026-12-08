@@ -124,13 +124,15 @@ defmodule Persistence do
 
     transact(repo, "list_characters", fn ->
       characters =
-        repo.all(from(c in Character, where: c.world_id == ^world_id and c.account_id == ^user_no, order_by: c.slot))
+        repo.all(
+          from(c in Character.live(), where: c.world_id == ^world_id and c.account_id == ^user_no, order_by: c.slot)
+        )
 
       items =
         from(i in ItemInstance,
           join: c in Character,
           on: i.character_id == c.id,
-          where: c.world_id == ^world_id and c.account_id == ^user_no and i.box == @equipped,
+          where: c.world_id == ^world_id and c.account_id == ^user_no and i.box == @equipped and is_nil(c.deleted_at),
           order_by: [i.character_id, i.slot]
         )
         |> repo.all()
@@ -155,7 +157,8 @@ defmodule Persistence do
     now = DateTime.from_unix!(Clock.system_time(:second))
 
     transact(repo, "load_character", fn ->
-      query = from(c in Character, where: c.world_id == ^world_id and c.account_id == ^account_id and c.id == ^id)
+      query =
+        from(c in Character.live(), where: c.world_id == ^world_id and c.account_id == ^account_id and c.id == ^id)
 
       case repo.one(query) do
         nil -> {:error, :not_found}
@@ -201,7 +204,7 @@ defmodule Persistence do
     transact(repo, "create_character", fn ->
       slot_taken? =
         repo.exists?(
-          from(c in Character,
+          from(c in Character.live(),
             where: c.world_id == ^fields.world_id and c.account_id == ^fields.account_id and c.slot == ^fields.slot
           )
         )
@@ -301,9 +304,10 @@ defmodule Persistence do
   end
 
   @doc """
-  Deletes the character in a slot of an account and world, with its items, skills and shortcuts (the foreign keys
-  cascade), in one transaction (D02-B4 fixed), with the game log row `character_deleted`. `:guild_master` is for the
-  guild milestone; nothing returns it yet.
+  Marks the character in a slot of an account and world as deleted (`deleted_at`), in one transaction (D02-B4
+  fixed), with the game log row `character_deleted`. Its item instances, skills and shortcuts stay; its slot and its
+  name are free at once. `restore_character/1` undoes it. `:guild_master` is for the guild milestone; nothing
+  returns it yet.
   """
   @spec delete_character(non_neg_integer(), pos_integer(), non_neg_integer()) ::
           :ok | {:error, :not_found | :guild_master | :database}
@@ -314,7 +318,7 @@ defmodule Persistence do
     result =
       transact(repo, "delete_character", fn ->
         query =
-          from(c in Character,
+          from(c in Character.live(),
             where: c.world_id == ^world_id and c.account_id == ^account_id and c.slot == ^slot,
             select: c.id
           )
@@ -329,9 +333,58 @@ defmodule Persistence do
   end
 
   defp delete_by_id(repo, id, logged, now) do
-    case repo.delete_all(from(c in Character, where: c.id == ^id)) do
+    query = from(c in Character.live(), where: c.id == ^id)
+
+    case repo.update_all(query, set: [deleted_at: now]) do
       {1, _} -> with :ok <- GameLog.write(repo, :character_deleted, now, logged), do: {:ok, :deleted}
       {0, _} -> {:error, :not_found}
+    end
+  end
+
+  @type restored :: %{world_id: non_neg_integer(), account_id: pos_integer(), slot: 0..5}
+
+  @doc """
+  Restores a deleted character by its id (the operator command `Persistence.Release.restore_character/1`): clears
+  `deleted_at`. Refused when the character does not exist, is not deleted, or when a live character has its slot
+  (`:slot_in_use`, checked first) or its name (`:name_taken`). Writes no game log row.
+  """
+  @spec restore_character(pos_integer()) ::
+          {:ok, restored()} | {:error, :not_found | :not_deleted | :slot_in_use | :name_taken | :database}
+  # An id above the 64-bit range is not a character; the database would refuse it as a parameter.
+  def restore_character(id) when is_integer(id) and id > 9_223_372_036_854_775_807, do: {:error, :not_found}
+
+  def restore_character(id) when is_integer(id) and id > 0 do
+    repo = Repo.active()
+
+    transact(repo, "restore_character", fn ->
+      # The only read of a deleted row.
+      case repo.one(from(c in Character, where: c.id == ^id)) do
+        nil -> {:error, :not_found}
+        %Character{deleted_at: nil} -> {:error, :not_deleted}
+        %Character{} = character -> restore_free(repo, character)
+      end
+    end)
+  end
+
+  defp restore_free(repo, character) do
+    %Character{world_id: world_id, account_id: account_id, slot: slot, name_key: key} = character
+    slot_query = from(c in Character.live(), where: c.world_id == ^world_id and c.account_id == ^account_id)
+    slot_query = from(c in slot_query, where: c.slot == ^slot)
+    name_query = from(c in Character.live(), where: c.world_id == ^world_id and c.name_key == ^key)
+
+    cond do
+      repo.exists?(slot_query) -> {:error, :slot_in_use}
+      repo.exists?(name_query) -> {:error, :name_taken}
+      true -> undelete(repo, character)
+    end
+  end
+
+  defp undelete(repo, character) do
+    query = from(c in Character, where: c.id == ^character.id and not is_nil(c.deleted_at))
+
+    case repo.update_all(query, set: [deleted_at: nil]) do
+      {1, _} -> {:ok, %{world_id: character.world_id, account_id: character.account_id, slot: character.slot}}
+      {0, _} -> {:error, :not_deleted}
     end
   end
 
@@ -343,7 +396,7 @@ defmodule Persistence do
     result =
       transact(repo, "skip_tutorial", fn ->
         query =
-          from(c in Character,
+          from(c in Character.live(),
             where: c.world_id == ^world_id and c.account_id == ^account_id and c.slot == ^slot and c.tutorial_state == 0
           )
 
@@ -389,7 +442,7 @@ defmodule Persistence do
 
     result =
       transact(repo, "save_character", fn ->
-        query = from(c in Character, where: c.world_id == ^world_id and c.id == ^id)
+        query = from(c in Character.live(), where: c.world_id == ^world_id and c.id == ^id)
 
         case repo.update_all(query, changes) do
           {1, _} -> saved(repo, query, kind, saved.map, now)
@@ -429,7 +482,10 @@ defmodule Persistence do
 
     result =
       transact(repo, "rename_character", fn ->
-        query = from(c in Character, where: c.world_id == ^world_id and c.account_id == ^account_id and c.slot == ^slot)
+        query =
+          from(c in Character.live(),
+            where: c.world_id == ^world_id and c.account_id == ^account_id and c.slot == ^slot
+          )
 
         case repo.one(query) do
           nil -> {:error, :not_found}
@@ -475,7 +531,7 @@ defmodule Persistence do
 
     result =
       transact(repo, "set_admin_level", fn ->
-        query = from(c in Character, where: c.world_id == ^world_id and c.name_key == ^key)
+        query = from(c in Character.live(), where: c.world_id == ^world_id and c.name_key == ^key)
 
         case repo.update_all(query, set: [admin_level: level]) do
           {1, _} -> {:ok, :set}
@@ -488,7 +544,7 @@ defmodule Persistence do
 
   defp place(repo, world_id, entry) do
     key = Character.name_key(entry.name)
-    query = from(c in Character, where: c.world_id == ^world_id and c.name_key == ^key)
+    query = from(c in Character.live(), where: c.world_id == ^world_id and c.name_key == ^key)
     {count, _} = repo.update_all(query, set: [login_map: entry.map, login_x: entry.x, login_y: entry.y])
     count == 1
   end

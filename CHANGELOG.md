@@ -9,16 +9,19 @@ A character has an inventory: items can be moved, split, stacked, sorted, worn, 
 - A node with the WorldManager or the Zone part reads the item tables of the data directory at start-up (`ItemInfo.shn` with more columns, `ItemInfoServer.shn`, `BelongTypeInfo.shn`, `UseClassTypeInfo.shn`) and does not start when one is missing or damaged, when an item has no `ItemInfoServer` row, or when `Class`, `Type`, `Equip` or `ItemFunc` of an item holds a value outside the original's set; the error names the file and the row (#181).
 - The game log: creating and deleting a character and entering and leaving the world each write a row to the database table `game_log`, in the transaction of the action; `docs/user/operation.md`, "Game log", documents the columns, the event types and example queries. The setting `game_log.enabled` (default `true`) switches it off (#182).
 - Creating a character writes one game log row `item_created` per starting item, with its item key, item ID and count (#183).
+- A deleted character is kept in the database with its items: the administrator restores it with `mix pinata.character.restore <id>` (release: `Persistence.Release.restore_character(<id>)`), which is refused when its slot or its name is taken. Slot and name are free at once, as before. The server never removes a deleted character; `docs/user/operation.md`, "Deleted characters", gives the `DELETE` statement, which is also how a player's erase request is carried out (#184).
 - NPC menus: a click on an NPC within 1,000 units shows its dialog, and a merchant opens its shop window with the goods of its shop list (`tables/NPCItemList/<MobName>`); buying and selling follow. A node with the Zone part reads the folder `tables/NPCItemList` at start-up and does not start when it is missing or damaged; a merchant without a shop list (`UrgSwaItemMct` in the original data) and a good that names no item sell nothing and each write a `warning` line at start-up (#196).
 
 ### Differences from the original server
 
+- GM commands have only the English word of the original's command table: the Korean alias words of `&hide`, `&show`, `&linkto` and `&kickout` are unknown commands and answer "Invalid command : <word>". Version 0.2.0 accepted them (#187).
 - A click on an NPC while a shop window is open is ignored; the original switched to the second NPC without telling the client, and every buy-back was then refused without a message (P02-B31) (#196).
 
 ### Moving from the previous version
 
 - One migration creates the table `game_log`. SQLite: nothing to do. PostgreSQL: run `bin/pinata eval "Persistence.Release.migrate()"` before the nodes start. The server never deletes game log rows: a public server schedules the `DELETE` statement of `docs/user/operation.md`, "Game log" (#182).
 - One migration creates the table `item_instances`, copies every row of the table `items` into it (each item gets its item key) and drops `items`; nothing is lost. SQLite: nothing to do. PostgreSQL: run `bin/pinata eval "Persistence.Release.migrate()"` before the nodes start (#183).
+- One migration adds the column `deleted_at` to the table `characters` and makes its two unique indexes partial. SQLite: nothing to do. PostgreSQL: run `bin/pinata eval "Persistence.Release.migrate()"` before the nodes start. Characters deleted from now on stay in the database until the administrator removes them (`docs/user/operation.md`, "Deleted characters") (#184).
 
 ## 0.2.0 – Enter the world (2026-11-27)
 

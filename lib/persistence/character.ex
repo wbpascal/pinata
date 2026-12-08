@@ -1,7 +1,12 @@
 defmodule Persistence.Character do
-  @moduledoc "Private to `Persistence`: the `characters` table. `name` and `name_key` are bytes; the key has ASCII letters lower-cased."
+  @moduledoc """
+  Private to `Persistence`: the `characters` table. `name` and `name_key` are bytes; the key has ASCII letters
+  lower-cased. `deleted_at` is set by the delete: a deleted character keeps its row and everything it owns.
+  """
 
   use Ecto.Schema
+
+  import Ecto.Query, only: [from: 2]
 
   @type t :: %__MODULE__{}
 
@@ -36,7 +41,12 @@ defmodule Persistence.Character do
     field :play_minutes, :integer, default: 0
     field :logout_at, :utc_datetime
     field :admin_level, :integer, default: 0
+    field :deleted_at, :utc_datetime
   end
+
+  @doc "The characters that are not deleted. Every query of `Persistence` on characters starts here, except the restore."
+  @spec live() :: Ecto.Query.t()
+  def live, do: from(c in __MODULE__, where: is_nil(c.deleted_at))
 
   @doc "The unique key of a name: ASCII letters lower-cased, byte-wise (the name is not UTF-8 in general)."
   @spec name_key(binary()) :: binary()
