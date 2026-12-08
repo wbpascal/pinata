@@ -117,7 +117,7 @@ defmodule GmCommandTest do
     describe "#{topology}" do
       @describetag topology: topology
 
-      test "&hide and &show (scenario 14) and the Korean alias of &hide", t do
+      test "&hide and &show (scenario 14)", t do
         a = in_world(t, "admin", "Test1235", create: %{admin_level: 100})
         b = in_world(t, "second", "X14B", create: %{login_x: 6500, login_y: 9800})
         shown = <<0x28, 0x24, a.handle::little-16, 288::little-32>>
@@ -125,12 +125,9 @@ defmodule GmCommandTest do
         az = a.zone |> seen!() |> send!(line("&hide")) |> recv!(@hidden)
         bz = recv!(b.zone, gone(a.handle))
         az = az |> send!(line("&show")) |> recv!(shown)
-        bz = bz |> recv!(shown) |> nothing!()
-        # not hidden: nothing; the alias &숨어 hides
-        az = az |> send!(line("&show")) |> nothing!()
-        az = az |> send!(line(<<"&", 0xBC, 0xFB, 0xBE, 0xEE>>)) |> recv!(@hidden) |> nothing!()
-        nothing!(recv!(bz, gone(a.handle)))
-        nothing!(az)
+        bz |> recv!(shown) |> nothing!()
+        # not hidden: nothing
+        az |> send!(line("&show")) |> nothing!()
         leave!([a, b], t.call)
       end
 
@@ -190,6 +187,25 @@ defmodule GmCommandTest do
         TestLog.capture(fn -> a.zone |> send!(line("&dimensio 1")) |> recv!(notice("Invalid command : &dimensio")) end)
 
       assert [_] = Regex.scan(~r/\[info\] Zone: GM command: character "Test1235": "&dimensio 1", peer /, log)
+    end
+
+    test "a Korean alias word of the original is an unknown word", t do
+      a = in_world(t, "admin", "Test1235", create: %{admin_level: 100})
+      # & + the original's alias of &hide in CP949
+      word = <<"&", 0xBC, 0xFB, 0xBE, 0xEE>>
+
+      log =
+        TestLog.capture(fn ->
+          a.zone
+          |> send!(line(word))
+          |> recv!(notice("Invalid command : " <> word))
+          # not hidden: &show answers nothing
+          |> send!(line("&show"))
+          |> nothing!()
+        end)
+
+      assert [_] =
+               Regex.scan(~r/\[info\] Zone: GM command: character "Test1235": <<38, 188, 251, 190, 238>>, peer /, log)
     end
 
     test "a known word with too low a level: no answer, the line is logged", t do

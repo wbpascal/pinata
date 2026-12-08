@@ -141,7 +141,13 @@ defmodule Replay.Masks do
          "session handle: the handle of 0x0C14, sent back in the next 0x1801"},
         {Proto.Packets.ActNpcclickCmd, :npc_handle, :object,
          "object handle: the client sends back a handle it was shown"},
-        {Proto.Packets.MenuServermenuReq, :npc_handle, :object, "object handle: the NPC the menu belongs to"}
+        {Proto.Packets.MenuServermenuReq, :npc_handle, :object, "object handle: the NPC the menu belongs to"},
+        {Proto.Packets.MenuShopopentableWeaponCmd, :npc_handle, :object,
+         "object handle: the NPC the shop window belongs to"},
+        {Proto.Packets.MenuShopopentableSkillCmd, :npc_handle, :object,
+         "object handle: the NPC the shop window belongs to"},
+        {Proto.Packets.MenuShopopentableItemCmd, :npc_handle, :object,
+         "object handle: the NPC the shop window belongs to"}
       ] ++ brief_handles() ++ sight_handles() ++ ground_item_handles()
 
   defp ground_item_handles,

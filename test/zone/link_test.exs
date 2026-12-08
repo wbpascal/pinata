@@ -106,33 +106,34 @@ defmodule Zone.LinkTest do
 
   # -- tests
 
-  test "a gate click opens the menu; handle 0 and a non-Gate NPC answer nothing", %{map: map} = t do
+  test "a gate click opens the menu; handle 0 answers nothing, the town portal NPC its NPC menu", %{map: map} = t do
     {_cid, p, state} = in_world!(t, @cos_gate)
     gate = npc(map, &(&1.role_arg == "GateRou1"))
 
     {%{sent: [%MenuServermenuReq{} = m], state: opened}, _log} =
-      run(fn -> Zone.Link.packet(state, %ActNpcclickCmd{npc_handle: gate.handle}) end)
+      run(fn -> Zone.NpcMenu.packet(state, %ActNpcclickCmd{npc_handle: gate.handle}) end)
 
     assert m.title =~ ~r/^Do you want to move to .* field\?$/
     assert {m.npc_handle, m.x, m.y, m.limit_range} == {gate.handle, 6477, 10_500, 1000}
     mob_name = gate.row.mob_name
     assert {%{map: _, map_client: _, x: _, y: _}, {6477, 10_500}, ^mob_name} = opened.menu
 
-    {%{sent: [], state: ^state}, _log} = run(fn -> Zone.Link.packet(state, %ActNpcclickCmd{npc_handle: 0}) end)
+    {%{sent: [], state: ^state}, _log} = run(fn -> Zone.NpcMenu.packet(state, %ActNpcclickCmd{npc_handle: 0}) end)
 
     move(map, p.handle, 5874, 6600)
     town = npc(map, &(&1.mob_name == "Gate_Town"))
 
-    {%{sent: [], state: ^state}, log} =
-      run(fn -> Zone.Link.packet(state, %ActNpcclickCmd{npc_handle: town.handle}) end)
+    # Gate_Town is a QuestNpc row with NPCMenu 1: the NPC menu of the client (Zone.NpcMenu), no gate menu
+    {%{sent: [%Proto.Packets.ActNpcmenuopenReq{mob_id: 191}], state: asked}, _log} =
+      run(fn -> Zone.NpcMenu.packet(state, %ActNpcclickCmd{npc_handle: town.handle}) end)
 
-    assert log =~ "[debug] Zone: NPC click dropped: role QuestNpc is not built, peer flow-test"
+    assert {asked.menu, elem(asked.npc, 0)} == {:none, :asked}
   end
 
   test "\"No\" closes the gate menu: a later \"Yes\" does nothing, the player stays", %{map: map} = t do
     {_cid, p, state} = in_world!(t, @cos_gate)
     gate = npc(map, &(&1.role_arg == "GateRou1"))
-    {%{state: opened}, _log} = run(fn -> Zone.Link.packet(state, %ActNpcclickCmd{npc_handle: gate.handle}) end)
+    {%{state: opened}, _log} = run(fn -> Zone.NpcMenu.packet(state, %ActNpcclickCmd{npc_handle: gate.handle}) end)
 
     {%{sent: [], state: %{menu: :none} = closed}, _log} =
       run(fn -> Zone.Link.packet(opened, %MenuServermenuAck{reply: 1}) end)
@@ -148,7 +149,7 @@ defmodule Zone.LinkTest do
        %{map: map} = t do
     {_cid, p, state} = in_world!(t, @cos_gate)
     gate = npc(map, &(&1.role_arg == "GateRou1"))
-    {%{state: opened}, _log} = run(fn -> Zone.Link.packet(state, %ActNpcclickCmd{npc_handle: gate.handle}) end)
+    {%{state: opened}, _log} = run(fn -> Zone.NpcMenu.packet(state, %ActNpcclickCmd{npc_handle: gate.handle}) end)
     move(map, p.handle, 6477 + 1500, 10_500)
 
     {%{sent: [], state: after_answer}, log} = run(fn -> Zone.Link.packet(opened, %MenuServermenuAck{reply: 0}) end)
@@ -161,7 +162,7 @@ defmodule Zone.LinkTest do
   test ":not_running, gate: nothing sent, one info line, the player stays, nothing saved", %{map: map} = t do
     {cid, p, state} = in_world!(t, @event_gate)
     gate = npc(map, &(&1.role_arg == "GateRou6"))
-    {%{state: opened}, _log} = run(fn -> Zone.Link.packet(state, %ActNpcclickCmd{npc_handle: gate.handle}) end)
+    {%{state: opened}, _log} = run(fn -> Zone.NpcMenu.packet(state, %ActNpcclickCmd{npc_handle: gate.handle}) end)
 
     {%{sent: [], state: %{step: :in_world}}, log} =
       run(fn -> Zone.Link.packet(opened, %MenuServermenuAck{reply: 0}) end)
@@ -313,7 +314,6 @@ defmodule Zone.LinkTest do
     assert_receive {:DOWN, ^ref, :process, ^map, _reason}
 
     for request <- [
-          {:npc_click, p, 0},
           {:gate, p, self(), menu},
           {:town_portal, p, self(), 1},
           {:linkto, p, self(), []},
@@ -356,7 +356,6 @@ defmodule Zone.LinkTest do
     on_exit(fn -> if Process.alive?(map), do: :sys.resume(map) end)
 
     for request <- [
-          {:npc_click, p, 0},
           {:gate, p, self(), menu},
           {:town_portal, p, self(), 1},
           {:linkto, p, self(), []},

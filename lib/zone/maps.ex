@@ -23,6 +23,7 @@ defmodule Zone.Maps do
     placed = names |> Enum.map(&length(GameData.lookup(GameData.ShineNpc, :map, &1))) |> Enum.sum()
     total = GameData.count(GameData.ShineNpc)
     Logger.info("Zone: #{total - placed} of #{total} NPC rows skipped: their map does not run")
+    _ = for text <- Zone.Shop.problems(), do: Logger.warning("Zone: " <> text)
     common = Zone.Chat.common()
     _ = if common.shout == :off, do: Logger.info("Zone: shout off: ShoutLevel or ShoutDelay missing in ChrCommon")
 

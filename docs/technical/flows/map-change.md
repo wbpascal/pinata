@@ -11,9 +11,10 @@ like a first entry and runs the map entry with the parked struct. A target on th
 `0x1809` instead, without a reconnect; so does a target on another map instance of the same Zone node whose
 `FieldList` machine number is the one of the player's map (the original's "same zone", Z01 §7.1).
 
-`Zone.Link` is the flow module of the map change ([`../flow-modules.md`](../flow-modules.md)): `Zone.Link.packet/2`
-checks `0x200A`, `0x3C02` and `0x181A` in the step the connection is in, `Zone.Link.perform/1` runs the request in
-the connection process (the NPC look-up, the reach checks, the `TownPortal.shn` row, `Zone.Link.run/4`) and
+`Zone.Link` is the flow module of the map change ([`../flow-modules.md`](../flow-modules.md)). The click `0x200A`
+belongs to the NPC flow `Zone.NpcMenu` ([`npc-menu.md`](npc-menu.md)), which checks the reach and hands a click on a
+Gate NPC to `Zone.Link.click/3` (the menu `0x3C01`). `Zone.Link.packet/2` checks `0x3C02` and `0x181A` in the step
+the connection is in, `Zone.Link.perform/1` runs the request in the connection process (the reach checks, the `TownPortal.shn` row, `Zone.Link.run/4`) and
 `Zone.Link.result/2` turns its result into the answer packets, the log line and the new step; the codes and lines
 of the tables below live there. `Zone.Handler` only dispatches the packets and the result to it and answers a dead
 map instance (`map instance lost`) and one that does not answer in 5 s (`map instance did not answer`), and a
@@ -31,9 +32,10 @@ sequenceDiagram
     participant N as New Zone connection
     participant B as Map instance B
     alt gate
-        C->>Z: 0x200A {npc handle}
+        C->>Z: 0x200A {npc handle} (Zone.NpcMenu)
         Z->>A: npc(handle, npc handle)
         A-->>Z: the NPC and the player's position (within 1000 units)
+        Note over Z: Gate row (NPCMenu 0): Zone.Link.click/3
         Z->>C: 0x3C01 "Do you want to move to <name> field?", Yes / No
         C->>Z: 0x3C02 {0} (within 1000 units of where the menu opened)
     else town portal
@@ -95,9 +97,10 @@ sequenceDiagram
 
 ## Steps
 
-1. **Gate click** (`0x200A`, step `:in_world`): the map instance steps the player's mover to now and checks that the
-   handle is a shown NPC within 1000 units (dist² ≤ 1 000 000, Z02 §6.2); otherwise nothing happens. Only the role
-   `Gate` acts: the first `LinkTable` row of its argument with a valid position is the destination. The menu
+1. **Gate click** (`0x200A`, step `:in_world`, through `Zone.NpcMenu`, see [`npc-menu.md`](npc-menu.md)): the map
+   instance steps the player's mover to now and checks that the handle is a shown NPC within 1000 units
+   (dist² ≤ 1 000 000, Z02 §6.2); otherwise nothing happens. Every gate row has `NPCMenu` 0, so the role runs at once;
+   `Zone.NpcMenu` hands a `Gate` row to `Zone.Link.click/3`: the first `LinkTable` row of its argument with a valid position is the destination. The menu
    `0x3C01` carries the `MapInfo.Name` of the client map, priority 0, the NPC handle, the player's server position,
    `limitRange` 1000 and the entries `{0, "Yes"}`, `{1, "No"}`. The connection keeps the open menu (destination,
    point, NPC name). Asking WorldManager waits for "Yes", as the original does.
@@ -194,7 +197,6 @@ A gate answers nothing on a refusal.
 | `warning` | `Zone: connection closed: map instance did not answer` | a map instance did not answer in 5 s during the change; the leave on the way out saves the player if the map instance answers it. When the unanswered request was the removal from the old map instance, the connection has saved the leave itself and `left the world: ...` stands before this line; the map instance is not asked again |
 | `warning` | `Zone: connection closed: map change failed: no session` | the session ended, or the player went back to the character list, between the save and the reservation; the player is saved and removed |
 | `info` | `WorldManager: map-login ticket dropped: back to the character list` | `0x0C18 {1}` while the reservation is open |
-| `debug` | `Zone: NPC click dropped: role <role> is not built` | a click on an NPC of another role |
 | `debug` | `Zone: server menu answer dropped: too far from where the menu opened` | "Yes" more than 1000 units from the menu's point |
 
 ## Differences from the original
@@ -223,8 +225,7 @@ A gate answers nothing on a refusal.
   has it at the map login only. When both searches fail, a change is refused with a `warning` line and the answer
   of its origin (`0x19C2` for a town portal, nothing for a gate or `&linkto`) and the player stays where it is; the
   original disconnects on the same-zone link with `0x685`.
-- **Not built**: the NPC menu `0x201C` / `0x201D` (so the real client cannot open the town portal window yet;
-  `0x181A` itself is handled), the gate roles `IDGate`, `RandomGate`, `ModeIDGate`, the multi-link `0x181F`, the
+- **Not built**: the gate roles `IDGate`, `RandomGate`, `ModeIDGate`, the multi-link `0x181F`, the
   menu close `0x3C0F`.
 - **The option pushes** `0x7032` to `0x7034` are not repeated at a map change in the capture `walk-run-portals`:
   after each of the five changes the WorldManager connection sends only `0x5826` and `0x182A`. The rebuild does the

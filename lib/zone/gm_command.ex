@@ -17,6 +17,11 @@ defmodule Zone.GmCommand do
   `Zone.Link.linkto/3`. A map instance found dead is `{:error, :map_lost}`, one that does not answer in 5 s
   `{:error, :map_timeout}`; the handler answers both.
 
+  Rule: GM commands have no Korean alias words, now or later. Only the English word of the original's command table
+  is built. The original's table also holds a Korean word (CP949) for some commands; such a word is an unknown word
+  here and answers "Invalid command : <word>" like any other. A command built later gets its English word only
+  (decision: issue 28, point 2).
+
   Source: `docs/pseudocode/zone/Z11-gm-commands.md` §1 (`so_ply_AdminCommand` @ FUN_00427a40, the argument split
   `ListIter_AmpCmdArgument` @ FUN_00427550). Fixed original-server bugs: every command line of a character with an
   admin level above 0 is logged, whatever the level (Z11-B1: the original logs none above 100); an argument
@@ -39,22 +44,15 @@ defmodule Zone.GmCommand do
   @arg_bytes 32
   @max_args 12
 
-  # The command table: word (bytes after `&`, case-sensitive), the lowest admin level, the handler.
+  # The command table: word (bytes after `&`, case-sensitive), the lowest admin level, the handler. Only the English
+  # word of the original's table: no Korean alias words (module doc).
   # `AdminLvSet.shn` is not loaded: it changes only the levels of `&scrint`, `&templink` and `&oxblock`; load it when
   # the first of those is built (issue 93).
   @commands [
     {"&hide", 10, :hide},
-    # &숨어 (CP949)
-    {<<"&", 0xBC, 0xFB, 0xBE, 0xEE>>, 10, :hide},
     {"&show", 10, :show},
-    # &보여 (CP949)
-    {<<"&", 0xBA, 0xB8, 0xBF, 0xA9>>, 10, :show},
     {"&linkto", 10, :linkto},
-    # &이동 (CP949)
-    {<<"&", 0xC0, 0xCC, 0xB5, 0xBF>>, 10, :linkto},
     {"&kickout", 10, :kickout},
-    # &추방 (CP949)
-    {<<"&", 0xC3, 0xDF, 0xB9, 0xE6>>, 10, :kickout},
     {"&adminlevel", 1, :adminlevel},
     {"&dimension", 100, :dimension}
   ]

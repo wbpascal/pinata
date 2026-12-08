@@ -120,6 +120,8 @@ defmodule Persistence.GameLogTest do
 
     test "delete_character/3 writes character_deleted; :not_found writes none", %{id: id} do
       c = Factory.character(id, %{slot: 4, name: "Gone"})
+      # an item instance gets no row of its own: the delete keeps it
+      Factory.item(c.id, 12, 5)
       assert {:error, :not_found} = Persistence.delete_character(0, id, 1)
       assert rows() == []
 
@@ -128,6 +130,15 @@ defmodule Persistence.GameLogTest do
       assert take(rows()) == [
                row(%{type: "character_deleted", account_id: id, character_id: c.id, details: %{"slot" => 4}})
              ]
+    end
+
+    test "restore_character/1 writes none", %{id: id} do
+      c = Factory.character(id, %{slot: 4, name: "Back"})
+      assert :ok = Persistence.delete_character(0, id, 4)
+      before = rows()
+
+      assert {:ok, _} = Persistence.restore_character(c.id)
+      assert rows() == before
     end
 
     test "load_character/3 writes world_entered; :not_found writes none", %{id: id} do

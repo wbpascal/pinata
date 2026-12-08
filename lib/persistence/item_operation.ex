@@ -6,7 +6,8 @@ defmodule Persistence.ItemOperation do
 
   Statement kinds:
 
-  - `{:cen, %{world_id, character_id, expected, new}}`: sets the cen of a character from the expected balance.
+  - `{:cen, %{world_id, character_id, expected, new}}`: sets the cen of a character from the expected balance;
+    a deleted character is a mismatch.
   - `{:create, new}`: inserts an instance into a free cell; with a `:key` it inserts it again under that key
     (pick-up, buy-back). The database issues every other key.
   - `{:delete, expected}`: deletes the instance with the expected key, owner, box, slot and lot.
@@ -124,7 +125,7 @@ defmodule Persistence.ItemOperation do
 
   defp run_statement(repo, {:cen, cen}) do
     query =
-      from(c in Character,
+      from(c in Character.live(),
         where: c.id == ^cen.character_id and c.world_id == ^cen.world_id and c.money == ^cen.expected
       )
 

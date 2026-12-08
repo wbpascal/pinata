@@ -24,14 +24,15 @@ defmodule Zone.Link do
 
   `Zone.Link` is the map change flow module of the Zone connection (`Zone.Flow`, rule:
   `docs/technical/flow-modules.md`). `Zone.Handler` dispatches to it and holds nothing of the flow; the flow changes
-  the state fields `step`, `presence` and `menu`. `packet/2` checks the packet in the step the handler let through,
+  the state fields `step`, `presence` and `menu`, and clears `npc` (the open NPC of `Zone.NpcMenu`) on every map
+  change. `packet/2` checks the packet in the step the handler let through,
   `perform/1` runs the request in the connection process (`t:request/0`), `result/2` turns its `t:result/0` into the
   answer packets and the log line; `{:error, :map_lost}` and `{:error, :map_timeout}` are answered by the handler
   (`map instance lost`, `map instance did not answer`), and so is `{:error, {:removal_timeout, outcome}}` (the leave
   line of the connection's own leave, then `map instance did not answer`).
 
-  In the world, `0x200A` on a Gate NPC within 1000 units opens the menu `0x3C01` with the `LinkTable` destination; the
-  answer `0x3C02 {0}` within 1000 units of where the menu opened runs the change, any other answer closes the menu.
+  In the world, `0x200A` on a Gate NPC within 1000 units (checked by `Zone.NpcMenu`, which hands the click over to
+  `click/3`) opens the menu `0x3C01` with the `LinkTable` destination; the answer `0x3C02 {0}` within 1000 units of where the menu opened runs the change, any other answer closes the menu.
   `0x181A` near a town portal NPC (`Gate_Town`) runs the change to the `TownPortal.shn` row and answers `0x181B`
   (`0x19C1` before `0x180A`, or the refusal code); in step `:loading` it answers `0x19C2`. The change to another map
   instance saves the player, removes it from the map, parks it in the session and sends `0x180A`; the connection
@@ -65,8 +66,6 @@ defmodule Zone.Link do
   @behaviour Zone.Flow
 
   alias Proto.Packets.ActNoticeCmd
-  alias Proto.Packets.ActNpcclickCmd
-
   alias Proto.Packets.MapLinkotherCmd
   alias Proto.Packets.MapLinksameCmd
   alias Proto.Packets.MapTownportalAck
@@ -102,15 +101,12 @@ defmodule Zone.Link do
              | {:save, :not_found | :database}
              | :no_session}
   @type request ::
-          {:npc_click, Zone.Presence.t(), npc_handle :: non_neg_integer()}
-          | {:gate, Zone.Presence.t(), session :: pid(), menu()}
+          {:gate, Zone.Presence.t(), session :: pid(), menu()}
           | {:town_portal, Zone.Presence.t(), session :: pid(), index :: non_neg_integer()}
           | {:linkto, Zone.Presence.t(), session :: pid(), args :: [binary()]}
   @type result ::
           {:error, Zone.Presence.unanswered() | Zone.Presence.removal_timeout()}
-          | :no_npc
-          | {:log, :debug | :info, String.t()}
-          | {:menu, menu(), MenuServermenuReq.t()}
+          | {:log, :info, String.t()}
           | {:refused, 0x19C2 | 0x19C3 | 0x19C4}
           | {:notice, String.t()}
           | {:linked, origin(), from(), dest() | :none, outcome()}
@@ -121,9 +117,6 @@ defmodule Zone.Link do
   @doc "The check of a map change packet in the step the handler's dispatch let through."
   @impl Zone.Flow
   @spec packet(Zone.Handler.t(), struct()) :: {Zone.Handler.t(), Zone.Flow.effects()}
-  def packet(%Zone.Handler{step: :in_world, presence: %Zone.Presence{} = p} = state, %ActNpcclickCmd{npc_handle: h}),
-    do: {state, [ask({:npc_click, p, h})]}
-
   def packet(
         %Zone.Handler{step: :in_world, presence: %Zone.Presence{} = p, menu: {_dest, _origin, _name} = menu} = state,
         %MenuServermenuAck{reply: 0}
@@ -147,15 +140,6 @@ defmodule Zone.Link do
   @doc "Runs a map change request in the connection process."
   @impl Zone.Flow
   @spec perform(request()) :: result()
-  def perform({:npc_click, %Zone.Presence{} = p, h}) do
-    case Zone.Presence.npc(p, h) do
-      {:ok, {npc, point}} -> gate_menu(npc, h, point)
-      {:error, :no_npc} -> :no_npc
-      {:error, :map_lost} = lost -> lost
-      {:error, :map_timeout} = timeout -> timeout
-    end
-  end
-
   def perform({:gate, %Zone.Presence{} = p, session, {dest, origin, name}}) do
     how = {:gate, name, origin}
 
@@ -218,30 +202,30 @@ defmodule Zone.Link do
   """
   @impl Zone.Flow
   @spec result(Zone.Handler.t(), result()) :: {Zone.Handler.t(), Zone.Flow.effects()}
-  def result(state, :no_npc), do: {state, []}
   def result(state, {:log, level, text}), do: {state, [{:log, level, text}]}
-  def result(state, {:menu, menu, packet}), do: {%{state | menu: menu}, [{:send, packet}]}
   def result(state, {:refused, code}), do: {state, [{:send, %MapTownportalAck{error: code}}]}
   def result(state, {:notice, text}), do: {state, [{:send, %ActNoticeCmd{unused: 0, text: text}}]}
 
   # The line comes before the answers, as the WorldManager refusals do: a reader of the answers finds it written.
   def result(state, {:linked, origin, from, dest, {:other, cmd}}),
     do:
-      {%{state | step: :left, presence: :none, menu: :none},
+      {%{state | step: :left, presence: :none, menu: :none, npc: :none},
        [map_change_line(from, dest) | ack(origin)] ++ [{:send, cmd}]}
 
   def result(state, {:linked, origin, _from, _dest, {:same, cmd}}),
-    do: {%{state | step: :loading, menu: :none}, ack(origin) ++ [{:send, cmd}]}
+    do: {%{state | step: :loading, menu: :none, npc: :none}, ack(origin) ++ [{:send, cmd}]}
 
   # One connection, one auto-save timer: the next 0x1803 arms it again.
   def result(state, {:linked, origin, from, dest, {:moved, presence, cmd}}),
     do:
-      {%{state | step: :loading, presence: presence, menu: :none},
+      {%{state | step: :loading, presence: presence, menu: :none, npc: :none},
        [map_change_line(from, dest) | ack(origin)] ++ [{:send, cmd}]}
 
   # The player is saved and removed already; nothing to answer.
   def result(state, {:linked, _origin, _from, _dest, {:error, :no_session}}),
-    do: {%{state | step: :left, presence: :none, menu: :none}, [{:close, :warning, "map change failed: no session"}]}
+    do:
+      {%{state | step: :left, presence: :none, menu: :none, npc: :none},
+       [{:close, :warning, "map change failed: no session"}]}
 
   def result(state, {:linked, _origin, _from, _dest, {:error, :too_far}}),
     do: {state, [{:log, :debug, "server menu answer dropped: too far from where the menu opened"}]}
@@ -252,6 +236,28 @@ defmodule Zone.Link do
   # The line comes before the answer, as the WorldManager refusals do.
   def result(state, {:linked, origin, from, dest, {:error, reason}}),
     do: {state, [{:log, level(reason), refusal_text(origin, from, dest, reason)} | refuse(origin)]}
+
+  @doc "The click on a Gate NPC, handed over by `Zone.NpcMenu`: the menu `0x3C01` and the `menu` field, or the line."
+  @spec click(Zone.Handler.t(), Zone.Npc.t(), Zone.Grid.point()) :: {Zone.Handler.t(), Zone.Flow.effects()}
+  def click(state, %Zone.Npc{row: %{map: map}} = npc, point) do
+    case gate(npc) do
+      # Zone.NpcMenu hands over Gate rows only
+      {:error, :no_role} ->
+        {state, []}
+
+      {:error, :no_link} ->
+        {state, [{:log, :info, "gate #{npc.row.mob_name} on map #{map}: no LinkTable row for #{npc.row.role_arg}"}]}
+
+      {:ok, dest} ->
+        case menu(dest, npc.handle, point) do
+          {:ok, packet} ->
+            {%{state | menu: {dest, point, npc.row.mob_name}}, [{:send, packet}]}
+
+          {:error, :no_map_info} ->
+            {state, [{:log, :info, "gate #{npc.row.mob_name} on map #{map}: no MapInfo row for #{dest.map_client}"}]}
+        end
+    end
+  end
 
   @doc "The destination of a Gate NPC: the first `LinkTable` row of its argument with a valid position."
   @spec gate(Zone.Npc.t()) :: {:ok, dest()} | {:error, :no_role | :no_link}
@@ -394,25 +400,6 @@ defmodule Zone.Link do
   # exactly two numbers name the point; any other count takes the regen point of the map
   defp linkto_point([xs, ys], _info), do: {Zone.GmCommand.number(xs), Zone.GmCommand.number(ys)}
   defp linkto_point(_rest, info), do: {info.regen_x, info.regen_y}
-
-  defp gate_menu(%Zone.Npc{row: %{map: map}} = npc, h, point) do
-    case gate(npc) do
-      {:error, :no_role} ->
-        {:log, :debug, "NPC click dropped: role #{npc.row.role} is not built"}
-
-      {:error, :no_link} ->
-        {:log, :info, "gate #{npc.row.mob_name} on map #{map}: no LinkTable row for #{npc.row.role_arg}"}
-
-      {:ok, dest} ->
-        case menu(dest, h, point) do
-          {:ok, packet} ->
-            {:menu, {dest, point, npc.row.mob_name}, packet}
-
-          {:error, :no_map_info} ->
-            {:log, :info, "gate #{npc.row.mob_name} on map #{map}: no MapInfo row for #{dest.map_client}"}
-        end
-    end
-  end
 
   defp map_change_line(from, dest),
     do: {:log, :info, "map change: character #{from.character_id}, map #{from.map} to #{dest.map}"}

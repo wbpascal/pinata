@@ -18,7 +18,7 @@ defmodule Zone.Handler do
   level, map and position are read from the live player on the map instance at the moment of use. Every call to the
   map instance goes through `Zone.Presence`. On `0x1803` the player becomes visible (mode 1), the
   Zone sends the burst of `Zone.MapEntry.login_complete/1` and the WorldManager session sends its own
-  (`Cluster.Sessions.map_login_done/1`). `0x200B` is accepted without an answer; `0x302C` and `0x3020` get the
+  (`Cluster.Sessions.map_login_done/1`). `0x200B` before the world is accepted without an answer; `0x302C` and `0x3020` get the
   empty answers of `Zone.MapEntry.Placeholders`.
 
   The leave path (flow: `docs/technical/flows/leave-world.md`, `Zone.Presence.leave/1`): the player is removed from
@@ -66,9 +66,11 @@ defmodule Zone.Handler do
   their milestones: the gamble-game refusal of `0x2020`, `CancelOnAction`, charged emotes `0x2067` (9), the pet
   dance (9), the tent shape of `0x2008`, the Lua jump triggers (10), the quest hook (5).
 
-  Flows (rule: `docs/technical/flow-modules.md`, behaviour `Zone.Flow`): the map change (gate click, server menu
-  answer, town portal, `&linkto`; `Zone.Link`, flow: `docs/technical/flows/map-change.md`) and the GM commands
-  (`Zone.GmCommand`, flow: `docs/technical/flows/gm-commands.md`) live in their flow modules. The handler dispatches
+  Flows (rule: `docs/technical/flow-modules.md`, behaviour `Zone.Flow`): the map change (gate menu, server menu
+  answer, town portal, `&linkto`; `Zone.Link`, flow: `docs/technical/flows/map-change.md`), the GM commands
+  (`Zone.GmCommand`, flow: `docs/technical/flows/gm-commands.md`) and the NPC menu with the open NPC (the click
+  `0x200A`, the answer `0x201D`, the end of trade `0x200B` in the world, and the range check of the open NPC on every
+  move and stop; `Zone.NpcMenu`, flow: `docs/technical/flows/npc-menu.md`) live in their flow modules. The handler dispatches
   by step and packet type to `packet/2` of the flow, runs a `{:perform, {tag, request}}` through `perform/1` of the
   flow and hands the tagged result to its `result/2`; it names no request and no result of a flow. A
   `{:error, :map_lost}` of any flow closes the connection with `map instance lost`, a `{:error, :map_timeout}` with
@@ -88,6 +90,7 @@ defmodule Zone.Handler do
   alias Proto.Packets.ActJumpCmd
   alias Proto.Packets.ActMoverunCmd
   alias Proto.Packets.ActNpcclickCmd
+  alias Proto.Packets.ActNpcmenuopenAck
   alias Proto.Packets.ActMovewalkCmd
   alias Proto.Packets.ActShoutCmd
   alias Proto.Packets.ActStopReq
@@ -110,10 +113,19 @@ defmodule Zone.Handler do
 
   # The tags of the results of map instance calls that the handler answers itself on :map_lost, :map_timeout and
   # :removal_timeout.
-  @map_call_tags [:login_completed, :informed, :moved, :chatted, :map_change, :gm]
+  @map_call_tags [:login_completed, :informed, :moved, :chatted, :map_change, :gm, :npc]
 
   @enforce_keys [:checksums]
-  defstruct [:checksums, step: :login, session: :none, entry: :none, presence: :none, menu: :none, auto_save?: false]
+  defstruct [
+    :checksums,
+    step: :login,
+    session: :none,
+    entry: :none,
+    presence: :none,
+    menu: :none,
+    npc: :none,
+    auto_save?: false
+  ]
 
   @type t :: %__MODULE__{
           checksums: [GameData.ClientData.checksum()],
@@ -122,6 +134,7 @@ defmodule Zone.Handler do
           entry: :none | Cluster.Reservation.Entry.t(),
           presence: :none | Zone.Presence.t(),
           menu: :none | Zone.Link.menu(),
+          npc: :none | Zone.NpcMenu.t(),
           auto_save?: boolean()
         }
 
@@ -147,9 +160,12 @@ defmodule Zone.Handler do
   def handle_packet(%__MODULE__{step: :loading, presence: %Zone.Presence{} = p} = state, %MapLogincompleteCmd{}),
     do: {state, [{:perform, {:login_complete, p, state.session, state.auto_save?}}]}
 
+  # The NPC flow (Zone.NpcMenu): click, NPC menu answer, end of trade.
+  def handle_packet(%__MODULE__{step: :in_world, presence: %Zone.Presence{}} = state, %ActEndoftradeCmd{} = packet),
+    do: Zone.NpcMenu.packet(state, packet)
+
   # Accepted without an answer, as the original after a map login (issue 88).
-  def handle_packet(%__MODULE__{step: step} = state, %ActEndoftradeCmd{}) when step in [:loading, :in_world],
-    do: {state, []}
+  def handle_packet(%__MODULE__{step: :loading} = state, %ActEndoftradeCmd{}), do: {state, []}
 
   def handle_packet(%__MODULE__{step: step} = state, %ItemRewardinvenopenReq{}) when step in [:loading, :in_world],
     do: {state, [{:send, Placeholders.reward_inventory()}]}
@@ -168,13 +184,13 @@ defmodule Zone.Handler do
       do: {state, [{:perform, {:inform, p, h}}]}
 
   def handle_packet(%__MODULE__{step: :in_world, presence: %Zone.Presence{} = p} = state, %ActMovewalkCmd{} = m),
-    do: {state, [{:perform, {:move, p, :walk, {m.from_x, m.from_y}, {m.to_x, m.to_y}}}]}
+    do: {state, [{:perform, {:move, p, :walk, {m.from_x, m.from_y}, {m.to_x, m.to_y}}} | Zone.NpcMenu.watch(state)]}
 
   def handle_packet(%__MODULE__{step: :in_world, presence: %Zone.Presence{} = p} = state, %ActMoverunCmd{} = m),
-    do: {state, [{:perform, {:move, p, :run, {m.from_x, m.from_y}, {m.to_x, m.to_y}}}]}
+    do: {state, [{:perform, {:move, p, :run, {m.from_x, m.from_y}, {m.to_x, m.to_y}}} | Zone.NpcMenu.watch(state)]}
 
   def handle_packet(%__MODULE__{step: :in_world, presence: %Zone.Presence{} = p} = state, %ActStopReq{x: x, y: y}),
-    do: {state, [{:perform, {:stop, p, {x, y}}}]}
+    do: {state, [{:perform, {:stop, p, {x, y}}} | Zone.NpcMenu.watch(state)]}
 
   # A line starting with & is a GM command, checked before every chat rule; never shown as chat.
   def handle_packet(
@@ -195,9 +211,13 @@ defmodule Zone.Handler do
   def handle_packet(%__MODULE__{step: :in_world, presence: %Zone.Presence{} = p} = state, %ActShoutCmd{} = req),
     do: {state, [{:perform, {:chat, p, :shout, line(req)}}]}
 
-  # The map change flow (Zone.Link): gate click, server menu answer, town portal.
   def handle_packet(%__MODULE__{step: :in_world, presence: %Zone.Presence{}} = state, %ActNpcclickCmd{} = packet),
-    do: Zone.Link.packet(state, packet)
+    do: Zone.NpcMenu.packet(state, packet)
+
+  def handle_packet(%__MODULE__{step: :in_world, presence: %Zone.Presence{}} = state, %ActNpcmenuopenAck{} = packet),
+    do: Zone.NpcMenu.packet(state, packet)
+
+  # The map change flow (Zone.Link): server menu answer, town portal; the gate click comes through Zone.NpcMenu.
 
   def handle_packet(%__MODULE__{step: :in_world} = state, %MenuServermenuAck{} = packet),
     do: Zone.Link.packet(state, packet)
@@ -293,7 +313,7 @@ defmodule Zone.Handler do
       )
       when tag in @map_call_tags,
       do:
-        {%{state | step: :left, presence: :none, menu: :none},
+        {%{state | step: :left, presence: :none, menu: :none, npc: :none},
          left(outcome, p) ++ [{:close, :warning, "map instance did not answer"}]}
 
   def handle_info(state, {:login_completed, {:ok, packets}}),
@@ -309,6 +329,7 @@ defmodule Zone.Handler do
   # The flows: the result goes back to the module that performed the request (docs/technical/flow-modules.md).
   def handle_info(state, {:map_change, result}), do: Zone.Link.result(state, result)
   def handle_info(state, {:gm, result}), do: Zone.GmCommand.result(state, result)
+  def handle_info(state, {:npc, result}), do: Zone.NpcMenu.result(state, result)
 
   def handle_info(state, {:server_parameters, %{level: level, delay_s: delay}}),
     do: {state, [{:send, %MiscServerparameterAck{shout_level: level, shout_delay: delay}}]}
@@ -335,7 +356,9 @@ defmodule Zone.Handler do
 
   # the snapshot is saved; the save line comes before the close line
   def handle_info(state, {:stopped, lines}),
-    do: {%{state | step: :left, presence: :none, menu: :none}, lines ++ [{:close, :info, "map instance stopped"}]}
+    do:
+      {%{state | step: :left, presence: :none, menu: :none, npc: :none},
+       lines ++ [{:close, :info, "map instance stopped"}]}
 
   def handle_info(state, {:cluster, :session_replaced}), do: {state, [{:close, :info, "session replaced"}]}
   def handle_info(state, {:cluster, :kicked}), do: {state, [{:close, :info, "kicked"}]}
@@ -410,6 +433,7 @@ defmodule Zone.Handler do
 
   def perform({:map_change, request}), do: {:map_change, Zone.Link.perform(request)}
   def perform({:gm, request}), do: {:gm, Zone.GmCommand.perform(request)}
+  def perform({:npc, request}), do: {:npc, Zone.NpcMenu.perform(request)}
 
   def perform({:inform, p, handle}), do: {:informed, Zone.Presence.inform(p, handle)}
   def perform({:move, p, kind, from, to}), do: {:moved, Zone.Presence.move(p, kind, from, to)}
@@ -447,7 +471,7 @@ defmodule Zone.Handler do
 
   # The one close for a dead map instance; terminate/1 then has nothing to leave.
   defp lost(state),
-    do: {%{state | step: :left, presence: :none, menu: :none}, [{:close, :warning, "map instance lost"}]}
+    do: {%{state | step: :left, presence: :none, menu: :none, npc: :none}, [{:close, :warning, "map instance lost"}]}
 
   # The one close for a map instance that is alive but did not answer: the state keeps the presence, so
   # terminate/1 asks once more (Zone.Presence.leave/1) and saves the player if the map instance answers.

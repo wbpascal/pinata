@@ -130,7 +130,8 @@ A schema lists only the columns the server reads. A column of the file that it d
 - A dangling `BT_Inx` or `UseClass` (possible only with `data.strict_references = false`) makes `GameData.follow/2` return `:error`; the handler refuses the action. There is no fallback to belong row 11.
 - `GameData.ItemInfo.equip_slot/1` gives the equipment slot number of an `equip` atom (the `ItemEquipEnum` number); `GameData.UseClassTypeInfo.allows?/2` says whether a character class (1 to 27) may use an item of a row.
 - Item names in other tables are references by name to `{GameData.ItemInfo, :inx_name}`: case-sensitive, the later row wins (17 `InxName` values repeat in the 2016 data, for example `Q_Pickaxe`), a name with no item is a dangling reference under `data.strict_references`.
-- `NPCItemList` and the other item tables get their schema with the issue whose handler reads them.
+- `NpcItemList` (folder `tables/NPCItemList`, read by the Zone part) is the shop list of each merchant: one file or folder per `MobName`, the tabs `TabNN`, six item names per row (`GameData.NpcItemList`, `Zone.Shop`, [`flows/npc-menu.md`](flows/npc-menu.md)). Its columns are deliberately not references: four names of the 2016 data name no item (`ManaBurn13`, `NorHpPotionProd`, `NorSpPotionProd`, `ActiveFeathers03_2`), and a reference would stop the start under `data.strict_references`. `Zone.Shop` resolves the names (the later `ItemInfo` row wins), leaves a name with no item out of the window and names it in a `warning` line at start-up.
+- The other item tables get their schema with the issue whose handler reads them.
 
 ### Map tables
 
@@ -140,7 +141,7 @@ A schema lists only the columns the server reads. A column of the file that it d
 
 ## Loading
 
-`GameData.load(data_dir, schemas, strict_references: boolean)` is called by `Pinata.Application` after the settings and before any supervisor. A part declares its tables in `game_data/0` (`Login` none, `WorldManager` twelve and three more through the references of `ItemInfo`, `Zone` fourteen); the application loads the union and the schemas they refer to. A missing data directory returns the error that names `mix pinata.import_data`. `GameData.Loader.parse/3` (pure) reads every table and returns **all** problems together; any problem stops the start:
+`GameData.load(data_dir, schemas, strict_references: boolean)` is called by `Pinata.Application` after the settings and before any supervisor. A part declares its tables in `game_data/0` (`Login` none, `WorldManager` twelve and three more through the references of `ItemInfo`, `Zone` fifteen); the application loads the union and the schemas they refer to. A missing data directory returns the error that names `mix pinata.import_data`. `GameData.Loader.parse/3` (pure) reads every table and returns **all** problems together; any problem stops the start:
 
 | Problem | Message (starts with the file) |
 |---|---|

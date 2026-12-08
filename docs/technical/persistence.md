@@ -6,7 +6,7 @@ The `Persistence` boundary is the only code that names a repo, a schema or a que
 
 | Module | What |
 |---|---|
-| `Persistence` | the public operations (`create_account/2`, `check_login/2`, `set_blocked/2`, `set_login_able/2`, `list_characters/2`, `load_character/3`, `create_character/1`, `delete_character/3`, `rename_character/4`, `place_characters/2`, `set_admin_level/3`, `skip_tutorial/3`, `save_character/4`), each one `repo.transact` |
+| `Persistence` | the public operations (`create_account/2`, `check_login/2`, `set_blocked/2`, `set_login_able/2`, `list_characters/2`, `load_character/3`, `create_character/1`, `delete_character/3`, `restore_character/1`, `rename_character/4`, `place_characters/2`, `set_admin_level/3`, `skip_tutorial/3`, `save_character/4`), each one `repo.transact` |
 | `Persistence.Supervisor` | passes `game_log.enabled` to `Persistence.GameLog`, starts the repo and the migration step |
 | `Persistence.Repo` | private: maps `database.url` to a repo module and its config; `active/0` |
 | `Persistence.Repo.Postgres`, `Persistence.Repo.SQLite` | the two Ecto repos |
@@ -74,8 +74,9 @@ The name key models SQL Server's default comparison, case-insensitive and blind 
 | `play_minutes` | bigint, default 0 | at least 0; whole minutes in the world, added at each leave |
 | `logout_at` | utc_datetime, nullable | the last leave; none for a character that never left the world |
 | `admin_level` | integer, default 0 | 0 to 255; above 0 the character is a GM ([`flows/gm-commands.md`](flows/gm-commands.md)) |
+| `deleted_at` | utc_datetime, nullable | set by the delete; none for a live character |
 
-Unique indexes: `(world_id, account_id, slot)` and `(world_id, name_key)`. `play_minutes` and `logout_at` come from the second migration of the table (`20261122000000_add_character_play_time`), which adds both columns and the check of `play_minutes` the same way. `admin_level` comes from the third
+Unique indexes with Ecto's default names: `(world_id, account_id, slot)` and `(world_id, name_key)`, both partial (`WHERE deleted_at IS NULL`), so a deleted character holds neither its slot nor its name. `deleted_at` and the partial indexes come from `20261209000000_soft_delete_characters`, which adds the column, drops the two indexes and creates them again (no `modify`). Every query on `characters` starts from `Persistence.Character.live/0` (the join of `list_characters/2` filters the same way); only `restore_character/1` reads a deleted row. `play_minutes` and `logout_at` come from the second migration of the table (`20261122000000_add_character_play_time`), which adds both columns and the check of `play_minutes` the same way. `admin_level` comes from the third
 (`20261126000000_add_character_admin_level`), with its check the same way.
 
 Checks work on both adapters through one list per table in the migration: SQLite takes a check only as the `check:` option of a column, PostgreSQL ignores that option and gets a `create constraint` per check when the adapter is PostgreSQL (SQLite cannot add constraints later).
@@ -110,7 +111,7 @@ The migration `20261208000000_create_item_instances` (version 0.3.0) creates the
 
 | Statement | What |
 |---|---|
-| `{:cen, %{world_id, character_id, expected, new}}` | `update_all` of `money` where the character's id, world and the expected balance match |
+| `{:cen, %{world_id, character_id, expected, new}}` | `update_all` of `money` where the character's id, world and the expected balance match, of a live character (a deleted one is a mismatch) |
 | `{:create, new}` | a check that the cell is free (and the key unused when `new` has a `:key`), then one `insert_all` returning the key |
 | `{:delete, expected}` | `delete_all` guarded by key, world, account, character (null for the account storage), box, slot and lot |
 | `{:change, expected, changes}` | with a change of character, box or slot a check that the target cell is free, then `update_all` with the guard of `:delete` |
@@ -161,11 +162,15 @@ The event types are a closed set in `Persistence.GameLog` (`@types`), stored as 
 
 ## Delete
 
-`delete_character/3` is one transaction: it reads the id of the character by `(world_id, account_id, slot)` (no row is `{:error, :not_found}`), deletes it with one guarded `delete_all` by id (one affected row goes on, none is `{:error, :not_found}`) and writes the game log row `character_deleted` (`details` `{"slot": n}`), then `:ok`. The foreign keys of `item_instances`, `character_skills` and `character_shortcuts` cascade, so the character is deleted with everything it owns (the account storage rows of the account have no character and stay) (D02-B4 fixed: one transaction). `{:error, :guild_master}` is reserved for the guild milestone; nothing returns it yet. Any other failure is `{:error, :database}` with a logged line. Flow: [`flows/character-delete.md`](flows/character-delete.md).
+`delete_character/3` is one transaction: it reads the id of the character by `(world_id, account_id, slot)` among the live characters (no row is `{:error, :not_found}`), sets `deleted_at` to now with one guarded `update_all` by id on a live row (one affected row goes on, none is `{:error, :not_found}`) and writes the one game log row `character_deleted` (`details` `{"slot": n}`; none per item instance), then `:ok` (D02-B4 fixed: one transaction). The row stays, and so do its `item_instances`, `character_skills` and `character_shortcuts`; the partial unique indexes free its slot and its name at once. The server never purges a deleted character: the administrator removes it with a `DELETE` statement, and the foreign keys cascade then ([`operation.md`](../user/operation.md), "Deleted characters"). `{:error, :guild_master}` is reserved for the guild milestone; nothing returns it yet. Any other failure is `{:error, :database}` with a logged line. Flow: [`flows/character-delete.md`](flows/character-delete.md).
+
+## Restore
+
+`restore_character/1` (the operator command `Persistence.Release.restore_character/1`) is one transaction of four statements: it reads the character by id without the live filter (no row is `{:error, :not_found}`, a row without `deleted_at` is `{:error, :not_deleted}`); it checks that no live character of the world and account has the slot (`{:error, :slot_in_use}`, checked first); it checks that no live character of the world has the `name_key` (`{:error, :name_taken}`); and it clears `deleted_at` with one guarded `update_all` by id and `deleted_at IS NOT NULL` (one affected row is `{:ok, %{world_id, account_id, slot}}`, none `{:error, :not_deleted}`). It writes no game log row. On PostgreSQL another connection may take the slot or the name between the checks and the update: the partial unique index then refuses the update, which ends as `{:error, :database}` with a logged line.
 
 ### Not carried over from the original (D02 section 3.1 to 3.2)
 
-- [ ] `bDeleted` / `dDeletedDate`: `delete_character/3` deletes rows for good, so a listed character is never deleted.
+- [ ] `bDeleted` / `dDeletedDate`: the rebuild has `deleted_at` instead, and a deleted character is never listed, so the `delinfo` of the character list stays zero.
 - [ ] `nKQHandle`: no Kingdom Quest instance exists; the wire value is constant.
 - [ ] `nKQD`, `tCharacterChangeID`: no rename rights.
 - [ ] The account-wide tutorial skip of `usp_Tutorial_getIsSkip`.

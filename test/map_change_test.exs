@@ -291,17 +291,17 @@ defmodule MapChangeTest do
     close_all([a_wm, a_zone, b.wm, b_zone])
   end
 
-  test "a click on a non-Gate NPC or out of reach: nothing, the role line for the town portal NPC" do
+  test "a click on the town portal NPC answers its NPC menu 0x201C; a gate out of reach answers nothing" do
     _cid = character!("admin", "Test1235", @town)
     p = in_world(endpoints(), "admin", "Test1235", @entry)
     town = npc_handle("RouN", &(&1.mob_name == "Gate_Town"))
     gate = npc_handle("RouN", &(&1.role_arg == "GateRou1"))
 
-    # the gate GateRou1 is out of reach from the town portal NPC
-    log = TestLog.capture(fn -> p.zone |> click(town) |> nothing!() |> click(gate) |> nothing!() end)
-
-    assert log =~ "[debug] Zone: NPC click dropped: role QuestNpc is not built"
-    close_all([p.wm, p.zone])
+    # Gate_Town has NPCMenu 1 and mob id 191; the gate GateRou1 is out of reach from the town portal NPC
+    {[menu], zone} = p.zone |> click(town) |> bodies!()
+    assert menu == <<0x1C, 0x20, 0xBF, 0x00>>
+    zone = zone |> click(gate) |> nothing!()
+    close_all([p.wm, zone])
   end
 
   test "\"No\" closes the gate menu: a later \"Yes\" does nothing, the player stays" do
