@@ -64,7 +64,7 @@ leaves the row without a `world_left` row.
 | `party` | `0x1048 {0xFFFF, 0xFFFF}` | empty | 6 |
 | `coins` | `0x10DE {0, 1 000 000}` (a character that never used coins) | empty | 11 |
 | `quest_reset_time` | `0x441E` four zeros | empty | 5 |
-| `map_login_ack` | `0x1802 {handle, parameter block, x, y}`; the parameter block (`Placeholders.parameters/1`) has the stored HP and SP as maxima and 0 elsewhere | real, parameter block empty | 2, parameters 4 |
+| `map_login_ack` | `0x1802 {handle, parameter block, x, y}`; the parameter block (`Placeholders.parameters/1`) has `Zone.Player.max_hp` / `max_sp` (the HP and SP stored when the character was loaded, kept across map changes) as maxima and 0 elsewhere | real, parameter block empty | 2, parameters 4 |
 
 ## Second burst: `Zone.MapEntry.login_complete/2`
 
@@ -90,7 +90,7 @@ leaves the row without a `world_left` row.
 | `mystery_vault` | `0x10D4 {0}` | empty | 11 |
 | `field_attribute` | `0x1827 {FieldList.KQ}` | real | 2 |
 | `field_type` | nothing: `0x182C` (field type below 3) belongs to instance dungeons | real | 2 |
-| `parameter_refresh` | `0x1035` with 26 parameters (flags `0x10, 0x11, 0x24, 0x12` … `0x1B, 0x00` … `0x03, 0x05` … `0x0D`; stored HP for `0x10`, SP for `0x11`, 0 else), then `0x240E {hp, 1}`, `0x240F {sp}`, `0x245F {0}` | empty | 4 |
+| `parameter_refresh` | `0x1035` with 26 parameters (flags `0x10, 0x11, 0x24, 0x12` … `0x1B, 0x00` … `0x03, 0x05` … `0x0D`; `Zone.Player.max_hp` for `0x10`, `max_sp` for `0x11`, 0 else), then `0x240E {hp, 1}`, `0x240F {sp}` (the current HP and SP, which `&sethp` / `&setsp` change), `0x245F {0}` | empty | 4 |
 
 ## WorldManager burst and the login-time requests
 

@@ -6,7 +6,7 @@ defmodule GmCommandTest do
   # The kick is asynchronous: the GM's notice and the 0x1805 of the kicked player can come in either order (the capture
   # has 0x1805 first), so the tests read both without their order.
   use ExUnit.Case, async: false
-  import TestDriver, only: [in_world: 4, complete: 1, connect: 1, map_login: 2, wait_until: 1, leave!: 2]
+  import TestDriver, only: [in_world: 3, in_world: 4, complete: 1, connect: 1, map_login: 2, wait_until: 1, leave!: 2]
 
   @moduletag capture_log: true
 
@@ -16,6 +16,26 @@ defmodule GmCommandTest do
   # captured answers: 0x242A {288 STA_GMHIDEMODE, 4 200 000 000 ms}; 0x0C17 {0x068B}
   @hidden <<0x2A, 0x24>> <> Base.decode16!("2001000000ea56fa", case: :lower)
   @kicked <<0x17, 0x0C, 0x8B, 0x06>>
+
+  # the item and money commands: captured lines and answers (0x2001 payloads, 0x3001 / 0x1033 / 0x240E / 0x240F
+  # bodies). 26_11_15_21_items-drop-split-storage-use-shop: &makeitem BestLowHpPotion -l10 at 1794763193.56 and its
+  # 0x3001; &cleariv (000826636c6561726976) and its three 0x3001; &sethp 1 and &setsp 1 with 0x240E / 0x240F.
+  # 26_11_16_46_items-merge-buyback-refusals: &makeitem LeatherBoots at 1794850711.12 and its 0x3001.
+  # 26_11_16_38_session-loss-kicks-char-select: &getmoney 100 (index 870) and its 0x1033 (index 871).
+  @makeitem_potion <<0x01, 0x20>> <>
+                     Base.decode16!("001e266d616b656974656d20426573744c6f774870506f74696f6e202d6c3130", case: :lower)
+  @makeitem_boots <<0x01, 0x20>> <> Base.decode16!("0016266d616b656974656d204c656174686572426f6f7473", case: :lower)
+  @cleariv <<0x01, 0x20>> <> Base.decode16!("000826636c6561726976", case: :lower)
+  @getmoney <<0x01, 0x20>> <> Base.decode16!("000d266765746d6f6e657920313030", case: :lower)
+  @sethp <<0x01, 0x20>> <> Base.decode16!("00082673657468702031", case: :lower)
+  @setsp <<0x01, 0x20>> <> Base.decode16!("00082673657473702031", case: :lower)
+  @made_potion <<0x01, 0x30>> <> Base.decode16!("00240024ac0d0a", case: :lower)
+  # the captured item bytes of the boots, in the cell after the potion (the capture had slot 2)
+  @made_boots <<0x01, 0x30>> <> Base.decode16!("01240124000000000000000000000000000001", case: :lower)
+  @cen_changed <<0x33, 0x10>> <> Base.decode16!("c054714817000000", case: :lower)
+  # 0x240E {hp 1, order}: the capture has order 0x42 after a long session; here the second 0x240E after the entry
+  @hp_set <<0x0E, 0x24>> <> Base.decode16!("010000000200", case: :lower)
+  @sp_set <<0x0F, 0x24>> <> Base.decode16!("01000000", case: :lower)
 
   setup_all do
     peers = TestPeers.start()
@@ -276,6 +296,64 @@ defmodule GmCommandTest do
       zone = connect({~c"127.0.0.1", x.port}) |> send!(map_login(x.wm_handle, "X52B"))
       assert {:ok, <<0x04, 0x18, 0x41, 0x01, _::binary>>, _zone} = TestClient.recv_raw(zone)
       nothing!(az)
+    end
+
+    test "&makeitem: a potion with -l10, then boots in the next cell (captured bytes)", t do
+      a = in_world(t, "admin", "Test1235", create: %{admin_level: 100})
+
+      a.zone
+      |> send!(@makeitem_potion)
+      |> recv!(@made_potion)
+      |> send!(@makeitem_boots)
+      |> recv!(@made_boots)
+      |> nothing!()
+
+      assert Factory.item_instances({:character, a.id}) == [{9, 0, 3500, 10}, {9, 1, 0, 1}]
+    end
+
+    test "&cleariv: one emptied cell per inventory item in slot order, the worn item stays", t do
+      c = TestDriver.account("admin", "Test1235", %{admin_level: 100})
+      seed = %{owner: {:character, c.id}, box: 9, item_id: 3500, lot: 3, attr: nil}
+      for slot <- [3, 0, 1], do: :stored = Factory.item_instance(Map.put(seed, :slot, slot))
+      :stored = Factory.item_instance(%{seed | box: 8, item_id: 1250, lot: 1} |> Map.put(:slot, 12))
+      a = in_world(t, "admin", "Test1235")
+
+      cleared =
+        for hex <- ["00240024ffff", "01240124ffff", "03240324ffff"],
+            do: <<0x01, 0x30>> <> Base.decode16!(hex, case: :lower)
+
+      Enum.reduce(cleared, send!(a.zone, @cleariv), &recv!(&2, &1)) |> nothing!()
+      assert Factory.item_instances({:character, c.id}) == [{8, 12, 1250, 1}]
+    end
+
+    test "&getmoney 100: 0x1033 with the new cen, no 0x300A (Z11-B32 fixed)", t do
+      a = in_world(t, "admin", "Test1235", create: %{admin_level: 100, money: 99_999_634_524})
+      a.zone |> send!(@getmoney) |> recv!(@cen_changed) |> nothing!()
+      assert Factory.cen(a.id) == 99_999_634_624
+    end
+
+    test "&sethp 1 and &setsp 1: 0x240E and 0x240F; the leave stores them", t do
+      a = in_world(t, "admin", "Test1235", create: %{admin_level: 100, hp: 300, sp: 120})
+      a.zone |> send!(@sethp) |> recv!(@hp_set) |> send!(@setsp) |> recv!(@sp_set) |> nothing!()
+      leave!([a], t.call)
+      wait_until(fn -> saved?(a.id) end)
+      stored = Persistence.Repo.active().get!(Persistence.Character, a.id)
+      assert {stored.hp, stored.sp} == {1, 1}
+    end
+
+    test "admin level 1: &cleariv works, &makeitem answers nothing", t do
+      c = TestDriver.account("admin", "Test1235", %{admin_level: 1})
+      :stored = Factory.item_instance(%{owner: {:character, c.id}, box: 9, slot: 0, item_id: 3500, lot: 3, attr: nil})
+      a = in_world(t, "admin", "Test1235")
+
+      a.zone
+      |> send!(@makeitem_potion)
+      |> nothing!()
+      |> send!(@cleariv)
+      |> recv!(<<0x01, 0x30>> <> Base.decode16!("00240024ffff", case: :lower))
+      |> nothing!()
+
+      assert Factory.item_instances({:character, c.id}) == []
     end
 
     test "&linkto forms", t do

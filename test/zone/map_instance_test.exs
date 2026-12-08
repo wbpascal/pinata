@@ -50,6 +50,8 @@ defmodule Zone.MapInstanceTest do
 
     %Zone.Player{
       character: character,
+      max_hp: character.hp,
+      max_sp: character.sp,
       world_no: 200,
       map: "Rou",
       x: 0,
@@ -410,6 +412,42 @@ defmodule Zone.MapInstanceTest do
       assert_receive {:cluster, {:packets, [%MapLogoutCmd{handle: ^gm}]}}
       assert_receive {:cluster, {:packets, [%BriefinfoLogincharacterCmd{handle: ^gm}]}}
       refute_receive {:gm, _}, 50
+    end
+
+    test "{:set_hp, n} and {:set_sp, n}: clamped to 1 .. max, 0x240E with the next order, 0x240F, to the GM only",
+         %{pid: pid, gm: gm} do
+      alias Proto.Packets.BatHpchangeCmd
+      alias Proto.Packets.BatSpchangeCmd
+
+      :sys.replace_state(pid, fn state ->
+        update_in(state.players[gm], &%{&1 | max_hp: 500, max_sp: 200, character: %{&1.character | hp: 500, sp: 200}})
+      end)
+
+      :ok = Zone.MapInstance.action(pid, gm, {:set_hp, 0})
+      assert_receive {:gm, {:packets, [%BatHpchangeCmd{hp: 1, order: 2}]}}
+      :ok = Zone.MapInstance.action(pid, gm, {:set_hp, 99_999_999})
+      assert_receive {:gm, {:packets, [%BatHpchangeCmd{hp: 500, order: 3}]}}
+      :ok = Zone.MapInstance.action(pid, gm, {:set_hp, 77})
+      assert_receive {:gm, {:packets, [%BatHpchangeCmd{hp: 77, order: 4}]}}
+
+      :ok = Zone.MapInstance.action(pid, gm, {:set_sp, -5})
+      assert_receive {:gm, {:packets, [%BatSpchangeCmd{sp: 1}]}}
+      :ok = Zone.MapInstance.action(pid, gm, {:set_sp, 1000})
+      assert_receive {:gm, {:packets, [%BatSpchangeCmd{sp: 200}]}}
+      refute_receive {:cluster, {:packets, _}}, 50
+
+      assert {:ok, %Zone.Player{character: %{hp: 77, sp: 200}, hp_order: 4, max_hp: 500, max_sp: 200}} =
+               Zone.MapInstance.player(pid, gm)
+
+      # the order wraps at 16 bits
+      :sys.replace_state(pid, fn state -> update_in(state.players[gm], &%{&1 | hp_order: 0xFFFF}) end)
+      :ok = Zone.MapInstance.action(pid, gm, {:set_hp, 5})
+      assert_receive {:gm, {:packets, [%BatHpchangeCmd{hp: 5, order: 0}]}}
+
+      # a player in mode 0 is ignored
+      {:ok, %{handle: fresh}} = Zone.MapInstance.enter(pid, %{player() | x: 700, y: 700, last_good: {700, 700}})
+      :ok = Zone.MapInstance.action(pid, fresh, {:set_hp, 5})
+      assert {:ok, %Zone.Player{hp_order: 1, character: %{hp: 1}}} = Zone.MapInstance.player(pid, fresh)
     end
 
     test "relocate/3 resets the dimension and the sub-layer", %{pid: pid, gm: gm} do

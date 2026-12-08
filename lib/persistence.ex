@@ -506,6 +506,154 @@ defmodule Persistence do
     end
   end
 
+  @type item_owner :: %{world_id: non_neg_integer(), account_id: pos_integer(), character_id: pos_integer()}
+  @type new_item :: %{
+          slot: non_neg_integer(),
+          item_id: 0..0xFFFF,
+          lot: pos_integer(),
+          upgrade: 0..255,
+          expires_at: DateTime.t() | nil,
+          attributes: %{optional(String.t()) => term()}
+        }
+  @type destroyed_item :: %{key: pos_integer(), slot: integer(), item_id: 0..0xFFFF, lot: pos_integer()}
+
+  @doc """
+  `&makeitem`: stores a new item instance in a free inventory cell (box 9) of the GM's own character, with one game
+  log row `gm_item_created` (`actor_account_id` is the GM's account), in one transaction. An occupied cell or a
+  deleted character is `{:error, :mismatch}` (no log line: the caller closes the connection with its own line).
+  """
+  @spec gm_create_item(item_owner(), new_item()) :: {:ok, item_instance()} | {:error, :mismatch | :database}
+  def gm_create_item(owner, new) do
+    repo = Repo.active()
+    now = DateTime.from_unix!(Clock.system_time(:second))
+    owner = Map.take(owner, [:world_id, :account_id, :character_id])
+
+    transact(repo, "gm_create_item", fn ->
+      statement = {:create, Map.merge(owner, Map.put(new, :box, @inventory))}
+
+      log = fn [key] ->
+        [
+          {:gm_item_created,
+           %{
+             account_id: owner.account_id,
+             character_id: owner.character_id,
+             actor_account_id: owner.account_id,
+             item_key: key,
+             item_id: new.item_id,
+             count: new.lot,
+             details: %{"box" => @inventory, "slot" => new.slot}
+           }}
+        ]
+      end
+
+      case ItemOperation.run(repo, now, [statement], log) do
+        {:ok, [key]} ->
+          {:ok,
+           %{
+             key: key,
+             box: @inventory,
+             slot: new.slot,
+             item_id: new.item_id,
+             lot: new.lot,
+             upgrade: new.upgrade,
+             expires_at: truncate(new.expires_at),
+             attributes: new.attributes
+           }}
+
+        {:error, :mismatch} ->
+          {:error, :mismatch}
+
+        {:error, :database} ->
+          {:error, :database}
+      end
+    end)
+  end
+
+  defp truncate(nil), do: nil
+  defp truncate(%DateTime{} = t), do: DateTime.truncate(t, :second)
+
+  @doc """
+  `&getmoney`: raises the cen of the GM's own character from `expected` by `amount`, with one game log row
+  `gm_cen_added`, in one transaction. A different stored cen or a deleted character is `{:error, :mismatch}` (no log
+  line). Returns the new cen.
+  """
+  @spec gm_add_cen(item_owner(), non_neg_integer(), pos_integer()) ::
+          {:ok, non_neg_integer()} | {:error, :mismatch | :database}
+  def gm_add_cen(owner, expected, amount) when is_integer(amount) and amount > 0 do
+    repo = Repo.active()
+    now = DateTime.from_unix!(Clock.system_time(:second))
+    new = expected + amount
+
+    transact(repo, "gm_add_cen", fn ->
+      statement = {:cen, %{world_id: owner.world_id, character_id: owner.character_id, expected: expected, new: new}}
+
+      log = fn [] ->
+        [
+          {:gm_cen_added,
+           %{
+             account_id: owner.account_id,
+             character_id: owner.character_id,
+             actor_account_id: owner.account_id,
+             cen_delta: amount,
+             cen_after: new
+           }}
+        ]
+      end
+
+      case ItemOperation.run(repo, now, [statement], log) do
+        {:ok, []} -> {:ok, new}
+        {:error, :mismatch} -> {:error, :mismatch}
+        {:error, :database} -> {:error, :database}
+      end
+    end)
+  end
+
+  @doc """
+  `&cleariv`: deletes the given inventory instances (box 9) of the GM's own character, with one game log row
+  `gm_item_destroyed` per instance, in one transaction (statements in key order). An instance whose key, cell or lot
+  differs is `{:error, :mismatch}` and nothing is deleted (no log line). An empty list touches no database.
+  """
+  @spec gm_clear_inventory(item_owner(), [destroyed_item()]) :: :ok | {:error, :mismatch | :database}
+  def gm_clear_inventory(_owner, []), do: :ok
+
+  def gm_clear_inventory(owner, items) do
+    repo = Repo.active()
+    now = DateTime.from_unix!(Clock.system_time(:second))
+    owner = Map.take(owner, [:world_id, :account_id, :character_id])
+    items = Enum.sort_by(items, & &1.key)
+
+    case transact(repo, "gm_clear_inventory", fn -> clear_inventory(repo, now, owner, items) end) do
+      {:ok, :cleared} -> :ok
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  defp clear_inventory(repo, now, owner, items) do
+    statements =
+      for i <- items, do: {:delete, Map.merge(owner, %{key: i.key, box: @inventory, slot: i.slot, lot: i.lot})}
+
+    log = fn [] ->
+      for i <- items do
+        {:gm_item_destroyed,
+         %{
+           account_id: owner.account_id,
+           character_id: owner.character_id,
+           actor_account_id: owner.account_id,
+           item_key: i.key,
+           item_id: i.item_id,
+           count: i.lot,
+           details: %{"box" => @inventory, "slot" => i.slot}
+         }}
+      end
+    end
+
+    case ItemOperation.run(repo, now, statements, log) do
+      {:ok, []} -> {:ok, :cleared}
+      {:error, :mismatch} -> {:error, :mismatch}
+      {:error, :database} -> {:error, :database}
+    end
+  end
+
   @type save_kind :: :auto | {:leave, non_neg_integer()} | {:map_change, non_neg_integer()}
 
   @type saved_character :: %{

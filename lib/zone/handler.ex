@@ -74,7 +74,8 @@ defmodule Zone.Handler do
 
   Flows (rule: `docs/technical/flow-modules.md`, behaviour `Zone.Flow`): the map change (gate menu, server menu
   answer, town portal, `&linkto`; `Zone.Link`, flow: `docs/technical/flows/map-change.md`), the GM commands
-  (`Zone.GmCommand`, flow: `docs/technical/flows/gm-commands.md`) and the NPC menu with the open NPC (the click
+  (`Zone.GmCommand`, flow: `docs/technical/flows/gm-commands.md`; its item and money commands `&makeitem`,
+  `&getmoney` and `&cleariv` are the first item flows and change `items`) and the NPC menu with the open NPC (the click
   `0x200A`, the answer `0x201D`, the end of trade `0x200B` in the world, and the range check of the open NPC on every
   move and stop; `Zone.NpcMenu`, flow: `docs/technical/flows/npc-menu.md`) live in their flow modules. The handler dispatches
   by step and packet type to `packet/2` of the flow, runs a `{:perform, {tag, request}}` through `perform/1` of the
@@ -202,7 +203,7 @@ defmodule Zone.Handler do
 
   # A line starting with & is a GM command, checked before every chat rule; never shown as chat.
   def handle_packet(
-        %__MODULE__{step: :in_world, presence: %Zone.Presence{}} = state,
+        %__MODULE__{step: :in_world, presence: %Zone.Presence{}, items: %Zone.Items{}} = state,
         %ActChatReq{content: "&" <> _} = packet
       ),
       do: Zone.GmCommand.packet(state, packet)

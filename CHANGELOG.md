@@ -12,6 +12,8 @@ A character has an inventory: items can be moved, split, stacked, sorted, worn, 
 - A deleted character is kept in the database with its items: the administrator restores it with `mix pinata.character.restore <id>` (release: `Persistence.Release.restore_character(<id>)`), which is refused when its slot or its name is taken. Slot and name are free at once, as before. The server never removes a deleted character; `docs/user/operation.md`, "Deleted characters", gives the `DELETE` statement, which is also how a player's erase request is carried out (#184).
 - A character that enters the world has its inventory and its equipment: the client shows the stored items with their counts, upgrades and end times. An item instance whose item is missing from the game data stays in the database and is not shown; a `warning` line gives the count at every map login. The character list leaves a worn item of that kind out too, with one `warning` line per worn item (#185).
 - Skipping the tutorial gives the character the weapon of its class (`tables/TutorialCharacterData/DEFAULT_ITEM.csv`), worn at once, as on the original server; the game log gets a row `item_created` (#185).
+- GM commands: `&makeitem <InxName> [-l<lot>]` (admin level 100) puts a new item into the first free inventory cell, a full stack unless `-l` names the lot; an unknown name or a full inventory does nothing, as on the original server. `&cleariv` (level 1) destroys every item of the GM's inventory. Each created and each destroyed item gets a game log row (`gm_item_created`, `gm_item_destroyed`) with the GM's account in `actor_account_id` (#186).
+- GM commands: `&getmoney <n>` (level 100) adds 1 to 4,294,967,295 cen, with a game log row `gm_cen_added`; `&sethp <n>` and `&setsp <n>` (level 100) set HP and SP between 1 and the maximum (#186).
 - NPC menus: a click on an NPC within 1,000 units shows its dialog, and a merchant opens its shop window with the goods of its shop list (`tables/NPCItemList/<MobName>`); buying and selling follow. A node with the Zone part reads the folder `tables/NPCItemList` at start-up and does not start when it is missing or damaged; a merchant without a shop list (`UrgSwaItemMct` in the original data) and a good that names no item sell nothing and each write a `warning` line at start-up (#196).
 
 ### Fixed
@@ -20,6 +22,7 @@ A character has an inventory: items can be moved, split, stacked, sorted, worn, 
 
 ### Differences from the original server
 
+- `&getmoney` with an amount below 1 does nothing; the original added up to 4,294,967,295 cen for a negative number (Z11-B31). The client no longer prints "[item] has been obtained." for the last picked item after `&getmoney` (Z11-B32) (#186).
 - GM commands have only the English word of the original's command table: the Korean alias words of `&hide`, `&show`, `&linkto` and `&kickout` are unknown commands and answer "Invalid command : <word>". Version 0.2.0 accepted them (#187).
 - A click on an NPC while a shop window is open is ignored; the original switched to the second NPC without telling the client, and every buy-back was then refused without a message (P02-B31) (#196).
 

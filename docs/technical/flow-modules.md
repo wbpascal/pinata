@@ -1,7 +1,8 @@
 # Flow modules of the Zone connection
 
 The rule for every request of the client on the Zone connection that is more than one packet in and one packet out:
-the map change, the GM commands and the NPC menu now, the item flows of milestone 3 next.
+the map change, the GM commands (with the first item flows) and the NPC menu now, the other item flows of milestone 3
+next.
 
 ## What a flow is
 
@@ -12,7 +13,7 @@ one module of the `Zone` part. Three are built:
 | Flow | Module | Tag | Diagram |
 |---|---|---|---|
 | map change: gate menu, server menu answer, town portal, `&linkto` | `Zone.Link` | `:map_change` | [`flows/map-change.md`](flows/map-change.md) |
-| GM commands: the frame, `&adminlevel`, `&hide`, `&show`, `&dimension`, `&kickout` | `Zone.GmCommand` | `:gm` | [`flows/gm-commands.md`](flows/gm-commands.md) |
+| GM commands: the frame, `&adminlevel`, `&hide`, `&show`, `&dimension`, `&kickout`, `&sethp`, `&setsp`; the item flows `&makeitem`, `&getmoney`, `&cleariv` | `Zone.GmCommand` | `:gm` | [`flows/gm-commands.md`](flows/gm-commands.md) |
 | NPC menu and the open NPC: click `0x200A`, answer `0x201D`, end of trade `0x200B`, the shop windows | `Zone.NpcMenu` | `:npc` | [`flows/npc-menu.md`](flows/npc-menu.md) |
 
 ## What a flow module holds
@@ -59,7 +60,7 @@ The handler names no request and no result of a flow.
   else. A flow does not call `Logger`; `Net.Connection` adds the part and the peer address.
 - A log line that goes with an answer comes before the send, so a reader of the answer finds the line written.
 - A flow changes only the state fields it owns, and its moduledoc names them (`Zone.Link`: `step`, `presence`,
-  `menu`, `npc` (cleared on every map change); `Zone.GmCommand`: none; `Zone.NpcMenu`: `npc`).
+  `menu`, `npc` (cleared on every map change); `Zone.GmCommand`: `items`; `Zone.NpcMenu`: `npc`).
 - One flow hands over to another only by returning the other's effect (`&linkto`: `Zone.GmCommand.packet/2` returns
   `Zone.Link.linkto/3`; the click on a Gate NPC: `Zone.NpcMenu.result/2` returns the result of `Zone.Link.click/3`,
   a pure function), never by calling its `perform/1`.
@@ -83,8 +84,11 @@ item flow follows the rule above with these additions:
   `Zone.Items.equip_change/3` for `0x3002`) only on `:ok`. A count of 0 (the stored state differs from the item
   state) or a database failure closes the connection with one `error` line.
 
-No item flow is built yet; `Zone.Items` holds the shared part (the item state, the lookup of a cell, the builders of
-`0x1047`, `0x3001` and `0x3002`).
+The first item flows are the GM commands `&makeitem`, `&getmoney` and `&cleariv` (`Zone.GmCommand`,
+[`flows/gm-commands.md`](flows/gm-commands.md)). `Zone.Items` holds the shared part: the item state, the lookup of a
+cell, the builders of `0x1047`, `0x3001` and `0x3002`, the one creation path of a new instance (`fresh/2`), the
+first free inventory cell (`free_slot/1`, 48 cells) and the changes of the item state after a successful operation
+(`put/2`, `delete/3`, `put_cen/2`).
 
 ## Testing a flow
 

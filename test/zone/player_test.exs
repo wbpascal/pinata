@@ -26,6 +26,8 @@ defmodule Zone.PlayerTest do
 
     %Zone.Player{
       character: character,
+      max_hp: character.hp,
+      max_sp: character.sp,
       world_no: 200,
       map: "Rou",
       x: 500,

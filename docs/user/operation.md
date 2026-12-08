@@ -139,6 +139,7 @@ Lines an administrator acts on:
 | `Zone: connection closed: map instance did not answer, peer <peer>` | warning | the map process of the player is alive but did not answer a request of the player within 5 s (overloaded or stuck; there is no `crashed` line). The client is disconnected. The connection asks the map once more to remove the character: when the map answers within another 5 s the character is saved (`left the world` follows), otherwise `save at leave failed: ..., map instance did not answer` follows and what happened since the last save is lost. During a map change the unanswered request can be the removal of the character from the old map: then the connection saves the character itself from what it read just before the change, `left the world` (or `save at leave failed: ..., character not found` / `database failure`) stands before this line, and the map is not asked again. Check the tick duration (`Pinata.Figures.print()`) |
 | `Zone: connection closed: map instance stopped, peer <peer>` | info | the map was stopped in order; the character was saved first |
 | `<Part>: connection closed: listener stopped, peer <peer>` | info | the part is stopping; on a Zone node the character is saved first |
+| `Zone: connection closed: item operation failed: <command>, character <id>: <reason>, peer <peer>` | error | a GM command that changes items or cen (`&makeitem`, `&getmoney`, `&cleariv`) failed and changed nothing: `item state differs from the database` (the stored items or cen of the character were changed by something else while it was in the world) or `database failure` (look for the `Persistence` line before it). The GM's client is disconnected |
 | `Login: connection closed: login refused, account "<name>", the old session did not end in time, peer <peer>` / `WorldManager: connection closed: world login refused, the old session did not end in time, peer <peer>` | error | a second login of the account waited 5 s for the first session to end and save, in vain; the client is told the login failed. Look for a stuck Zone node or a slow database |
 | `WorldManager: the Zone connection did not confirm the leave within 5 s, peer <peer>` | error | "back to character select" did not get the save answer of the Zone node in time; the character cannot enter the world until the Zone connection ends. Look for a stuck Zone node or a slow database. With a map process that does not answer, this line and `Zone: save at leave failed: ..., map instance did not answer` both wait 5 s and either can come first: if the Zone line comes first the character can enter again at once, otherwise only when the Zone connection ends; in both cases nothing was saved (known, not changed in this version) |
 | `Cluster: node <node> connected` | info | multi-node mode: another node joined |
@@ -175,13 +176,13 @@ The table layout is a documented interface: a change to it gets a changelog line
 | `type` | text | the event type (table below) |
 | `account_id` | integer | the account that acted |
 | `character_id` | integer | the character that acted |
-| `actor_account_id` | integer | the account of a GM who acted on someone else's character (not written yet) |
+| `actor_account_id` | integer | the account of the GM whose command caused the event |
 | `map` | text | the map of the action |
 | `item_key` | integer | the key of the item instance (`item_instances.id`); a key is never issued twice |
 | `item_id` | integer | the item type |
 | `count` | integer | the number of items |
-| `cen_delta` | integer | the change of the character's money (not written yet) |
-| `cen_after` | integer | the character's money after the action (not written yet) |
+| `cen_delta` | integer | the change of the character's money |
+| `cen_after` | integer | the character's money after the action |
 | `other_character_id` | integer | the other character of a trade or a gift (not written yet) |
 | `details` | JSON | what else belongs to the event; `jsonb` on PostgreSQL, JSON text on SQLite |
 
@@ -194,8 +195,11 @@ A column that does not apply to an event type is null. Two indexes serve the usu
 | `world_entered` | a character enters the world from character select | `account_id`, `character_id`, `map` (the stored map it enters) |
 | `world_left` | a character leaves the world: back to character select, quit, a lost connection, a second login, a stop of the server | `account_id`, `character_id`, `map` (the saved map), `details` `{"play_minutes": n}` |
 | `item_created` | a character is created: one row per starting item; a character skips the tutorial: one row per tutorial item given | `account_id`, `character_id`, `item_key`, `item_id`, `count`, `details` `{"box": b, "slot": s}` |
+| `gm_item_created` | a GM made an item with `&makeitem` | `account_id`, `character_id` (the GM's), `actor_account_id` (the GM's account), `item_key`, `item_id`, `count` (the lot), `details` `{"box": 9, "slot": s}` |
+| `gm_cen_added` | a GM added cen with `&getmoney` | `account_id`, `character_id`, `actor_account_id`, `cen_delta`, `cen_after` |
+| `gm_item_destroyed` | a GM emptied its inventory with `&cleariv`: one row per destroyed item | `account_id`, `character_id`, `actor_account_id`, `item_key`, `item_id`, `count` (the lot), `details` `{"box": 9, "slot": s}` |
 
-Later versions add types (items, money, trades). Never logged: chat, map changes, emotes and refused requests; refusals are in the server log. A `world_entered` row has no `world_left` row when the entry fails after the character was loaded, when the map process or the node crashes, and when the client never arrives on the new map after a map change to another node. A `world_left` row can carry `play_minutes` 0: when the removal of the character from its map got no answer during a map change to another connection (`map instance did not answer`), the save before the removal already added the minutes.
+Later versions add types (items, money, trades); the GM commands write theirs (see [`gm-commands.md`](gm-commands.md)). Never logged: chat, map changes, emotes and refused requests; refusals are in the server log. A `world_entered` row has no `world_left` row when the entry fails after the character was loaded, when the map process or the node crashes, and when the client never arrives on the new map after a map change to another node. A `world_left` row can carry `play_minutes` 0: when the removal of the character from its map got no answer during a map change to another connection (`map instance did not answer`), the save before the removal already added the minutes.
 
 Example queries. Everything of one character:
 
@@ -207,6 +211,12 @@ Everything that happened to one item:
 
 ```sql
 SELECT id, logged_at, type, character_id, count, details FROM game_log WHERE item_key = 1234 ORDER BY id
+```
+
+Everything a GM's commands caused:
+
+```sql
+SELECT id, logged_at, type, character_id, item_id, count, cen_delta FROM game_log WHERE actor_account_id = 7 ORDER BY id
 ```
 
 Everything of one day (UTC):
