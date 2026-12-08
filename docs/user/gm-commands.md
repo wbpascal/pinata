@@ -36,16 +36,19 @@ A GM sees "From <address>" (the address it connected from) and its admin level i
 
 ## The commands
 
-| Command | Korean alias | Lowest level | What it does |
-|---|---|---|---|
-| `&adminlevel` | | 1 | answers "Admin level is <n>" |
-| `&hide` | `&숨어` | 10 | the GM disappears for every other player (they see the GM leave); the GM gets the hide icon |
-| `&show` | `&보여` | 10 | the GM is visible again; the GM and the players in sight see the hide state end. A GM that is not hidden gets no answer |
-| `&dimension <n>` | | 100 | moves the GM into dimension `n`: players in another dimension see the GM leave, the GM's own view changes at once and the players of the new dimension see the GM appear. Dimension -1 sees everyone and is seen by everyone |
-| `&linkto` | `&이동` | 10 | moves the GM to a random free spot of its own map |
-| `&linkto <map>` | `&이동` | 10 | moves the GM to the start point of the map (`RegenX`, `RegenY` of `MapInfo`), or the nearest free cell of it |
-| `&linkto <map> <x> <y>` | `&이동` | 10 | moves the GM to the nearest free cell of that point of the map, or to the map's start point when there is none in reach |
-| `&kickout <name>` | `&추방` | 10 | disconnects the named character from the world, on any node; its position is saved |
+| Command | Lowest level | What it does |
+|---|---|---|
+| `&adminlevel` | 1 | answers "Admin level is <n>" |
+| `&hide` | 10 | the GM disappears for every other player (they see the GM leave); the GM gets the hide icon |
+| `&show` | 10 | the GM is visible again; the GM and the players in sight see the hide state end. A GM that is not hidden gets no answer |
+| `&dimension <n>` | 100 | moves the GM into dimension `n`: players in another dimension see the GM leave, the GM's own view changes at once and the players of the new dimension see the GM appear. Dimension -1 sees everyone and is seen by everyone |
+| `&linkto` | 10 | moves the GM to a random free spot of its own map |
+| `&linkto <map>` | 10 | moves the GM to the start point of the map (`RegenX`, `RegenY` of `MapInfo`), or the nearest free cell of it |
+| `&linkto <map> <x> <y>` | 10 | moves the GM to the nearest free cell of that point of the map, or to the map's start point when there is none in reach |
+| `&kickout <name>` | 10 | disconnects the named character from the world, on any node; its position is saved |
+
+Only these English words are commands. The Korean command words of the original server are not built: a GM who
+types one gets `Invalid command : <word>`.
 
 A player who comes back into view after `&show` appears only when the other client asks for it (when one of the
 two moves); the server sends no appear of its own. A map change ends the hide and sets the
