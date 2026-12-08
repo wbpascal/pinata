@@ -196,7 +196,7 @@ defmodule Persistence do
     transact(repo, "load_items", fn ->
       money =
         repo.one(
-          from(c in Character,
+          from(c in Character.live(),
             where: c.world_id == ^world_id and c.account_id == ^account_id and c.id == ^character_id,
             select: c.money
           )

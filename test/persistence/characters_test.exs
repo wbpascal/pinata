@@ -265,9 +265,10 @@ defmodule Persistence.CharactersTest do
 
       saved = %{map: "Eld", x: 1, y: 2, hp: 3, sp: 4}
       assert {:error, :not_found} = Persistence.load_character(0, id, c.id)
+      assert {:error, :not_found} = Persistence.load_items(0, id, c.id)
       assert {:error, :not_found} = Persistence.save_character(0, c.id, saved, :auto)
       assert {:error, :not_found} = Persistence.rename_character(0, id, 0, "Other")
-      assert {:error, :not_found} = Persistence.skip_tutorial(0, id, 0)
+      assert {:error, :not_found} = Persistence.skip_tutorial(0, id, 0, [])
       assert {:error, :unknown} = Persistence.set_admin_level(0, "Gone", 1)
 
       assert {:error, {:no_character, "Gone"}} =
