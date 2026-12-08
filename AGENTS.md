@@ -68,6 +68,7 @@ Anything longer is a script in `test/support/` that the workflow runs (`mix run`
 - **ETS:** no named tables.
 - **Telemetry:** server code emits only `:telemetry` events and `Logger` calls and never calls the OpenTelemetry API (ADR 0011). A duration is a `:telemetry` span (`:telemetry.span/3`, `start` / `stop`), never a single event with a time measured by hand. `Pinata.Otel` is the only module that names the OpenTelemetry API.
 - **Packet docs:** after a change to a packet definition run `mix pinata.packets_doc`; `mix check` fails on a stale `docs/technical/packets.md`.
+- **Table docs:** after a change to a schema module (`lib/game_data/`) run `mix pinata.tables_doc`; `mix check` fails on a stale `docs/technical/tables.md`.
 
 ## Untrusted input
 
@@ -138,7 +139,7 @@ Every tool output stays in the session, and the reconstruction files are big (`d
 
 ## Documentation checklist
 
-A reviewer passes or fails a PR on these seven points:
+A reviewer passes or fails a PR on these eight points:
 
 1. Every setting, `mix` task, command, GM command or start-up error added or changed in the diff appears in the user documentation.
 2. Every new part, boundary or process type appears in the technical documentation.
@@ -147,6 +148,7 @@ A reviewer passes or fails a PR on these seven points:
 5. A PR that changes no documentation says why in its description.
 6. Every new failure branch, server-initiated close and start-up step in the diff writes a server log line, or the PR says why not.
 7. Every change to what an administrator must do to keep the server secure (a new port, a secret, a setting that opens or limits access, a new accepted limit) appears in `docs/user/security.md`.
+8. Every data table the diff adds has its line in `docs/user/game-data.md`, and every task the diff makes possible for an administrator (add an item, change a price, …) is under "Common tasks" there.
 
 ## Changelog checklist
 

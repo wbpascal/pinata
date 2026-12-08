@@ -5,7 +5,7 @@ defmodule GameDataTest do
 
   test "the tables of the WorldManager part load without warnings" do
     assert {:ok, tables, []} = GameData.Loader.parse(@dir, WorldManager.game_data(), true)
-    assert map_size(tables) == 12
+    assert map_size(tables) == 15
   end
 
   test "bad names" do
@@ -92,7 +92,7 @@ defmodule GameDataTest do
 
   test "the tables of the Zone part load without warnings" do
     assert {:ok, tables, []} = GameData.Loader.parse(@dir, Zone.game_data(), true)
-    assert map_size(tables) == 11
+    assert map_size(tables) == 14
     assert {:ok, %{sight: 1600}} = GameData.fetch(GameData.MapInfo, "RouN")
 
     counts = %{
@@ -104,10 +104,60 @@ defmodule GameDataTest do
       GameData.TownPortal => 8,
       GameData.SpamerPenalty => 10,
       GameData.SpamerPenaltyRule => 1,
-      GameData.ActionViewInfo => 105
+      GameData.ActionViewInfo => 105,
+      GameData.ItemInfo => 14_989,
+      GameData.ItemInfoServer => 14_989,
+      GameData.BelongTypeInfo => 11,
+      GameData.UseClassTypeInfo => 39
     }
 
     for {schema, count} <- counts, do: assert(map_size(tables[schema].rows) == count)
+  end
+
+  test "item tables" do
+    assert {:ok, {info, server}} = GameData.item(0)
+
+    assert %GameData.ItemInfo{
+             inx_name: "LeatherBoots",
+             type: :equ,
+             class: :boot,
+             max_lot: 1,
+             equip: :shoes,
+             two_hand: 0,
+             demand_lv: 2,
+             use_class: 2,
+             buy_price: 13,
+             sell_price: 2,
+             buy_demand_lv: 1,
+             bt_inx: 0,
+             item_func: :none
+           } = info
+
+    assert %GameData.ItemInfoServer{id: 0, vanish: 60_000, looting: 20_000, kq_item: 0} = server
+    assert GameData.item(65_535) == :error
+    assert GameData.ItemInfo.equip_slot(:shoes) == 21
+    assert GameData.ItemInfo.equip_slot(:righthand) == 12
+    assert {:ok, {%{class: :weapon}, _server}} = GameData.item(1250)
+    assert {:ok, {%{item_func: :justrevival}, _server}} = GameData.item(30_168)
+
+    assert {:ok, %GameData.BelongTypeInfo{bt_inx: 0, no_drop: 0}} = GameData.follow(info, :bt_inx)
+
+    assert {:ok, %{put_on_belonged: 0, no_drop: 1, no_sell: 1, no_storage: 1, no_trade: 1, no_delete: 1}} =
+             GameData.fetch(GameData.BelongTypeInfo, 7)
+
+    assert {:ok, %{put_on_belonged: 1}} = GameData.fetch(GameData.BelongTypeInfo, 8)
+
+    assert {:ok, %GameData.UseClassTypeInfo{use_class: 2} = use} = GameData.follow(info, :use_class)
+    assert GameData.UseClassTypeInfo.allows?(use, 1)
+    assert GameData.UseClassTypeInfo.allows?(use, 5)
+    refute GameData.UseClassTypeInfo.allows?(use, 6)
+    refute GameData.UseClassTypeInfo.allows?(use, 0)
+    refute GameData.UseClassTypeInfo.allows?(use, 28)
+
+    assert {:ok, %{fig: 1, sav: 1, ass: 1}} = GameData.fetch(GameData.UseClassTypeInfo, 1)
+    assert {:ok, %{fig: 0, sav: 0}} = GameData.fetch(GameData.UseClassTypeInfo, 0)
+
+    assert GameData.lookup(GameData.ItemInfo, :inx_name, "Q_Pickaxe") |> Enum.map(& &1.id) == [3178, 3228]
   end
 
   test "plain field maps" do
