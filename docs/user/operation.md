@@ -173,7 +173,7 @@ The table layout is a documented interface: a change to it gets a changelog line
 | `other_character_id` | integer | the other character of a trade or a gift (not written yet) |
 | `details` | JSON | what else belongs to the event; `jsonb` on PostgreSQL, JSON text on SQLite |
 
-A column that does not apply to an event type is null. Two indexes serve the usual questions: `(character_id, id)` and `(item_key, id)`. The table has no foreign keys: the rows of a deleted character stay.
+A column that does not apply to an event type is null. Two indexes serve the usual questions: `(character_id, id)` and `(item_key, id)`. The table has no foreign keys: the rows of a deleted character stay, also after it is purged (see "Deleted characters").
 
 | Type | Written when | Columns |
 |---|---|---|
@@ -308,6 +308,56 @@ A character name has 1 to 20 bytes, no space, and must pass `shn/BadNameFilter.s
 A rename on the character list follows the same rules with at most 16 bytes, and a name already used in the world is refused whatever the letter case; the rename right (rename by item) is always refused in this version.
 
 A database created by an earlier build must be deleted: the initial migration gained columns and tables.
+
+## Deleted characters
+
+A character deleted on the character list keeps its row in the table `characters`: the column `deleted_at` holds the time of the delete (UTC). It keeps its items, skills and shortcuts. The client never sees it, and its slot and its name are free at once. The game log gets one row `character_deleted`.
+
+Find the id of a deleted character:
+
+```sql
+SELECT id, world_id, account_id, slot, name, deleted_at FROM characters WHERE deleted_at IS NOT NULL ORDER BY deleted_at
+```
+
+`name` is stored as bytes: PostgreSQL prints it as hex, `encode(name, 'escape')` shows the text. The `character_id` of a `character_deleted` game log row is the same id.
+
+### Restoring a character
+
+| From the release | From source |
+|---|---|
+| `bin/pinata eval "Persistence.Release.restore_character(<id>)"` | `mix pinata.character.restore <id>` |
+
+The command may run while the node runs. An account that is at character select sees the character after its next login. It ends with `Character <id> restored: slot <s> of account <a> in world <w>. An account at character select sees it after its next login.` or exits non-zero with one of these messages, and then nothing changed:
+
+| Message | Meaning |
+|---|---|
+| `The character id must be a whole number above 0.` | the id is not a whole number above 0 |
+| `No character with the id <id>.` | no character has this id (it was never created, or it was purged) |
+| `Character <id> is not deleted.` | the character is not deleted |
+| `Character <id> is not restored: its slot is taken by another character of the account.` | the account has created another character in the slot since the delete |
+| `Character <id> is not restored: its name is taken by another character of the world.` | another character of the world has the name, whatever the letter case |
+| `The database failed; see the log line above.` | the database could not be reached or queried |
+| `Usage: mix pinata.character.restore <character id>` | the arguments are not one whole number |
+
+For a taken slot or name: the player deletes or renames the other character first, then run the restore again.
+
+### Removing deleted characters
+
+The server never removes a deleted character and has no setting for it. Remove the characters deleted before a time with:
+
+```sql
+DELETE FROM characters WHERE deleted_at < '2026-06-01T00:00:00Z'
+```
+
+It removes them with their items, skills and shortcuts. Live characters have no `deleted_at` and are never matched. After it a restore of these characters is impossible. The game log rows stay (they hold numbers, no names). With the `sqlite3` command-line tool run `PRAGMA foreign_keys = ON;` first in the same session: without it the items, skills and shortcuts of the removed characters stay behind.
+
+The same statement is how a player's request to erase a character is carried out: the player deletes the character in the client (or it is already deleted), then:
+
+```sql
+DELETE FROM characters WHERE deleted_at IS NOT NULL AND account_id = <account id>
+```
+
+Accounts have no delete operation.
 
 ## Database and migrations
 

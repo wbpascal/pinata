@@ -179,4 +179,58 @@ defmodule Persistence.ReleaseTest do
       end
     end
   end
+
+  describe "restore_character" do
+    setup do
+      {:ok, id} = Persistence.create_account("owner", "pw")
+      %{account: id, character: Factory.character(id, %{slot: 0, name: "Back"})}
+    end
+
+    defp restore(id), do: capture_io(fn -> :ok = Persistence.Release.restore_character(id) end)
+
+    test "restores and says where", %{account: id, character: c} do
+      assert :ok = Persistence.delete_character(0, id, 0)
+      out = restore(c.id)
+      assert out =~ "Character #{c.id} restored: slot 0 of account #{id} in world 0."
+      assert out =~ "An account at character select sees it after its next login."
+      assert {:ok, [%{name: "Back"}]} = Persistence.list_characters(0, id)
+    end
+
+    test "refuses a bad id, an unknown and a live character", %{character: c} do
+      for id <- [0, -1, "x"] do
+        assert_raise RuntimeError, "The character id must be a whole number above 0.", fn -> restore(id) end
+      end
+
+      assert_raise RuntimeError, "No character with the id #{c.id + 100}.", fn -> restore(c.id + 100) end
+      assert_raise RuntimeError, "Character #{c.id} is not deleted.", fn -> restore(c.id) end
+    end
+
+    test "refuses a taken slot and a taken name", %{account: id, character: c} do
+      assert :ok = Persistence.delete_character(0, id, 0)
+      other = Factory.character(id, %{slot: 0, name: "Other"})
+
+      assert_raise RuntimeError,
+                   "Character #{c.id} is not restored: its slot is taken by another character of the account.",
+                   fn -> restore(c.id) end
+
+      assert :ok = Persistence.delete_character(0, id, 0)
+      Factory.character(id, %{slot: 1, name: "BACK"})
+
+      assert_raise RuntimeError,
+                   "Character #{c.id} is not restored: its name is taken by another character of the world.",
+                   fn -> restore(c.id) end
+
+      assert {:ok, %{slot: 0}} = Persistence.restore_character(other.id)
+    end
+  end
+
+  describe "mix pinata.character.restore" do
+    test "refuses malformed arguments" do
+      usage = "Usage: mix pinata.character.restore <character id>"
+
+      for args <- [[], ["x"], ["1x"], ["1", "2"]] do
+        assert_raise Mix.Error, usage, fn -> Mix.Tasks.Pinata.Character.Restore.run(args) end
+      end
+    end
+  end
 end

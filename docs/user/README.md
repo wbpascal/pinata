@@ -12,6 +12,7 @@ The server cannot be played on yet. You download the release archive of your pla
 - `Persistence.Release.migrate()` runs the pending database migrations (see [`operation.md`](operation.md)).
 - `Persistence.Release.create_account(~s(<name>))` creates an account; it asks for the password. `Persistence.Release.block(~s(<name>))` and `Persistence.Release.unblock(~s(<name>))` block and unblock an account (see [`accounts.md`](accounts.md)).
 - `Persistence.Release.set_admin_level(~s(<character name>), <level>)` sets the admin level of a character, which makes it a GM (see [`gm-commands.md`](gm-commands.md)).
+- `Persistence.Release.restore_character(<character id>)` restores a deleted character (see [`operation.md`](operation.md), "Deleted characters").
 
 A string inside the expression is written `~s(...)`, not in double quotes: that form works in every shell, also on Windows. [`install.md`](install.md), section "Windows", lists what differs on Windows.
 

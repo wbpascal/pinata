@@ -217,14 +217,19 @@ defmodule Persistence.CharactersTest do
     alias Persistence.Shortcut
     alias Persistence.Skill
 
-    test "deletes the character with everything it owns", %{id: id} do
-      {:ok, _} = Persistence.create_character(attrs(id))
+    test "marks the character as deleted and keeps what it owns", %{id: id} do
+      Application.put_env(:pinata, :clock_source, TestClock)
+      TestClock.set(1_794_733_600_925_868)
+      on_exit(fn -> Application.delete_env(:pinata, :clock_source) end)
+
+      {:ok, first} = Persistence.create_character(attrs(id))
       {:ok, _} = Persistence.create_character(attrs(id, %{slot: 1, name: "Keep"}))
       assert {count(ItemInstance), count(Skill), count(Shortcut)} == {4, 4, 2}
 
       assert :ok = Persistence.delete_character(0, id, 0)
       assert {:ok, [%{name: "Keep"}]} = Persistence.list_characters(0, id)
-      assert {count(ItemInstance), count(Skill), count(Shortcut)} == {2, 2, 1}
+      assert {count(ItemInstance), count(Skill), count(Shortcut)} == {4, 4, 2}
+      assert Persistence.Repo.active().get!(Persistence.Character, first.id).deleted_at == ~U[2026-11-15 09:06:40Z]
       refute Persistence.Repo.active().in_transaction?()
     end
 
@@ -237,6 +242,8 @@ defmodule Persistence.CharactersTest do
       end
 
       assert {:ok, [%{name: "New"}]} = Persistence.list_characters(0, id)
+      assert :ok = Persistence.delete_character(0, id, 0)
+      assert {:error, :not_found} = Persistence.delete_character(0, id, 0)
     end
 
     test "the slot and the name are free at once", %{id: id} do
@@ -250,6 +257,139 @@ defmodule Persistence.CharactersTest do
       Persistence.Repo.active().query!("ALTER TABLE characters RENAME TO characters_off")
       on_exit(fn -> Persistence.Repo.active().query!("ALTER TABLE characters_off RENAME TO characters") end)
       assert {:error, :database} = Persistence.delete_character(0, id, 0)
+    end
+
+    test "a deleted character is invisible to every operation", %{id: id} do
+      c = Factory.character(id, %{slot: 0, name: "Gone", tutorial_state: 0})
+      assert :ok = Persistence.delete_character(0, id, 0)
+
+      saved = %{map: "Eld", x: 1, y: 2, hp: 3, sp: 4}
+      assert {:error, :not_found} = Persistence.load_character(0, id, c.id)
+      assert {:error, :not_found} = Persistence.save_character(0, c.id, saved, :auto)
+      assert {:error, :not_found} = Persistence.rename_character(0, id, 0, "Other")
+      assert {:error, :not_found} = Persistence.skip_tutorial(0, id, 0)
+      assert {:error, :unknown} = Persistence.set_admin_level(0, "Gone", 1)
+
+      assert {:error, {:no_character, "Gone"}} =
+               Persistence.place_characters(0, [%{name: "Gone", map: "Eld", x: 1, y: 1}])
+
+      assert {:ok, []} = Persistence.list_characters(0, id)
+
+      row = Persistence.Repo.active().get!(Persistence.Character, c.id)
+      assert {row.name, row.admin_level, row.login_map, row.tutorial_state} == {"Gone", 0, c.login_map, 0}
+    end
+
+    test "set_admin_level/3 and place_characters/2 reach the live character of a name, not the deleted one", %{
+      id: id
+    } do
+      gone = Factory.character(id, %{slot: 0, name: "Twin"})
+      assert :ok = Persistence.delete_character(0, id, 0)
+      live = Factory.character(id, %{slot: 1, name: "Twin"})
+
+      assert :ok = Persistence.set_admin_level(0, "twin", 7)
+      assert :ok = Persistence.place_characters(0, [%{name: "TWIN", map: "Eld", x: 11, y: 12}])
+
+      row = fn c -> Persistence.Repo.active().get!(Persistence.Character, c.id) end
+      assert {row.(live).admin_level, row.(live).login_map, row.(live).login_x} == {7, "Eld", 11}
+      assert {row.(gone).admin_level, row.(gone).login_map, row.(gone).login_x} == {0, gone.login_map, gone.login_x}
+    end
+  end
+
+  describe "restore_character/1" do
+    alias Persistence.ItemInstance
+    alias Persistence.Shortcut
+    alias Persistence.Skill
+
+    defp deleted_at(id), do: Persistence.Repo.active().get!(Persistence.Character, id).deleted_at
+
+    test "restores the character with its items", %{id: id} do
+      {:ok, c} = Persistence.create_character(attrs(id))
+      assert :ok = Persistence.delete_character(0, id, 0)
+
+      assert {:ok, %{world_id: 0, account_id: ^id, slot: 0}} = Persistence.restore_character(c.id)
+      assert {:ok, [^c]} = Persistence.list_characters(0, id)
+      assert {count(ItemInstance), count(Skill), count(Shortcut)} == {2, 2, 1}
+      assert {:ok, _} = Persistence.load_character(0, id, c.id)
+      assert deleted_at(c.id) == nil
+      refute Persistence.Repo.active().in_transaction?()
+    end
+
+    test "refused when the slot is taken", %{id: id} do
+      {:ok, first} = Persistence.create_character(attrs(id))
+      assert :ok = Persistence.delete_character(0, id, 0)
+      {:ok, second} = Persistence.create_character(attrs(id))
+
+      assert {:error, :slot_in_use} = Persistence.restore_character(first.id)
+      assert {:ok, [listed]} = Persistence.list_characters(0, id)
+      assert listed.id == second.id
+      assert %DateTime{} = deleted_at(first.id)
+    end
+
+    test "refused when the name is taken", %{id: id} do
+      {:ok, first} = Persistence.create_character(attrs(id))
+      assert :ok = Persistence.delete_character(0, id, 0)
+      {:ok, second} = Persistence.create_character(attrs(id, %{slot: 1}))
+      assert {:error, :name_taken} = Persistence.restore_character(first.id)
+
+      assert :ok = Persistence.rename_character(0, id, 1, "nEW")
+      assert {:error, :name_taken} = Persistence.restore_character(first.id)
+
+      assert {:ok, [%{id: listed}]} = Persistence.list_characters(0, id)
+      assert listed == second.id
+      assert %DateTime{} = deleted_at(first.id)
+    end
+
+    test "an unknown id and a live character", %{id: id} do
+      {:ok, c} = Persistence.create_character(attrs(id))
+      assert {:error, :not_found} = Persistence.restore_character(c.id + 100)
+      assert {:error, :not_deleted} = Persistence.restore_character(c.id)
+    end
+
+    test "two deleted characters of one slot: one restores, the other is then refused", %{id: id} do
+      {:ok, first} = Persistence.create_character(attrs(id))
+      assert :ok = Persistence.delete_character(0, id, 0)
+      {:ok, second} = Persistence.create_character(attrs(id, %{name: "Again"}))
+      assert :ok = Persistence.delete_character(0, id, 0)
+
+      assert {:ok, %{slot: 0}} = Persistence.restore_character(second.id)
+      assert {:error, :slot_in_use} = Persistence.restore_character(first.id)
+      assert {:ok, [%{name: "Again"}]} = Persistence.list_characters(0, id)
+    end
+
+    test "a database failure is an error value" do
+      Persistence.Repo.active().query!("ALTER TABLE characters RENAME TO characters_off")
+      on_exit(fn -> Persistence.Repo.active().query!("ALTER TABLE characters_off RENAME TO characters") end)
+      assert {:error, :database} = Persistence.restore_character(1)
+    end
+
+    test "the purge statement of the user documentation", %{id: id} do
+      Application.put_env(:pinata, :clock_source, TestClock)
+      on_exit(fn -> Application.delete_env(:pinata, :clock_source) end)
+      repo = Persistence.Repo.active()
+
+      {:ok, old} = Persistence.create_character(attrs(id))
+      {:ok, new} = Persistence.create_character(attrs(id, %{slot: 1, name: "Newer"}))
+      {:ok, live} = Persistence.create_character(attrs(id, %{slot: 2, name: "Live"}))
+      deleted_rows = fn -> repo.query!("SELECT count(*) FROM game_log WHERE type = 'character_deleted'").rows end
+      [[before]] = deleted_rows.()
+
+      TestClock.set(1_794_733_600_000_000)
+      assert :ok = Persistence.delete_character(0, id, 0)
+      TestClock.set(1_794_733_602_000_000)
+      assert :ok = Persistence.delete_character(0, id, 1)
+
+      repo.query!("DELETE FROM characters WHERE deleted_at < '2026-11-15T09:06:41Z'")
+
+      ids = repo.all(from(c in Persistence.Character, select: c.id, order_by: c.id))
+      assert ids == [new.id, live.id]
+
+      owners = fn schema -> repo.all(from(r in schema, select: r.character_id, distinct: true, order_by: 1)) end
+      assert owners.(ItemInstance) == [new.id, live.id]
+      assert owners.(Skill) == [new.id, live.id]
+      assert owners.(Shortcut) == [new.id, live.id]
+
+      assert deleted_rows.() == [[before + 2]]
+      assert old.id < new.id
     end
   end
 
