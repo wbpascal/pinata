@@ -30,11 +30,23 @@ defmodule Replay.Items do
   """
   @spec attr_size(0..0xFFFF, binary()) :: non_neg_integer()
   def attr_size(item_id, attr) do
-    case GameData.fetch(GameData.ItemInfo, item_id) do
-      {:ok, %{class: class}} -> class_size(class, attr)
+    case class_no(item_id) do
+      {:ok, class} -> class_size(class, attr)
       :error -> 0
     end
   end
+
+  # The number of the item's class (`ItemClassEnum`): the tables below use the numbers of the reconstruction, the
+  # game data loads the class as an atom.
+  defp class_no(item_id) do
+    with {:ok, %{class: class}} <- GameData.fetch(GameData.ItemInfo, item_id) do
+      {"Class", {:enum, classes}} = GameData.ItemInfo.__schema__().columns[:class]
+      classes |> Enum.filter(&match?({_no, ^class}, &1)) |> class_found()
+    end
+  end
+
+  defp class_found([{no, _class}]), do: {:ok, no}
+  defp class_found([]), do: :error
 
   defp class_size(class, _attr) when class in [0, 11, 12, 14, 16, 19, 20, 22, 25, 28, 33, 34], do: 1
   defp class_size(class, _attr) when class in [1, 3, 21, 35], do: 2
@@ -127,10 +139,10 @@ defmodule Replay.Items do
 
   # The lot of an item by its class: ByteLot u8, classes 1 and 3 u16, class 2 u32; every other item is one.
   defp lot(item_id, attr) do
-    case {GameData.fetch(GameData.ItemInfo, item_id), attr} do
-      {{:ok, %{class: 0}}, <<lot, _::binary>>} -> max(lot, 1)
-      {{:ok, %{class: c}}, <<lot::little-16, _::binary>>} when c in [1, 3] -> max(lot, 1)
-      {{:ok, %{class: 2}}, <<lot::little-32, _::binary>>} -> max(lot, 1)
+    case {class_no(item_id), attr} do
+      {{:ok, 0}, <<lot, _::binary>>} -> max(lot, 1)
+      {{:ok, c}, <<lot::little-16, _::binary>>} when c in [1, 3] -> max(lot, 1)
+      {{:ok, 2}, <<lot::little-32, _::binary>>} -> max(lot, 1)
       _other -> 1
     end
   end
