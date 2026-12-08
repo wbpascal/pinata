@@ -160,7 +160,7 @@ A number from 0 to 255 on a character. A GM command runs when it is at least the
 _Avoid_: GM level, rank
 
 **Flow module**:
-The module of the Zone part that holds one request of the client on the Zone connection that is more than one packet in and one packet out, from its packet to its answer: the check of the packet, the effect on the map instance, the cluster or the database, and the answer packets and log lines. The packet handler only dispatches to it. Two exist: the map change (`Zone.Link`) and the GM commands (`Zone.GmCommand`); the rule is in `docs/technical/flow-modules.md`.
+The module of the Zone part that holds one request of the client on the Zone connection that is more than one packet in and one packet out, from its packet to its answer: the check of the packet, the effect on the map instance, the cluster or the database, and the answer packets and log lines. The packet handler only dispatches to it. Three exist: the map change (`Zone.Link`), the GM commands (`Zone.GmCommand`) and the NPC menu with the open NPC (`Zone.NpcMenu`); the rule is in `docs/technical/flow-modules.md`.
 _Avoid_: handler module, command module, service
 
 **Tick**:

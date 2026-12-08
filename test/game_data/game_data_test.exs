@@ -92,13 +92,14 @@ defmodule GameDataTest do
 
   test "the tables of the Zone part load without warnings" do
     assert {:ok, tables, []} = GameData.Loader.parse(@dir, Zone.game_data(), true)
-    assert map_size(tables) == 14
+    assert map_size(tables) == 15
     assert {:ok, %{sight: 1600}} = GameData.fetch(GameData.MapInfo, "RouN")
 
     counts = %{
       GameData.FieldList => 153,
       GameData.ShineNpc => 537,
       GameData.LinkTable => 236,
+      GameData.NpcItemList => 1985,
       GameData.ChrCommon => 15,
       GameData.MobInfo => 2842,
       GameData.TownPortal => 8,

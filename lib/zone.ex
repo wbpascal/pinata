@@ -27,6 +27,7 @@ defmodule Zone do
       GameData.FieldList,
       GameData.ShineNpc,
       GameData.LinkTable,
+      GameData.NpcItemList,
       GameData.ChrCommon,
       GameData.ItemInfo,
       GameData.ItemInfoServer,
