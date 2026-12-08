@@ -53,6 +53,25 @@ defmodule Zone.PlayerTest do
 
   @fresh_chat Zone.Player.__struct__().chat
 
+  # A player after `&sethp 1` / `&setsp 1`: lowered HP and SP, the maxima of the arrival and a used `hp_order`.
+  defp lowered do
+    p = player()
+    %{p | character: %{p.character | hp: 1, sp: 1}, max_hp: 300, max_sp: 120, hp_order: 7}
+  end
+
+  defp assert_hp_kept(p) do
+    assert {p.hp_order, p.max_hp, p.max_sp, p.character.hp, p.character.sp} == {1, 300, 120, 1, 1}
+    assert %{max_hp: 300, max_sp: 120} = Zone.MapEntry.Placeholders.parameters(p)
+
+    [%Proto.Packets.CharChangeparamchangeCmd{params: params}, hp, sp, _lp] =
+      Zone.MapEntry.Placeholders.parameter_refresh(p)
+
+    values = Map.new(params, &{&1.flag, &1.value})
+    assert {values[0x10], values[0x11]} == {300, 120}
+    assert hp == %Proto.Packets.BatHpchangeCmd{hp: 1, order: 1}
+    assert sp == %Proto.Packets.BatSpchangeCmd{sp: 1}
+  end
+
   test "reset/2: the point and a fresh arrival; handle, direction, stance and emote state kept" do
     before = player()
     p = Zone.Player.reset(before, {1100, 1200})
@@ -62,6 +81,16 @@ defmodule Zone.PlayerTest do
 
     assert {p.handle, p.dir, p.stance, p.emoticon, p.map, p.conn, p.address} ==
              {8001, 17, 2, {7, 0}, "Rou", before.conn, "10.0.0.1"}
+  end
+
+  test "reset/2: hp_order back to 1; the maxima and the lowered HP and SP kept" do
+    assert_hp_kept(Zone.Player.reset(lowered(), {1100, 1200}))
+  end
+
+  test "arrive/4: after a map change hp_order is 1 and the 0x1802 / refresh carry the old maxima" do
+    entry = %{kind: :map_change, map: "RouVal01", x: 1100, y: 1200}
+    assert {:ok, p} = Zone.Player.arrive(lowered(), entry, "10.0.0.2", self())
+    assert_hp_kept(p)
   end
 
   test "arrive/4: as reset/2, plus the new map, address and connection; handle and direction reset too" do
