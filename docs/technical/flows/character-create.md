@@ -64,11 +64,11 @@ A name has 1 to 20 bytes (W01-B4 kept: the original takes 20 bytes, the client f
 | race | the class (`g_ClassRace`: class 0 gives 0, 1 to 10 and 21 to 25 give 1, 11 to 15 and 26 to 27 give 2, 16 to 20 give 3); the race bits of the request are ignored |
 | gender, class, hair, hair colour, face | the request |
 | tutorial state | 2 for class 26, else 0 |
-| items | `ITEM` rows in file order: the first with `ItemInfo.Class` 5 (`weapon`) is equipped (storage 8, slot `ItemInfo.Equip`, 10 or 12), the others go to storage 9 with slots 0, 1, 2, ... ; `Lot` from the row |
+| items | `ITEM` rows in file order: the first with `ItemInfo.Class` 5 (`weapon`) is equipped (box 8, slot `ItemInfo.Equip`, 10 or 12), the others go to box 9 with slots 0, 1, 2, ... ; `Lot` from the row; each is a row of `item_instances` with its item key and the default attribute of its class |
 | skills, shortcuts | `SKILL` and `SHORTCUT` rows of the class (the last row of a slot wins) |
 | `kq_date` | the creation time; no Kingdom Quest map, position 0 |
 
-Not stored: quests (no row in the 2016 data), item keys and attributes, the character options and key map.
+Not stored: quests (no row in the 2016 data), the character options and key map.
 
 ## AVATAR of 0x1406
 
@@ -85,6 +85,6 @@ Built like the list record ([`character-list.md`](character-list.md)) with two d
 
 ## Differences from the original
 
-- The character server and the original's game log server are not involved; the checks of both run in one process. `create_character/1` writes the game log row `character_created` in its transaction ([`persistence.md`](../persistence.md), "Game log").
+- The character server and the original's game log server are not involved; the checks of both run in one process. `create_character/1` writes the game log row `character_created` and one row `item_created` per starting item in its transaction ([`persistence.md`](../persistence.md), "Game log").
 - The highest level for class 26 is read from the database, not from a copy of the avatar list of the session.
 - `0x1402`, `0x1403`, `0x1405` and `0x140D` (server links) are not sent.

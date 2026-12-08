@@ -49,7 +49,7 @@ The same record is sent in `0x1406` after a creation, with two differences: see 
 | `need_change_id`, `change_id_init`, `change_id_row_no` | 0, `0x64`, 0 |
 | `tutorial_state`, `tutorial_step` | `tutorial_state`, `tutorial_step` |
 
-Equipment slot (`items.slot`, storage 8) to index in `equip`:
+Equipment slot (`item_instances.slot`, box 8) to index in `equip`:
 
 | Index | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|

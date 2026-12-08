@@ -5,7 +5,7 @@ defmodule Persistence.GameLogTest do
 
   import Ecto.Query
 
-  alias Persistence.Item
+  alias Persistence.ItemInstance
   alias Persistence.Shortcut
   alias Persistence.Skill
 
@@ -64,7 +64,7 @@ defmodule Persistence.GameLogTest do
         hair_color: 2,
         face: 3,
         tutorial_state: 0,
-        items: [%{storage: 9, slot: 0, item_id: 46_003, lot: 7}, %{storage: 8, slot: 12, item_id: 62_923, lot: 1}],
+        items: [%{box: 9, slot: 0, item_id: 46_003, lot: 7}, %{box: 8, slot: 12, item_id: 62_923, lot: 1}],
         skills: [29_200, 29_201],
         shortcuts: [%{slot: 1, code: 2, value: 3}]
       },
@@ -85,16 +85,37 @@ defmodule Persistence.GameLogTest do
   end
 
   describe "writes its row" do
-    test "create_character/1 writes character_created; a refused create writes none", %{id: id} do
+    test "create_character/1 writes character_created and item_created per item; a refused create writes none",
+         %{id: id} do
       assert {:ok, c} = Persistence.create_character(attrs(id))
+      key = fn item_id -> repo().one!(from(i in ItemInstance, where: i.item_id == ^item_id, select: i.id)) end
 
       assert take(rows()) == [
-               row(%{type: "character_created", account_id: id, character_id: c.id, details: %{"slot" => 2}})
+               row(%{type: "character_created", account_id: id, character_id: c.id, details: %{"slot" => 2}}),
+               row(%{
+                 type: "item_created",
+                 account_id: id,
+                 character_id: c.id,
+                 item_key: key.(46_003),
+                 item_id: 46_003,
+                 count: 7,
+                 details: %{"box" => 9, "slot" => 0}
+               }),
+               row(%{
+                 type: "item_created",
+                 account_id: id,
+                 character_id: c.id,
+                 item_key: key.(62_923),
+                 item_id: 62_923,
+                 count: 1,
+                 details: %{"box" => 8, "slot" => 12}
+               })
              ]
 
+      assert key.(46_003) < key.(62_923)
       assert {:error, :slot_in_use} = Persistence.create_character(attrs(id, %{name: "Other"}))
       assert {:error, :name_taken} = Persistence.create_character(attrs(id, %{slot: 3}))
-      assert length(rows()) == 1
+      assert length(rows()) == 3
     end
 
     test "delete_character/3 writes character_deleted; :not_found writes none", %{id: id} do
@@ -161,7 +182,7 @@ defmodule Persistence.GameLogTest do
       log = TestLog.capture(fn -> assert {:error, :database} = Persistence.create_character(attrs(id)) end)
       assert_failed(log, "create_character")
       assert Persistence.list_characters(0, id) == {:ok, []}
-      assert {count(Item), count(Skill), count(Shortcut)} == {0, 0, 0}
+      assert {count(ItemInstance), count(Skill), count(Shortcut)} == {0, 0, 0}
     end
 
     test "delete_character/3", %{id: id} do

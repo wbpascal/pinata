@@ -37,6 +37,40 @@ Rules: a `char[n]` is cut at its first NUL on decode and zero-padded on encode (
 3. `mix pinata.packets_doc`; `mix check` fails while `packets.md` is stale.
 4. A round-trip test with a captured payload.
 
+## Item attributes
+
+`Proto.Packets.ItemAttr` holds the attribute of an item instance: the bytes behind the item ID of an item record (`0x1047`, `0x3C08`) and of the `{itemid, attr}` of the client packets. It is not a packet (no opcode, no line in `Proto.Packets`, not in `packets.md`); its binary patterns are written by hand. The wire layout depends only on the `ItemInfo` class. `default/1` is the attribute of a fresh instance of a class, `decode/2` takes exactly one attribute (any other size, an invalid end time or a `bound` other than 0 or 1 is `:error`), `encode/1` writes it, `item/2` is `<<item_id::little-16, encode(attr)::binary>>`, `to_stored/1` and `from_stored/2` convert to and from the stored form. All integers are little-endian; defaults in brackets where not 0, false, empty.
+
+| Struct | Classes | Wire |
+|---|---|---|
+| `Lot` | `bytelot recallscroll upsource upred upblue feed upgold noeffect enchant` (u8), `wordlot questitem kqstep activeskill` (u16), `dwrdlot` (u32) | `lot` [1] |
+| `Amount` | `amount` | `amount: u32` |
+| `Timed` | `houseskin actionitem` | `end_time` |
+| `Costume` | `cosweapon cosshield` | `charged: u32` (official `CostumCharged`) |
+| `Amulet` | `amulet` | `end_time`, `bound`, `upgrade: u8`, `strengthen: u8`, `upgrade_fail_count: u8`, `upgrade_option: 25 bytes`, `random_option_changed_count: u8`, options |
+| `Weapon` | `weapon` | `upgrade: u8`, `strengthen: u8`, `upgrade_fail_count: u8`, `bound`, `mob_kills: 3 x {monster: u16, kills: u32}` [`{0xFFFF, 0}`], `title_mob_id: u16` [0xFFFF], `user_title: char[21]`, `gem_sockets: 3 x {gem_id: u16, rest_count: u8}` [`{0xFFFF, 0xFF}`], `max_socket_count: u8`, `created_socket_count: u8`, `end_time`, `random_option_changed_count: u8`, options |
+| `Armor` | `armor shield boot` | `upgrade: u8`, `strengthen: u8`, `upgrade_fail_count: u8`, `bound`, `end_time`, `random_option_changed_count: u8`, options |
+| `Armor` | `bracelet` | `end_time`, `bound`, `upgrade: u8`, `strengthen: u8`, `upgrade_fail_count: u8`, `random_option_changed_count: u8`, options |
+| `Furniture` | `furniture` | `flag: u8`, `furniture_id: u16`, `end_time`, `loc_x`, `loc_y`, `loc_z`, `direct` (u32, the raw bits of a float), `endure_end_time: u32`, `endure_grade: u8`, `reward_money: u64` |
+| `Decoration` | `decoration` | `end_time`, `bound` |
+| `BindItem` | `binditem` | count u8, then up to 10 `portals` `{map_id: u16, x: u32, y: u32}` |
+| `ItemChest` | `itemchest` | one byte: low nibble the count, high nibble `flag`; then up to 8 `contents` (u64) |
+| `Riding` | `riding` | `hungry_point: u16`, `end_time`, u16 with `ride_num` (bits 0 to 14) and `during_riding` (bit 15), `bound`, `hp: u32`, `grade: u8`, `rare_fail_count: u16` |
+| `Capsule` | `capsule` | `content: u64`, `usable_time: u32` |
+| `ClosedCard` | `closedcard` | `serial_number: u32`, `card_id: u16`, `star: u8`, `group: u16` |
+| `OpenCard` | `opencard` | `serial_number: u32`, `star: u8` |
+| `Pet` | `pup` | `pet_reg_num: u32`, `pet_id: u32`, `name: char[17]`, `summoning: u8` |
+| `None` | `skillscroll wtlicence gbcoin` (1 byte), `kq money` (none) | no fields |
+
+- **End time** (`ShineDateTime`, u32): bits 0 to 7 the year minus 2000, 8 to 12 the month, 13 to 18 the day, 19 to 24 the hour, 25 to 31 the minute. `0` is `:not_started`, `0x76BBECFF` is `:never`, anything else a `NaiveDateTime` in server-local wall-clock time; `expires_at` in the database is UTC and the wire shows `Clock.local_time/1` of it.
+- **`bound`** is a u32 0 or 1 (official `IsPutOnBelonged`).
+- **Options** (official `ItemOptionStorage`): one byte `count <<< 1 ||| option_flag`, then per option `{type: u8, value: u16}`, at most 8.
+- **D07-B14**: the original never writes the 1-byte attribute of `skillscroll`, `wtlicence` and `gbcoin`; we write 0 and ignore it on decode.
+- **Stale bytes**: the original leaves stale bytes behind the NUL of the weapon's `user_title`; we write zeros (`Replay.Items.without_stale/2` zeroes them in the captured bytes before a comparison).
+- **Lot width**: the lot of a `Lot` is as wide as its class's field: 255 for the u8 classes, 65,535 for u16, 4,294,967,295 for u32 (`max_wire_lot/1`). `MaxLot` of `ItemInfo` is the game's limit for one item and lies below this width. `encode/1` and `item/2` return `{:ok, bytes}`; a value of a single-number field (`lot`, `upgrade`, `amount`, …, the `uint` fields of the layout) too big for its field is `{:error, :out_of_range}` and is never cut to fit. The option and portal tuples, the chest flag, `ride_num` and the year of an end time are not checked.
+
+The stored form (`to_stored/1`) is `lot` (the lot of a `Lot`, at least 1; 1 for every other struct), `upgrade` (0 without the field), `end_time` (a date-time end time, else nil) and `attributes`: one entry per other field that differs from the class's default, keyed by the field name, with JSON values (integers, booleans, lower-case hex for `user_title`, `name` and `upgrade_option`, a list of lists for a list of tuples), plus `"end_time": "never"` for `:never`. `from_stored/2` starts from the default, sets the columns where the struct has the field and applies every attribute; an unknown key or a value of the wrong shape is `:error`. `test/proto/item_attr_test.exs` decodes and encodes all 793 item records of the Transcripts byte-exactly and checks their sizes against `Replay.Items.attr_size/2`.
+
 ## Results of `Proto.decode/1`
 
 `{:ok, struct}`, `{:error, :unknown_opcode}`, or `{:error, :bad_size}` (payload of the wrong size, or fewer than 2 bytes).

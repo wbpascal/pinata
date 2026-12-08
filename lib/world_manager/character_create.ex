@@ -134,13 +134,13 @@ defmodule WorldManager.CharacterCreate do
       case GameData.item(row.item_id) do
         {:ok, {%{class: :weapon, equip: equip}, _server}} when not equipped? and equip in [:lefthand, :righthand] ->
           slot = GameData.ItemInfo.equip_slot(equip)
-          {:cont, {:ok, [%{storage: 8, slot: slot, item_id: row.item_id, lot: row.lot} | acc], next, true}}
+          {:cont, {:ok, [%{box: 8, slot: slot, item_id: row.item_id, lot: row.lot} | acc], next, true}}
 
         {:ok, {%{class: :weapon}, _server}} when not equipped? ->
           {:halt, {:error, :failed}}
 
         {:ok, _item} ->
-          {:cont, {:ok, [%{storage: 9, slot: next, item_id: row.item_id, lot: row.lot} | acc], next + 1, equipped?}}
+          {:cont, {:ok, [%{box: 9, slot: next, item_id: row.item_id, lot: row.lot} | acc], next + 1, equipped?}}
 
         :error ->
           {:halt, {:error, :failed}}

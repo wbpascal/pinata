@@ -12,7 +12,8 @@ The `Persistence` boundary is the only code that names a repo, a schema or a que
 | `Persistence.Repo.Postgres`, `Persistence.Repo.SQLite` | the two Ecto repos |
 | `Persistence.Migrations` | private: start-up migration step |
 | `Persistence.Account` | private: schema and name rules |
-| `Persistence.Character`, `Persistence.Item`, `Persistence.Skill`, `Persistence.Shortcut` | private: schemas of `characters`, `items`, `character_skills` and `character_shortcuts` |
+| `Persistence.Character`, `Persistence.ItemInstance`, `Persistence.Skill`, `Persistence.Shortcut` | private: schemas of `characters`, `item_instances`, `character_skills` and `character_shortcuts` |
+| `Persistence.ItemOperation` | private: `run/4`, the one helper that runs the statements of an item operation ("Item operations" below) |
 | `Persistence.GameLog` | private: schema of `game_log`, the writer `write/4` and the switch `game_log.enabled` |
 | `Persistence.Password` | private: PBKDF2 hashing |
 | `Persistence.Release` | operator commands without Mix; the `mix pinata.*` tasks only call it |
@@ -79,18 +80,42 @@ Unique indexes: `(world_id, account_id, slot)` and `(world_id, name_key)`. `play
 
 Checks work on both adapters through one list per table in the migration: SQLite takes a check only as the `check:` option of a column, PostgreSQL ignores that option and gets a `create constraint` per check when the adapter is PostgreSQL (SQLite cannot add constraints later).
 
-## The items table
+## The item_instances table
+
+One row per stored item instance ([ADR 0015](../adr/0015-items-are-written-per-operation-database-first.md)): the inventory (box 9), the equipment (box 8, `slot` the `ItemEquipEnum` number), the mini house (box 12) and the account storage (box 6). An item on the ground or in a buy-back list has no row.
 
 | Column | Type | Check |
 |---|---|---|
-| `character_id` | references `characters`, delete cascade | |
-| `storage` | integer | 0 to 255; 8 is the equipment |
-| `slot` | integer | 0 to 255; the `ItemEquipEnum` number for storage 8 |
+| `id` | bigint, primary key | the item key: issued by the database, never reused |
+| `world_id` | integer | 0 to 255 |
+| `account_id` | references `accounts`, delete cascade | |
+| `character_id` | references `characters`, delete cascade, nullable | null exactly when `box` is 6 |
+| `box` | integer | 0 to 63 (the 6 bits of the wire location) |
+| `slot` | integer | -1 to 1023 (10 bits on the wire; -1 is the parking slot of an exchange) |
 | `item_id` | integer | 0 to 65535 |
-| `upgrade` | integer, default 0 | 0 to 255 |
 | `lot` | integer, default 1 | at least 1 |
+| `upgrade` | integer, default 0 | 0 to 255 |
+| `expires_at` | `utc_datetime`, nullable | |
+| `attributes` | `:map`, default `{}` | |
 
-Unique index `(character_id, storage, slot)`. Storage 9 is the inventory; only character creation writes it so far.
+Unique indexes with Ecto's default names: `(character_id, box, slot)` and `(world_id, account_id, slot)` where `character_id IS NULL` (the account storage of a world). The key is never issued twice: SQLite gets `INTEGER PRIMARY KEY AUTOINCREMENT` for the `:bigserial` key, so the key of a deleted highest row is not issued again; a PostgreSQL sequence never reuses a value. An instance inserted again under its old key (pick-up, buy-back) keeps it.
+
+`attributes` holds the fields of the item's attribute that differ from the default of its class, with JSON values; `lot`, `upgrade` and the end time are columns ([`protocol.md`](protocol.md), "Item attributes"). `Persistence` stores the map as it gets it and does not read it. `expires_at` is UTC in whole seconds: the item operations cut a time from `Clock` to the second before they write it, because the wire carries no fraction of a second; the wire shows `Clock.local_time/1` of it. An end time that never comes is the attribute `"end_time": "never"` with `expires_at` null; an end time not started is null without that attribute.
+
+The migration `20261208000000_create_item_instances` (version 0.3.0) creates the table, copies every row of the old table `items` (`character_id`, `storage` as `box`, `slot`, `item_id`, `lot`, `upgrade`, with the world and account of the character; in the order of character, box and slot, so each row gets its key) and drops `items`. It has `up/0` only: the copy cannot be reversed.
+
+## Item operations
+
+`Persistence.ItemOperation.run(repo, now, statements, log)` runs the statements of one item operation inside the caller's `repo.transact` ([ADR 0015](../adr/0015-items-are-written-per-operation-database-first.md), [ADR 0004](../adr/0004-one-database-guarded-updates-no-row-locks.md)); every item operation of `Persistence` goes through it and writes its own game log type. Statement kinds:
+
+| Statement | What |
+|---|---|
+| `{:cen, %{world_id, character_id, expected, new}}` | `update_all` of `money` where the character's id, world and the expected balance match |
+| `{:create, new}` | a check that the cell is free (and the key unused when `new` has a `:key`), then one `insert_all` returning the key |
+| `{:delete, expected}` | `delete_all` guarded by key, world, account, character (null for the account storage), box, slot and lot |
+| `{:change, expected, changes}` | with a change of character, box or slot a check that the target cell is free, then `update_all` with the guard of `:delete` |
+
+Order rule: every `:cen` stands before every instance statement, in strictly ascending `character_id`; the keys of the instance statements ascend in the order of their first appearance, and a key may appear again later (an exchange parks the lower key at slot -1, moves the higher one, then moves the lower one). Statements run in the given order. A broken rule, or a call outside a transaction, raises `ArgumentError`. An affected-row count other than 1 or an occupied cell stops the run with `{:error, :mismatch}`, which the caller returns from its transaction, so it rolls back. A unique violation that passes the checks (a race on PostgreSQL) raises and becomes `{:error, :database}` with a logged line. After the last statement `log` gets the created keys in statement order and returns the game log rows, written through `Persistence.GameLog.write/4` in the same transaction. No `lock:`, no fragment, no upsert.
 
 ## The character_skills and character_shortcuts tables
 
@@ -106,11 +131,11 @@ Unique index `(character_id, storage, slot)`. Storage 9 is the inventory; only c
 
 The switch: `Persistence.Supervisor.start_link/1` calls `Persistence.GameLog.configure/1` with `game_log.enabled` at every start (application environment `:game_log_enabled`); `write/4` then writes nothing. Without a start (release commands) the log is on.
 
-The event types are a closed set in `Persistence.GameLog` (`@types`), stored as text: `character_created` (`create_character/1`), `character_deleted` (`delete_character/3`), `world_entered` (`load_character/3`), `world_left` (`save_character/4` with `{:leave, minutes}`). A new type is added to `@types` and to the type `type()` by the issue that logs it, with its row in `operation.md`. Rule: one test per operation asserts its whole row (`test/persistence/game_log_test.exs`), one that the operation writes none with the log off, and one that a failing insert rolls the action back.
+The event types are a closed set in `Persistence.GameLog` (`@types`), stored as text: `character_created` (`create_character/1`), `character_deleted` (`delete_character/3`), `world_entered` (`load_character/3`), `world_left` (`save_character/4` with `{:leave, minutes}`), `item_created` (`create_character/1`, one per starting item). A new type is added to `@types` and to the type `type()` by the issue that logs it, with its row in `operation.md`. Rule: one test per operation asserts its whole row (`test/persistence/game_log_test.exs`), one that the operation writes none with the log off, and one that a failing insert rolls the action back.
 
 ## Create
 
-`create_character/1` is one transaction of guarded statements: a check that the slot is free (`{:error, :slot_in_use}`), the insert of the character (a unique-index violation on the name is `{:error, :name_taken}`, on the slot `{:error, :slot_in_use}`, so the slot is reported before the name), then one `insert_all` for the items, the skills and the shortcuts, each matched against its row count. Any other failure is `{:error, :database}` with a logged line. A refusal leaves the transaction, so on PostgreSQL the next statement of the connection works (D02-B2 fixed). The name key is `Persistence.Character.name_key/1`; the same name is allowed in another world. `kq_date` is the creation time. Last in the transaction, the game log row `character_created` (`details` `{"slot": n}`), with `kq_date` as its `logged_at`.
+`create_character/1` is one transaction of guarded statements: a check that the slot is free (`{:error, :slot_in_use}`), the insert of the character (a unique-index violation on the name is `{:error, :name_taken}`, on the slot `{:error, :slot_in_use}`, so the slot is reported before the name), then one `insert_all` for the skills and one for the shortcuts, each matched against its row count, then the starting items through `Persistence.ItemOperation` (one `:create` per item, `upgrade` 0, no end time, no attributes). Two starting items in one cell (possible only with bad game data) are `{:error, :database}` with the line `Persistence: the database failed in create_character: a starting item cell is occupied`. Any other failure is `{:error, :database}` with a logged line. A refusal leaves the transaction, so on PostgreSQL the next statement of the connection works (D02-B2 fixed). The name key is `Persistence.Character.name_key/1`; the same name is allowed in another world. `kq_date` is the creation time. Last in the transaction, the game log row `character_created` (`details` `{"slot": n}`) and one row `item_created` per starting item (`item_key`, `item_id`, `count` the lot, `details` `{"box": b, "slot": s}`), all with `kq_date` as their `logged_at`.
 
 ## Rename
 
@@ -122,9 +147,9 @@ The event types are a closed set in `Persistence.GameLog` (`@types`), stored as 
 
 ## Map entry
 
-`load_character/3` (the Zone at the entry into the world, once per entry; a map change does not call it) is one transaction with two reads: the character by `(world_id, account_id, id)` and its items with storage 8 ordered by slot, then the game log row `world_entered` (`map` the stored map), so it is a write transaction. It returns the stored values the map-entry burst sends (level, experience, position, HP, SP, money, stones, look, admin level) with the equipment; no row is `{:error, :not_found}` and writes no game log row, a failure `{:error, :database}`.
+`load_character/3` (the Zone at the entry into the world, once per entry; a map change does not call it) is one transaction with two reads: the character by `(world_id, account_id, id)` and its item instances in box 8 ordered by slot, then the game log row `world_entered` (`map` the stored map), so it is a write transaction. It returns the stored values the map-entry burst sends (level, experience, position, HP, SP, money, stones, look, admin level) with the equipment; no row is `{:error, :not_found}` and writes no game log row, a failure `{:error, :database}`.
 
-`list_characters/2`, `load_character/3` and `create_character/1` return the equipment as one type, `Persistence.Equipment`: the equipped items (storage 8) keyed by slot. Its reads are `item_id/2` (`0xFFFF` for an empty slot), `upgrade/2` (the low four bits, 0 for an empty slot) and `worn/1` (the worn items in slot order); `look_slots/0` is the order of the 20 slots of the equipment look, shared by `0x0C14` (`WorldManager.Avatar`) and `0x1C06` (`Zone.Sight`).
+`list_characters/2`, `load_character/3` and `create_character/1` return the equipment as one type, `Persistence.Equipment`: the equipped items (box 8) keyed by slot. Its reads are `item_id/2` (`0xFFFF` for an empty slot), `upgrade/2` (the low four bits, 0 for an empty slot) and `worn/1` (the worn items in slot order); `look_slots/0` is the order of the 20 slots of the equipment look, shared by `0x0C14` (`WorldManager.Avatar`) and `0x1C06` (`Zone.Sight`).
 
 ## Save
 
@@ -136,7 +161,7 @@ The event types are a closed set in `Persistence.GameLog` (`@types`), stored as 
 
 ## Delete
 
-`delete_character/3` is one transaction: it reads the id of the character by `(world_id, account_id, slot)` (no row is `{:error, :not_found}`), deletes it with one guarded `delete_all` by id (one affected row goes on, none is `{:error, :not_found}`) and writes the game log row `character_deleted` (`details` `{"slot": n}`), then `:ok`. The foreign keys of `items`, `character_skills` and `character_shortcuts` cascade, so the character is deleted with everything it owns (D02-B4 fixed: one transaction). `{:error, :guild_master}` is reserved for the guild milestone; nothing returns it yet. Any other failure is `{:error, :database}` with a logged line. Flow: [`flows/character-delete.md`](flows/character-delete.md).
+`delete_character/3` is one transaction: it reads the id of the character by `(world_id, account_id, slot)` (no row is `{:error, :not_found}`), deletes it with one guarded `delete_all` by id (one affected row goes on, none is `{:error, :not_found}`) and writes the game log row `character_deleted` (`details` `{"slot": n}`), then `:ok`. The foreign keys of `item_instances`, `character_skills` and `character_shortcuts` cascade, so the character is deleted with everything it owns (the account storage rows of the account have no character and stay) (D02-B4 fixed: one transaction). `{:error, :guild_master}` is reserved for the guild milestone; nothing returns it yet. Any other failure is `{:error, :database}` with a logged line. Flow: [`flows/character-delete.md`](flows/character-delete.md).
 
 ### Not carried over from the original (D02 section 3.1 to 3.2)
 
@@ -144,7 +169,7 @@ The event types are a closed set in `Persistence.GameLog` (`@types`), stored as 
 - [ ] `nKQHandle`: no Kingdom Quest instance exists; the wire value is constant.
 - [ ] `nKQD`, `tCharacterChangeID`: no rename rights.
 - [ ] The account-wide tutorial skip of `usp_Tutorial_getIsSkip`.
-- [ ] Quests of the defaults (the 2016 data has none; the table comes with the quest milestone), item keys and item attributes (milestone 3), `tCharacterOptions` and the key map.
+- [ ] Quests of the defaults (the 2016 data has none; the table comes with the quest milestone), `tCharacterOptions` and the key map. Item keys and item attributes are stored since 0.3.0 (`item_instances`); a starting item has the default attribute of its class.
 - [ ] `nAdminLevel`, `nCreateWorld`.
 
 ## Passwords
@@ -182,4 +207,4 @@ Differences from the original:
 
 ## Adding an operation or a migration
 
-An operation is a function in `Persistence` with a `@spec` and one `repo.transact` of guarded statements; follow the portability rules in [`AGENTS.md`](../../AGENTS.md). An operation that changes stored state writes its game log row last in that transaction ("Game log" above, [ADR 0014](../adr/0014-the-game-log-is-a-table-written-in-the-transaction-of-the-action.md)). A migration is a new file in `priv/repo/migrations/` with a `change/0`; PostgreSQL nodes refuse to start until `Persistence.Release.migrate()` ran it.
+An operation is a function in `Persistence` with a `@spec` and one `repo.transact` of guarded statements; follow the portability rules in [`AGENTS.md`](../../AGENTS.md). An operation that changes stored state writes its game log row last in that transaction ("Game log" above, [ADR 0014](../adr/0014-the-game-log-is-a-table-written-in-the-transaction-of-the-action.md)). A migration is a new file in `priv/repo/migrations/` with a `change/0`, or `up/0` (and a `down/0` that raises) when it copies data; PostgreSQL nodes refuse to start until `Persistence.Release.migrate()` ran it.

@@ -1,6 +1,6 @@
 defmodule Persistence.Equipment do
   @moduledoc """
-  The equipment of a character: its equipped items (storage 8) keyed by slot (`ItemEquipEnum` number), as
+  The equipment of a character: its equipped items (box 8) keyed by slot (`ItemEquipEnum` number), as
   `Persistence` hands them to WorldManager and Zone (`list_characters/2`, `load_character/3`,
   `create_character/1`).
 

@@ -11,7 +11,8 @@ defmodule Persistence do
   alias Persistence.Character
   alias Persistence.Equipment
   alias Persistence.GameLog
-  alias Persistence.Item
+  alias Persistence.ItemInstance
+  alias Persistence.ItemOperation
   alias Persistence.Password
   alias Persistence.Repo
   alias Persistence.Shortcut
@@ -63,7 +64,7 @@ defmodule Persistence do
           face: non_neg_integer(),
           tutorial_state: 0..3,
           items: [
-            %{storage: non_neg_integer(), slot: non_neg_integer(), item_id: non_neg_integer(), lot: pos_integer()}
+            %{box: non_neg_integer(), slot: non_neg_integer(), item_id: non_neg_integer(), lot: pos_integer()}
           ],
           skills: [non_neg_integer()],
           shortcuts: [%{slot: non_neg_integer(), code: non_neg_integer(), value: non_neg_integer()}]
@@ -126,10 +127,10 @@ defmodule Persistence do
         repo.all(from(c in Character, where: c.world_id == ^world_id and c.account_id == ^user_no, order_by: c.slot))
 
       items =
-        from(i in Item,
+        from(i in ItemInstance,
           join: c in Character,
           on: i.character_id == c.id,
-          where: c.world_id == ^world_id and c.account_id == ^user_no and i.storage == @equipped,
+          where: c.world_id == ^world_id and c.account_id == ^user_no and i.box == @equipped,
           order_by: [i.character_id, i.slot]
         )
         |> repo.all()
@@ -165,7 +166,7 @@ defmodule Persistence do
 
   defp loaded(repo, character, now) do
     equipment =
-      from(i in Item, where: i.character_id == ^character.id and i.storage == @equipped, order_by: i.slot)
+      from(i in ItemInstance, where: i.character_id == ^character.id and i.box == @equipped, order_by: i.slot)
       |> repo.all()
       |> Equipment.new()
 
@@ -177,7 +178,9 @@ defmodule Persistence do
 
   @doc """
   Creates a character with its starting items, skills and shortcuts in one transaction, with the game log row
-  `character_created`.
+  `character_created` and one row `item_created` per starting item. The items are written as item instances
+  (`Persistence.ItemOperation`, ADR 0015); two starting items in one cell (only possible with bad game data) are
+  `{:error, :database}` with an `error` line.
   """
   @spec create_character(new_character()) :: {:ok, character()} | {:error, :slot_in_use | :name_taken | :database}
   def create_character(attrs) do
@@ -234,23 +237,59 @@ defmodule Persistence do
     id = character.id
 
     rows = [
-      {Item, Enum.map(related.items, &Map.put(&1, :character_id, id))},
       {Skill, Enum.map(related.skills, &%{character_id: id, skill_id: &1})},
       {Shortcut, Enum.map(related.shortcuts, &Map.put(&1, :character_id, id))}
     ]
 
     if Enum.all?(rows, fn {schema, list} -> inserted?(repo, schema, list) end) do
-      equipment =
-        Equipment.new(
-          for %{storage: @equipped} = i <- related.items, do: %{slot: i.slot, item_id: i.item_id, upgrade: 0}
-        )
-
-      created = %{account_id: character.account_id, character_id: id, details: %{"slot" => character.slot}}
-
-      with :ok <- GameLog.write(repo, :character_created, character.kq_date, created),
-           do: {:ok, character |> Map.take(@character_keys) |> Map.put(:equipment, equipment)}
+      insert_items(repo, character, related.items)
     else
       {:error, :database}
+    end
+  end
+
+  # The starting items through the item helper, with character_created and one item_created row per item.
+  defp insert_items(repo, character, items) do
+    owner = %{world_id: character.world_id, account_id: character.account_id, character_id: character.id}
+
+    creates =
+      for i <- items do
+        new = %{box: i.box, slot: i.slot, item_id: i.item_id, lot: i.lot, upgrade: 0, expires_at: nil, attributes: %{}}
+        {:create, Map.merge(owner, new)}
+      end
+
+    log = fn keys ->
+      created = %{account_id: character.account_id, character_id: character.id, details: %{"slot" => character.slot}}
+
+      [
+        {:character_created, created}
+        | for {i, key} <- Enum.zip(items, keys) do
+            {:item_created,
+             %{
+               account_id: character.account_id,
+               character_id: character.id,
+               item_key: key,
+               item_id: i.item_id,
+               count: i.lot,
+               details: %{"box" => i.box, "slot" => i.slot}
+             }}
+          end
+      ]
+    end
+
+    case ItemOperation.run(repo, character.kq_date, creates, log) do
+      {:ok, _keys} ->
+        equipment =
+          Equipment.new(for %{box: @equipped} = i <- items, do: %{slot: i.slot, item_id: i.item_id, upgrade: 0})
+
+        {:ok, character |> Map.take(@character_keys) |> Map.put(:equipment, equipment)}
+
+      {:error, :mismatch} ->
+        Logger.error("Persistence: the database failed in create_character: a starting item cell is occupied")
+        {:error, :database}
+
+      {:error, :database} ->
+        {:error, :database}
     end
   end
 

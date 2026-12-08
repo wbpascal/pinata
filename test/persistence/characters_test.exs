@@ -22,9 +22,14 @@ defmodule Persistence.CharactersTest do
     Factory.item(a.id, 12, 5, 2)
     Factory.item(a.id, 3, 4)
 
-    Persistence.Repo.active().query!(
-      "INSERT INTO items (character_id, storage, slot, item_id, upgrade) VALUES (#{a.id}, 1, 5, 9, 0)"
-    )
+    Persistence.Repo.active().insert!(%Persistence.ItemInstance{
+      world_id: 0,
+      account_id: id,
+      character_id: a.id,
+      box: 1,
+      slot: 5,
+      item_id: 9
+    })
 
     Factory.item(b.id, 1, 7)
 
@@ -81,10 +86,26 @@ defmodule Persistence.CharactersTest do
       c = Factory.character(id)
       assert catch_error(Factory.item(c.id, 1, 65_536))
     end
+
+    test "an item instance outside its box, slot or owner rule is refused", %{id: id} do
+      c = Factory.character(id)
+      row = %{world_id: 0, account_id: id, character_id: c.id, box: 9, slot: 0, item_id: 1}
+
+      bad = [
+        %{row | character_id: nil},
+        %{row | box: 6},
+        %{row | box: 64},
+        %{row | slot: 1024}
+      ]
+
+      for attrs <- bad do
+        assert catch_error(Persistence.Repo.active().insert!(struct!(Persistence.ItemInstance, attrs))), inspect(attrs)
+      end
+    end
   end
 
   describe "create_character/1" do
-    alias Persistence.Item
+    alias Persistence.ItemInstance
     alias Persistence.Shortcut
     alias Persistence.Skill
 
@@ -112,7 +133,7 @@ defmodule Persistence.CharactersTest do
           hair_color: 2,
           face: 3,
           tutorial_state: 0,
-          items: [%{storage: 9, slot: 0, item_id: 46_003, lot: 7}, %{storage: 8, slot: 12, item_id: 62_923, lot: 1}],
+          items: [%{box: 9, slot: 0, item_id: 46_003, lot: 7}, %{box: 8, slot: 12, item_id: 62_923, lot: 1}],
           skills: [29_200, 29_201],
           shortcuts: [%{slot: 1, code: 2, value: 3}]
         },
@@ -131,14 +152,14 @@ defmodule Persistence.CharactersTest do
       assert {:ok, [^c]} = Persistence.list_characters(0, id)
       assert Persistence.Equipment.worn(c.equipment) == [%{slot: 12, item_id: 62_923, upgrade: 0}]
       assert c.kq_date == ~U[2026-11-15 09:06:40Z]
-      assert {count(Item), count(Skill), count(Shortcut)} == {2, 2, 1}
+      assert {count(ItemInstance), count(Skill), count(Shortcut)} == {2, 2, 1}
 
       repo = Persistence.Repo.active()
 
       assert repo.one(from(c in Persistence.Character, select: {c.exp, c.login_x, c.money})) ==
                {123_456_789_012, 6888, 5_000_000_000}
 
-      assert repo.one(from(i in Item, where: i.storage == 9, select: i.lot)) == 7
+      assert repo.one(from(i in ItemInstance, where: i.box == 9, select: i.lot)) == 7
     end
 
     test "slot in use wins over name taken, a name is unique per world", %{id: id} do
@@ -153,10 +174,10 @@ defmodule Persistence.CharactersTest do
 
     test "after :name_taken the repo is not in a transaction and nothing was written (D02-B2)", %{id: id} do
       assert {:ok, _} = Persistence.create_character(attrs(id))
-      before = {count(Item), count(Skill), count(Shortcut)}
+      before = {count(ItemInstance), count(Skill), count(Shortcut)}
       assert {:error, :name_taken} = Persistence.create_character(attrs(id, %{slot: 1}))
       refute Persistence.Repo.active().in_transaction?()
-      assert {count(Item), count(Skill), count(Shortcut)} == before
+      assert {count(ItemInstance), count(Skill), count(Shortcut)} == before
       assert {:ok, _} = Persistence.create_character(attrs(id, %{slot: 1, name: "Free"}))
     end
 
@@ -164,6 +185,24 @@ defmodule Persistence.CharactersTest do
       Persistence.Repo.active().query!("ALTER TABLE characters RENAME TO characters_off")
       on_exit(fn -> Persistence.Repo.active().query!("ALTER TABLE characters_off RENAME TO characters") end)
       assert {:error, :database} = Persistence.create_character(attrs(id))
+    end
+
+    test "two starting items in one cell are a database error with its line", %{id: id} do
+      items = [%{box: 9, slot: 0, item_id: 1, lot: 1}, %{box: 9, slot: 0, item_id: 2, lot: 1}]
+
+      log =
+        TestLog.capture(fn ->
+          assert {:error, :database} = Persistence.create_character(attrs(id, %{items: items}))
+        end)
+
+      assert [_] =
+               Regex.scan(
+                 ~r/\[error\] Persistence: the database failed in create_character: a starting item cell is occupied/,
+                 log
+               )
+
+      assert {:ok, []} = Persistence.list_characters(0, id)
+      assert {count(ItemInstance), count(Skill), count(Shortcut)} == {0, 0, 0}
     end
 
     test "a name that is not UTF-8 is created and listed unchanged", %{id: id} do
@@ -174,18 +213,18 @@ defmodule Persistence.CharactersTest do
   end
 
   describe "delete_character/3" do
-    alias Persistence.Item
+    alias Persistence.ItemInstance
     alias Persistence.Shortcut
     alias Persistence.Skill
 
     test "deletes the character with everything it owns", %{id: id} do
       {:ok, _} = Persistence.create_character(attrs(id))
       {:ok, _} = Persistence.create_character(attrs(id, %{slot: 1, name: "Keep"}))
-      assert {count(Item), count(Skill), count(Shortcut)} == {4, 4, 2}
+      assert {count(ItemInstance), count(Skill), count(Shortcut)} == {4, 4, 2}
 
       assert :ok = Persistence.delete_character(0, id, 0)
       assert {:ok, [%{name: "Keep"}]} = Persistence.list_characters(0, id)
-      assert {count(Item), count(Skill), count(Shortcut)} == {2, 2, 1}
+      assert {count(ItemInstance), count(Skill), count(Shortcut)} == {2, 2, 1}
       refute Persistence.Repo.active().in_transaction?()
     end
 
