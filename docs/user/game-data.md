@@ -99,8 +99,8 @@ A character that skips the tutorial gets these items afterwards; characters that
    - `Vanish`: how long, in milliseconds after the drop, the item lies on the ground before it vanishes. `0` makes it
      vanish at the next tick of the map (every 100 ms while players are on it).
 
-   A negative value counts as `0`. The times run only while players are on the map: an item that is due while the
-   map is empty vanishes when the next player enters.
+   A negative value counts as `0`. The times count from the drop even while the map is empty, but the map checks them
+   only while players are on it: an item that is due while the map is empty vanishes when the next player enters.
 2. No client file changes: `ItemInfoServer.shn` is a server table, not one of the 49 checked tables.
 3. Start every node again.
 
