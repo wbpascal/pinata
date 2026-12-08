@@ -16,6 +16,8 @@ conn = spawn(fn -> Process.sleep(:infinity) end)
     run_speed: 0,
     map_type: 0,
     equipment: Persistence.Equipment.new([]),
+    max_hp: 0,
+    max_sp: 0,
     address: {127, 0, 0, 1},
     conn: conn
   })

@@ -13,8 +13,6 @@ defmodule Zone.PlayerTest do
       login_y: 0,
       hp: 1,
       sp: 1,
-      hp_stones: 0,
-      sp_stones: 0,
       race: 0,
       class: 1,
       gender: 0,
@@ -34,6 +32,8 @@ defmodule Zone.PlayerTest do
       run_speed: 127,
       map_type: 0,
       equipment: Persistence.Equipment.new([]),
+      max_hp: character.hp,
+      max_sp: character.sp,
       address: "10.0.0.1",
       conn: self(),
       last_good: {500, 600},
@@ -50,6 +50,28 @@ defmodule Zone.PlayerTest do
   end
 
   @fresh_chat Zone.Player.__struct__().chat
+
+  test "new/5: the maxima are the HP and SP of the loaded character, hp_order 1" do
+    character = %{player().character | hp: 633, sp: 738, login_x: 10, login_y: 20}
+
+    entry = %Cluster.Reservation.Entry{
+      kind: :first_entry,
+      world_no: 200,
+      user_no: 1,
+      character_id: 1,
+      name: "P",
+      map: "Rou"
+    }
+
+    assert {:ok, %Zone.Player{max_hp: 633, max_sp: 738, hp_order: 1}} =
+             Zone.Player.new(character, Persistence.Equipment.new([]), entry, "10.0.0.1", self())
+  end
+
+  test "reset/2: the maxima become the current HP and SP, hp_order 1" do
+    before = %{player() | character: %{player().character | hp: 444, sp: 591}, max_hp: 633, max_sp: 738, hp_order: 9}
+    p = Zone.Player.reset(before, {1100, 1200})
+    assert {p.max_hp, p.max_sp, p.hp_order} == {444, 591, 1}
+  end
 
   test "reset/2: the point and a fresh arrival; handle, direction, stance and emote state kept" do
     before = player()

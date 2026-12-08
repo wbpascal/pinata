@@ -67,6 +67,12 @@ defmodule Zone.MapInstance do
   `0x1805` to the players in sight under the old number, to the GM the `0x1C0E` of what it no longer sees and the
   appears of what it sees only now, the GM's appear to the players that see it under the new number). After `:show`
   nothing announces the GM. `relocate/3` and every entry reset both.
+  Soul stones (`docs/technical/flows/soul-stones.md`): `action/3` with `{:soul_stone, kind, heal}` heals the player
+  up to its maxima (`Zone.Player`: `max_hp`, `max_sp`) and stores the new HP or SP and, for HP, the next change
+  counter `hp_order`; the players in sight get `0x500B` / `0x500C` with the user's handle, the user only `0x240E` /
+  `0x240F`, in mailbox mode. The emote state is not touched. The connection has spent the stone before the action
+  (`Zone.SoulStone`).
+
   `free_spot/1` draws a free point of the map for `&linkto` without argument.
   """
 
@@ -84,8 +90,12 @@ defmodule Zone.MapInstance do
   alias Proto.Packets.ActSomeonestopCmd
   alias Proto.Packets.BatAbstateinformNoeffectCmd
   alias Proto.Packets.BatAbstateresetCmd
+  alias Proto.Packets.BatHpchangeCmd
+  alias Proto.Packets.BatSpchangeCmd
   alias Proto.Packets.MapLogoutCmd
   alias Proto.Packets.MiscChatBlockSpamerBlocktimeCmd
+  alias Proto.Packets.SoulstoneHpSomeoneuseCmd
+  alias Proto.Packets.SoulstoneSpSomeoneuseCmd
   alias Zone.Mover
 
   require Logger
@@ -113,6 +123,7 @@ defmodule Zone.MapInstance do
           | :hide
           | :show
           | {:dimension, integer()}
+          | {:soul_stone, :hp | :sp, heal :: non_neg_integer()}
 
   @typedoc """
   Reply mode: the list is every packet for the caller's own connection. The connection sends it when it handles the
@@ -221,8 +232,10 @@ defmodule Zone.MapInstance do
   GM that is not hidden nothing; `{:dimension, n}` sets the new number (also when it is the same) and sends the
   exchange of `Zone.Sight.dimension/3`: `0x1805` to the players in sight under the old number, to the GM the
   `0x1C0E` of the objects it no longer sees and the appears of those it sees only now, the GM's appear to the
-  players that see it under the new number. The mover is stepped to the millisecond first and keeps running. A
-  player in mode 0 is ignored.
+  players that see it under the new number. `{:soul_stone, kind, heal}` (a soul stone the connection has already
+  spent) heals HP or SP by `heal` up to `max_hp` / `max_sp` of the player and sends `0x500B` / `0x500C {handle}` to
+  the players in sight and `0x240E {hp, order}` (the next `hp_order`) / `0x240F {sp}` to the player. The mover is
+  stepped to the millisecond first and keeps running. A player in mode 0 is ignored.
   """
   @spec action(pid(), 8000..9499, action()) :: in_mailbox() | {:error, :not_entered}
   def action(pid, handle, {:emote, id} = action) when id in 0..255, do: call(pid, {:action, handle, action})
@@ -238,6 +251,10 @@ defmodule Zone.MapInstance do
 
   def action(pid, handle, {:dimension, n} = action) when is_integer(n),
     do: call(pid, {:action, handle, action})
+
+  def action(pid, handle, {:soul_stone, kind, heal} = action)
+      when kind in [:hp, :sp] and is_integer(heal) and heal >= 0,
+      do: call(pid, {:action, handle, action})
 
   @doc """
   A random point of the map whose cell is free (`&linkto` without argument); `:error` without block data (no player
@@ -664,6 +681,28 @@ defmodule Zone.MapInstance do
 
   defp act(state, player, {:dimension, n}) do
     {put_player(state, %{player | dimension: n}), Zone.Sight.dimension(view(state), player, n)}
+  end
+
+  # sp_HPStoneUse FUN_00589180, sp_SPStoneUse FUN_00588a40 (Z30 §3); the original sends 0x240E / 0x240F one tick later
+  defp act(state, %Zone.Player{character: c} = player, {:soul_stone, :hp, heal}) do
+    hp = max(c.hp, min(c.hp + heal, player.max_hp))
+    order = Bitwise.band(player.hp_order + 1, 0xFFFF)
+    player = %{player | character: %{c | hp: hp}, hp_order: order}
+    state = put_player(state, player)
+
+    {state,
+     to_sight(state, player, [%SoulstoneHpSomeoneuseCmd{player: player.handle}]) ++
+       [{player, [%BatHpchangeCmd{hp: hp, order: order}]}]}
+  end
+
+  defp act(state, %Zone.Player{character: c} = player, {:soul_stone, :sp, heal}) do
+    sp = max(c.sp, min(c.sp + heal, player.max_sp))
+    player = %{player | character: %{c | sp: sp}}
+    state = put_player(state, player)
+
+    {state,
+     to_sight(state, player, [%SoulstoneSpSomeoneuseCmd{player: player.handle}]) ++
+       [{player, [%BatSpchangeCmd{sp: sp}]}]}
   end
 
   defp with_self(state, player, packet) do

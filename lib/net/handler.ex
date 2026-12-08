@@ -6,7 +6,8 @@ defmodule Net.Handler do
   state and a decoded packet (or message) in, new state and effects out. Heartbeat packets (`0x0804`, `0x0805`)
   never reach them. `perform/1` is the only impure callback: the connection process calls it for a
   `{:perform, request}` effect and hands its return value to `handle_info/2`. A message `{:cluster, term}` or
-  `{:timer, term}` (a timer the handler armed with `Process.send_after/3` in `perform/1`) sent to the connection
+  `{:timer, term}` (a timer the handler armed in `perform/1` with `Process.send_after/3` or
+  `Clock.send_after/3`) sent to the connection
   process also goes to `handle_info/2`. `GenServer.call(connection, {:cluster, request})` goes to
   `handle_call/2`; its reply is sent after the effects ran. A `:DOWN` of a process the handler monitored (in
   `perform/1`) goes to `handle_info/2` as `{:down, pid}`. `{:close, level, reason}` closes the socket after the effects

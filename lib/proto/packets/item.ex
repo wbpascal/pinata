@@ -23,3 +23,10 @@ defmodule Proto.Packets.ItemEquipchangeCmd do
   field :location, :u8
   field :item, :rest
 end
+
+defmodule Proto.Packets.ItemBuyAck do
+  @moduledoc "0x3004 NC_ITEM_BUY_ACK, server to client: the outcome of a purchase, 0x201 bought, 0x206 the write failed (Z05 §2.4, capture-validation §29.5)."
+  use Proto.Packet, opcode: 0x3004
+  # official: ack
+  field :code, :u16
+end

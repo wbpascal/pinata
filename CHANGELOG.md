@@ -13,6 +13,9 @@ A character has an inventory: items can be moved, split, stacked, sorted, worn, 
 - A character that enters the world has its inventory and its equipment: the client shows the stored items with their counts, upgrades and end times. An item instance whose item is missing from the game data stays in the database and is not shown; a `warning` line gives the count at every map login. The character list leaves a worn item of that kind out too, with one `warning` line per worn item (#185).
 - Skipping the tutorial gives the character the weapon of its class (`tables/TutorialCharacterData/DEFAULT_ITEM.csv`), worn at once, as on the original server; the game log gets a row `item_created` (#185).
 - NPC menus: a click on an NPC within 1,000 units shows its dialog, and a merchant opens its shop window with the goods of its shop list (`tables/NPCItemList/<MobName>`); buying and selling follow. A node with the Zone part reads the folder `tables/NPCItemList` at start-up and does not start when it is missing or damaged; a merchant without a shop list (`UrgSwaItemMct` in the original data) and a good that names no item sell nothing and each write a `warning` line at start-up (#196).
+- Soul stones can be bought: a click on a soul stone merchant (Healer Julia) opens its window with heal, limit and price of the character's class and level, and a purchase takes the cen and adds the stones, up to the limit; the game log gets a row `soul_stones_bought` (#199).
+- Soul stones can be used: an HP or SP soul stone heals up to the maximum the client was told at map entry, with the 7 s cooldown of the original (a use in its last 2 s is carried out when it ends); players in sight see the effect; the game log gets a row `soul_stone_used`. The character's stones and its limits are shown from map entry on (#199).
+- A node with the Zone part reads the 27 class level tables `tables/World/Param<Class>Server.csv` at start-up and does not start when one is missing or damaged; a data directory imported for 0.2.0 already holds them (#199).
 
 ### Fixed
 
@@ -22,6 +25,7 @@ A character has an inventory: items can be moved, split, stacked, sorted, worn, 
 
 - GM commands have only the English word of the original's command table: the Korean alias words of `&hide`, `&show`, `&linkto` and `&kickout` are unknown commands and answer "Invalid command : <word>". Version 0.2.0 accepted them (#187).
 - A click on an NPC while a shop window is open is ignored; the original switched to the second NPC without telling the client, and every buy-back was then refused without a message (P02-B31) (#196).
+- A soul stone use that waits for the end of the cooldown is checked again when it is carried out: with full HP or SP, or a dead character, nothing happens and no stone is spent; the original spent the stone (Z30-B2) (#199).
 
 ### Moving from the previous version
 

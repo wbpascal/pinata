@@ -442,8 +442,6 @@ defmodule Persistence.CharactersTest do
                login_y: 9844,
                hp: 52,
                sp: 10,
-               hp_stones: 3,
-               sp_stones: 4,
                race: 2,
                class: 11,
                gender: 1,
@@ -552,7 +550,12 @@ defmodule Persistence.CharactersTest do
 
     test "a character without items has an empty list", %{id: id} do
       c = Factory.character(id, %{slot: 0, name: "Empty", money: 12})
-      assert {:ok, %{cen: 12, instances: []}} = Persistence.load_items(0, id, c.id)
+      assert {:ok, %{cen: 12, hp_stones: 0, sp_stones: 0, instances: []}} = Persistence.load_items(0, id, c.id)
+    end
+
+    test "the soul stone counters", %{id: id} do
+      c = Factory.character(id, %{slot: 0, name: "Stones", hp_stones: 3, sp_stones: 4})
+      assert {:ok, %{hp_stones: 3, sp_stones: 4}} = Persistence.load_items(0, id, c.id)
     end
 
     test "another account's character and another world are not found", %{id: id} do

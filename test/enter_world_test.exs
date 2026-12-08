@@ -411,8 +411,6 @@ defmodule EnterWorldTest do
         login_y: 200,
         hp: 10,
         sp: 10,
-        hp_stones: 0,
-        sp_stones: 0,
         race: 0,
         class: 1,
         gender: 0,
@@ -432,6 +430,8 @@ defmodule EnterWorldTest do
         run_speed: 127,
         map_type: 0,
         equipment: Persistence.Equipment.new([]),
+        max_hp: character.hp,
+        max_sp: character.sp,
         address: "127.0.0.1",
         last_good: {100, 200},
         handle: 8000
@@ -439,7 +439,13 @@ defmodule EnterWorldTest do
     end
 
     defp entered_items(cells),
-      do: %Zone.Items{owner: %{world_id: 0, account_id: 1, character_id: 1}, cen: 0, cells: cells}
+      do: %Zone.Items{
+        owner: %{world_id: 0, account_id: 1, character_id: 1},
+        cen: 0,
+        hp_stones: 0,
+        sp_stones: 0,
+        cells: cells
+      }
 
     test "the map login stores the item state and writes the skipped lines before the burst" do
       state = %Zone.Handler{checksums: [], step: :login}

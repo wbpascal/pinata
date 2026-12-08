@@ -133,6 +133,23 @@ defmodule GameData.LoaderTest do
     end
   end
 
+  defmodule Named do
+    @behaviour GameData.Schema
+    defstruct [:file, :table, :rec, :item]
+
+    @impl GameData.Schema
+    def __schema__ do
+      %{
+        files: Process.get(:named_files, ["B"]),
+        source: {:csv_folder, "tables/shop"},
+        key: :rec,
+        columns: [rec: {"Rec", :integer}, item: {"Item", :string}],
+        indexes: [],
+        references: []
+      }
+    end
+  end
+
   defmodule NpcItemList do
     @behaviour GameData.Schema
     defstruct [:file, :table, :rec, :column00, :column01, :column02, :column03, :column04, :column05]
@@ -353,6 +370,18 @@ defmodule GameData.LoaderTest do
       shop_folder(dir)
       assert {:ok, tables, []} = Loader.parse(dir, [Folder], true)
       assert %Folder{item: nil} = tables[Folder].rows[{"A", "Tab00", 1}]
+    end
+
+    test "with files only the named files are read", %{tmp_dir: dir} do
+      shop_folder(dir)
+      assert {:ok, tables, []} = Loader.parse(dir, [Named], true)
+      assert tables[Named].rows == %{{"B", "", 5} => %Named{file: "B", table: "", rec: 5, item: "Bat"}}
+    end
+
+    test "with files a missing file is reported", %{tmp_dir: dir} do
+      shop_folder(dir)
+      Process.put(:named_files, ["B", "Missing"])
+      assert Loader.parse(dir, [Named], true) == {:error, ["tables/shop/Missing.csv: file not found"]}
     end
 
     test "an index on :file keeps the rows in order", %{tmp_dir: dir} do

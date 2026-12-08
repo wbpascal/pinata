@@ -69,25 +69,34 @@ defmodule GameData.Loader do
   end
 
   defp build_folder(data_dir, schema, spec, rel) do
-    dir = GameData.DataFile.path(data_dir, rel)
+    case Map.fetch(spec, :files) do
+      {:ok, names} ->
+        files =
+          for name <- names do
+            file_rel = rel <> "/" <> name <> ".csv"
+            {GameData.DataFile.path(data_dir, file_rel), file_rel, name, ""}
+          end
 
-    case folder_files(dir, rel) do
-      {:error, problems} ->
-        {:error, problems}
+        build_files(schema, spec, files)
 
-      {:ok, []} ->
-        {:error, ["#{rel}: no CSV file in the folder"]}
-
-      {:ok, files} ->
-        results =
-          Enum.map(files, fn {path, file_rel, file, table} ->
-            file_rows(path, :csv, schema, spec, file_rel, {file, table})
-          end)
-
-        case Enum.flat_map(results, &elem_problems/1) do
-          [] -> {:ok, assemble(spec, Enum.flat_map(results, fn {:ok, rows} -> rows end))}
-          problems -> {:error, problems}
+      :error ->
+        case folder_files(GameData.DataFile.path(data_dir, rel), rel) do
+          {:error, problems} -> {:error, problems}
+          {:ok, []} -> {:error, ["#{rel}: no CSV file in the folder"]}
+          {:ok, files} -> build_files(schema, spec, files)
         end
+    end
+  end
+
+  defp build_files(schema, spec, files) do
+    results =
+      Enum.map(files, fn {path, file_rel, file, table} ->
+        file_rows(path, :csv, schema, spec, file_rel, {file, table})
+      end)
+
+    case Enum.flat_map(results, &elem_problems/1) do
+      [] -> {:ok, assemble(spec, Enum.flat_map(results, fn {:ok, rows} -> rows end))}
+      problems -> {:error, problems}
     end
   end
 

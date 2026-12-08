@@ -32,7 +32,7 @@ defmodule Zone.ItemsTest do
     )
   end
 
-  defp items(rows, cen \\ 0), do: Items.new(@owner, %{cen: cen, instances: rows})
+  defp items(rows, cen \\ 0), do: Items.new(@owner, %{cen: cen, hp_stones: 0, sp_stones: 0, instances: rows})
 
   defp class(item_id) do
     {:ok, {%{class: class}, _server}} = GameData.item(item_id)

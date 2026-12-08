@@ -76,7 +76,10 @@ defmodule Zone.Handler do
   answer, town portal, `&linkto`; `Zone.Link`, flow: `docs/technical/flows/map-change.md`), the GM commands
   (`Zone.GmCommand`, flow: `docs/technical/flows/gm-commands.md`) and the NPC menu with the open NPC (the click
   `0x200A`, the answer `0x201D`, the end of trade `0x200B` in the world, and the range check of the open NPC on every
-  move and stop; `Zone.NpcMenu`, flow: `docs/technical/flows/npc-menu.md`) live in their flow modules. The handler dispatches
+  move and stop; `Zone.NpcMenu`, flow: `docs/technical/flows/npc-menu.md`) and the soul stones (the purchase `0x5001` /
+  `0x5002` and the use `0x5007` / `0x5009` in the world, the window through the NPC menu, and the queue timer
+  `{:timer, {:soul_stone, kind}}` armed with `Clock.send_after/3`; `Zone.SoulStone`, flow:
+  `docs/technical/flows/soul-stones.md`) live in their flow modules. The handler dispatches
   by step and packet type to `packet/2` of the flow, runs a `{:perform, {tag, request}}` through `perform/1` of the
   flow and hands the tagged result to its `result/2`; it names no request and no result of a flow. A
   `{:error, :map_lost}` of any flow closes the connection with `map instance lost`, a `{:error, :map_timeout}` with
@@ -112,6 +115,10 @@ defmodule Zone.Handler do
   alias Proto.Packets.MenuServermenuAck
   alias Proto.Packets.MiscServerparameterAck
   alias Proto.Packets.MiscServerparameterReq
+  alias Proto.Packets.SoulstoneHpBuyReq
+  alias Proto.Packets.SoulstoneHpUseReq
+  alias Proto.Packets.SoulstoneSpBuyReq
+  alias Proto.Packets.SoulstoneSpUseReq
   alias Zone.MapEntry.Placeholders
 
   # above it the relayed 0x201F can exceed the frame limit of Net.Connection
@@ -119,7 +126,7 @@ defmodule Zone.Handler do
 
   # The tags of the results of map instance calls that the handler answers itself on :map_lost, :map_timeout and
   # :removal_timeout.
-  @map_call_tags [:login_completed, :informed, :moved, :chatted, :map_change, :gm, :npc]
+  @map_call_tags [:login_completed, :informed, :moved, :chatted, :map_change, :gm, :npc, :soul_stone]
 
   @enforce_keys [:checksums]
   defstruct [
@@ -131,6 +138,7 @@ defmodule Zone.Handler do
     items: :none,
     menu: :none,
     npc: :none,
+    stone_timers: %{hp: :none, sp: :none},
     auto_save?: false
   ]
 
@@ -143,6 +151,7 @@ defmodule Zone.Handler do
           items: :none | Zone.Items.t(),
           menu: :none | Zone.Link.menu(),
           npc: :none | Zone.NpcMenu.t(),
+          stone_timers: Zone.SoulStone.timers(),
           auto_save?: boolean()
         }
 
@@ -267,6 +276,14 @@ defmodule Zone.Handler do
   def handle_packet(%__MODULE__{step: :in_world} = state, %ActChangemodeReq{mode: mode}),
     do: {state, [{:log, :info, "stance ignored: mode #{mode}"}]}
 
+  # The soul stone flow (Zone.SoulStone): purchase and use; the window comes through Zone.NpcMenu.
+  def handle_packet(
+        %__MODULE__{step: :in_world, presence: %Zone.Presence{}, items: %Zone.Items{}} = state,
+        %module{} = packet
+      )
+      when module in [SoulstoneHpBuyReq, SoulstoneSpBuyReq, SoulstoneHpUseReq, SoulstoneSpUseReq],
+      do: Zone.SoulStone.packet(state, packet)
+
   def handle_packet(%__MODULE__{step: step} = state, %MiscServerparameterReq{}) when step in [:loading, :in_world],
     do: {state, [{:perform, :server_parameters}]}
 
@@ -340,6 +357,7 @@ defmodule Zone.Handler do
   def handle_info(state, {:map_change, result}), do: Zone.Link.result(state, result)
   def handle_info(state, {:gm, result}), do: Zone.GmCommand.result(state, result)
   def handle_info(state, {:npc, result}), do: Zone.NpcMenu.result(state, result)
+  def handle_info(state, {:soul_stone, result}), do: Zone.SoulStone.result(state, result)
 
   def handle_info(state, {:server_parameters, %{level: level, delay_s: delay}}),
     do: {state, [{:send, %MiscServerparameterAck{shout_level: level, shout_delay: delay}}]}
@@ -375,6 +393,9 @@ defmodule Zone.Handler do
 
   def handle_info(%__MODULE__{step: :in_world, presence: %Zone.Presence{} = p} = state, {:timer, :auto_save}),
     do: {state, [{:perform, {:auto_save, p}}]}
+
+  # the queue timer of a soul stone use (Zone.SoulStone)
+  def handle_info(state, {:timer, {:soul_stone, kind}}) when kind in [:hp, :sp], do: Zone.SoulStone.timer(state, kind)
 
   # not in world (a 0x1809 in progress): the next 0x1803 arms the timer again
   def handle_info(state, {:timer, :auto_save}), do: {%{state | auto_save?: false}, []}
@@ -444,6 +465,7 @@ defmodule Zone.Handler do
   def perform({:map_change, request}), do: {:map_change, Zone.Link.perform(request)}
   def perform({:gm, request}), do: {:gm, Zone.GmCommand.perform(request)}
   def perform({:npc, request}), do: {:npc, Zone.NpcMenu.perform(request)}
+  def perform({:soul_stone, request}), do: {:soul_stone, Zone.SoulStone.perform(request)}
 
   def perform({:inform, p, handle}), do: {:informed, Zone.Presence.inform(p, handle)}
   def perform({:move, p, kind, from, to}), do: {:moved, Zone.Presence.move(p, kind, from, to)}

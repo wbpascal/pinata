@@ -118,7 +118,7 @@ defmodule LeaveWorldTest do
 
     assert body ==
              <<0x02, 0x18, handle::little-16, 0::64, 0::64, 0::size(128 * 8), 52::little-32, 10::little-32, 0::32,
-               0::32, 0::32, 0::32, 0::size(64 * 8), 6477::little-32, 9844::little-32>>
+               0::32, 15::little-32, 7::little-32, 0::size(64 * 8), 6477::little-32, 9844::little-32>>
 
     {handle, zone}
   end

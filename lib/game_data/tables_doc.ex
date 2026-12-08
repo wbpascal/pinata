@@ -23,7 +23,7 @@ defmodule GameData.TablesDoc do
     indexes = if spec.indexes == [], do: "none", else: Enum.map_join(spec.indexes, ", ", &"`#{&1}`")
 
     source =
-      "Source: `#{path}` (#{format(format)}). Module: `#{inspect(schema)}`. Key: #{key(format, spec.key)}. " <>
+      "Source: `#{path}` (#{format(format)}#{files(spec)}). Module: `#{inspect(schema)}`. Key: #{key(format, spec.key)}. " <>
         "Indexes: #{indexes}.\n\n"
 
     rows = Enum.map_join(spec.columns, &column(&1, spec.references))
@@ -41,6 +41,10 @@ defmodule GameData.TablesDoc do
       _other -> ["\n"]
     end
   end
+
+  defp files(%{files: [_one]}), do: ", only the 1 file the module names"
+  defp files(%{files: names}), do: ", only the #{length(names)} files the module names"
+  defp files(_spec), do: ""
 
   defp format(:shn), do: "SHN file"
   defp format(:csv), do: "CSV file"

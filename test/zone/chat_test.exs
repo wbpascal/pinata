@@ -125,8 +125,6 @@ defmodule Zone.ChatTest do
       login_y: 9844,
       hp: 1,
       sp: 1,
-      hp_stones: 0,
-      sp_stones: 0,
       race: 0,
       class: 1,
       gender: 0,
@@ -146,6 +144,8 @@ defmodule Zone.ChatTest do
       run_speed: 127,
       map_type: 0,
       equipment: Persistence.Equipment.new([]),
+      max_hp: character.hp,
+      max_sp: character.sp,
       address: "127.0.0.1",
       last_good: {6477, 9844},
       conn: :none

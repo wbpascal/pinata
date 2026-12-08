@@ -113,7 +113,7 @@ defmodule MapEntryTest do
 
     assert body ==
              <<0x02, 0x18, handle::little-16, 0::64, 0::64, 0::size(128 * 8), 52::little-32, 10::little-32, 0::32,
-               0::32, 0::32, 0::32, 0::size(64 * 8), 6477::little-32, 9844::little-32>>
+               0::32, 15::little-32, 7::little-32, 0::size(64 * 8), 6477::little-32, 9844::little-32>>
 
     {handle, zone}
   end
@@ -442,6 +442,20 @@ defmodule MapEntryTest do
       |> first_burst(cid)
 
     assert map_size(:sys.get_state(map).players) == 1
+  end
+
+  test "0x1038 carries the soul stone counters, 0x1802 the stone maxima of the level row" do
+    player =
+      TestDriver.in_world(TestDriver.endpoints(), "stones", "Stones", create: %{hp_stones: 3, sp_stones: 4})
+
+    assert [base] = for(<<0x38, 0x10, _::binary>> = body <- player.first, do: body)
+    assert {:ok, %Proto.Packets.CharClientBaseCmd{hp_stones: 3, sp_stones: 4}} = Proto.decode(base)
+
+    assert [ack] = for(<<0x02, 0x18, _::binary>> = body <- player.first, do: body)
+
+    assert {:ok, %Proto.Packets.MapLoginAck{param: %{max_hp_stone: 15, max_sp_stone: 7}}} = Proto.decode(ack)
+
+    TestDriver.leave!([player])
   end
 
   describe "the item boxes of the map login" do

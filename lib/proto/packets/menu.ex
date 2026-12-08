@@ -36,6 +36,27 @@ defmodule Proto.Packets.MenuServermenuAck do
   field :reply, :u8
 end
 
+defmodule Proto.Packets.MenuShopopensoulstoneCmd do
+  @moduledoc """
+  0x3C05 NC_MENU_SHOPOPENSOULSTONE_CMD, server to client: the soul stone window of a `Merchant SoulStone`, with heal,
+  stock limit and price of one HP and one SP soul stone for the character's class and level (Z04 §13, Z02 §6.5,
+  capture-validation §20.3, §29.5).
+  """
+  use Proto.Packet, opcode: 0x3C05
+  # official: hp.recover
+  field :hp_recover, :u32
+  # official: hp.maxnum
+  field :hp_max, :u32
+  # official: hp.price
+  field :hp_price, :u32
+  # official: sp.recover
+  field :sp_recover, :u32
+  # official: sp.maxnum
+  field :sp_max, :u32
+  # official: sp.price
+  field :sp_price, :u32
+end
+
 defmodule Proto.Packets.MenuShopopentableWeaponCmd do
   @moduledoc """
   0x3C09 NC_MENU_SHOPOPENTABLE_WEAPON_CMD, server to client: the shop window of a `Merchant Weapon`. `items` holds

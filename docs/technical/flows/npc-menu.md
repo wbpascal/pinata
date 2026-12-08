@@ -42,6 +42,9 @@ sequenceDiagram
     alt merchant with a shop list
         Z->>C: 0x3C0B / 0x3C09 / 0x3C0A {itemnum, npc handle, {slot, item}[]}
         Note over Z: npc = open (handle, mob name, role, position)
+    else Merchant SoulStone with a level row
+        Z->>C: 0x3C05 (Zone.SoulStone.click/3)
+        Note over Z: npc = open (handle, mob name, :soul_stone, position)
     else Gate
         Z->>C: 0x3C01 (Zone.Link.click/3)
     else every other role
@@ -70,7 +73,8 @@ sequenceDiagram
    asked or open checks the live position; farther than 1000 units from where it opened clears it. There is no timer.
 
 A later flow that needs an open NPC (buy, sell, storage) passes `state.npc` in its request and calls
-`Zone.NpcMenu.open_in_range/2` with the live player in its `perform/1`; it matches the role of the result.
+`Zone.NpcMenu.open_in_range/2` with the live player in its `perform/1`; it matches the role of the result. A flow
+that opens an NPC itself (the soul stone window) sets the open NPC with `Zone.NpcMenu.opened/4`.
 
 ## Roles
 
@@ -80,9 +84,10 @@ A later flow that needs an open NPC (buy, sell, storage) passes `state.npc` in i
 | `Merchant` `Weapon` with a shop list | `0x3C09`, the open NPC |
 | `Merchant` `Skill` with a shop list | `0x3C0A`, the open NPC |
 | a merchant of these kinds without a shop list | nothing (`debug` line) |
+| `Merchant` `SoulStone` | the soul stone window `0x3C05`, the open NPC with role `:soul_stone` ([`soul-stones.md`](soul-stones.md)) |
 | `Gate` | the gate menu `0x3C01` ([`map-change.md`](map-change.md)) |
 | `QuestNpc`, `Guard` | nothing |
-| `Merchant SoulStone` (issue 199), `StoreManager` (issue 200), `Merchant Guild`, `NPCMenu …`, `ClientMenu`, `IDGate`, `ModeIDGate`, `RandomGate` | nothing (`debug` line) |
+| `StoreManager` (issue 200), `Merchant Guild`, `NPCMenu …`, `ClientMenu`, `IDGate`, `ModeIDGate`, `RandomGate` | nothing (`debug` line) |
 
 ## The shop window
 
@@ -124,6 +129,6 @@ leave on the way out saves the player if the map instance answers it
 - **Range**: the original checks the distance to the open NPC when a later request reads it. Here the check also
   runs on every move and stop packet while an NPC is asked or open, and when the next click, `0x201D` or
   `open_in_range/2` reads it; there is no timer.
-- **Not built**: `0x305B` at shop open (issue 198), `0x3C05` (issue 199), storage `0x3C08` (issue 200), the quest
+- **Not built**: `0x305B` at shop open (issue 198), storage `0x3C08` (issue 200), the quest
   dialog `0x4401` (milestone 5; the captures answer the click on Blacksmith James with it, the rebuild with
   `0x201C`), script menus `0x2073`. `ItemMerchantInfo`, `MarketIndex` and `City` are not loaded.

@@ -129,11 +129,19 @@ Lines an administrator acts on:
 | `Zone: map change failed: not on the map, peer <peer>` | warning | the character was no longer on its map instance when the map change ran; report it |
 | `Zone: connection closed: map change failed: no session, peer <peer>` | warning | the WorldManager connection ended, or the player went back to character select, during a map change; the character was saved at its old position |
 | `WorldManager: map-login ticket dropped: back to the character list, peer <peer>` | info | the player went back to character select between two maps (or before entering a map); nothing to do |
-| `Zone: NPC click dropped: role <role> <argument> is not built, peer <peer>` | debug | a click on an NPC whose role (soul stones, storage, guild, other gate kinds) this version does not handle |
+| `Zone: NPC click dropped: role <role> <argument> is not built, peer <peer>` | debug | a click on an NPC whose role (storage, guild, other gate kinds) this version does not handle |
 | `Zone: NPC click dropped: NPC <MobName> is open, peer <peer>` | debug | a click on an NPC while a shop window is open; ignored until the player closes it or walks away |
 | `Zone: merchant <MobName> on map <map> has no shop list, peer <peer>` | debug | a click on a merchant without a shop list (see the `warning` line at start) |
 | `Zone: NPC menu answer dropped: no NPC menu is open, peer <peer>` / `Zone: NPC menu answer dropped: too far from where the menu opened, peer <peer>` | debug | an answer to the NPC menu without a menu, or after the player walked more than 1000 units away |
 | `Zone: open NPC closed: out of range, peer <peer>` | debug | the player walked more than 1000 units away from an open shop |
+| `Zone: soul stone merchant <MobName>: no level row for class <class> level <level>, peer <peer>` / `Zone: soul stone merchant <MobName>: not on the map, peer <peer>` | debug | a click on a soul stone merchant for a character whose class and level have no row in `tables/World/Param<Class>Server.csv`; no window opens. Nothing to do unless you edited the data |
+| `Zone: soul stone purchase ignored: number 0, peer <peer>` | info | a soul stone purchase of 0 stones was ignored (the unmodified client does not send it) |
+| `Zone: soul stone purchase refused: <reason>, peer <peer>` | debug | a soul stone purchase was refused (`no soul stone merchant is open`, `no level row`, `over the limit of <n>`, `<price> cen needed`); the client shows the message |
+| `Zone: soul stone purchase failed: character <id>, database failure, peer <peer>` | error | the database failed during a soul stone purchase; nothing was bought and the client is told the purchase failed, the player stays connected. Look for the `Persistence` line before it |
+| `Zone: connection closed: soul stone purchase failed: character <id>, the stored cen or soul stones differ, peer <peer>` | error | the database holds other cen or soul stones for the character than the Zone node; the client is disconnected and nothing was bought. Something else wrote the row (a manual `UPDATE` while the character was in the world); report it otherwise |
+| `Zone: soul stone use refused: <reason>, peer <peer>` | debug | a soul stone use was refused (`not on the map`, `the map forbids soul stones`, `the map forbids items`, `dead`, `HP is full`, `SP is full`, `no level row`); the client is told |
+| `Zone: soul stone use dropped: <reason>, peer <peer>` / `Zone: soul stone use queued: <HP or SP>, <ms> ms, peer <peer>` / `Zone: queued soul stone use dropped: <reason>, peer <peer>` | debug | a soul stone use without a stone, in the cooldown or already queued was dropped; a use in the last 2 s of the cooldown waits for its end and is checked again then |
+| `Zone: connection closed: soul stone use failed: character <id>, <reason>, peer <peer>` | error | the use of a soul stone could not be written (`database failure`: look for the `Persistence` line before it; `the stored soul stones differ`: something else wrote the row); the client is disconnected and no stone was spent |
 | `Zone: server menu answer dropped: too far from where the menu opened, peer <peer>` | debug | "Yes" at a gate menu after the player walked more than 1000 units away |
 | `Zone: connection closed: map instance lost, peer <peer>` | warning | the map process of the player crashed (see the `crashed` line), noticed when it ended or when a request of the player found it dead; the client is disconnected, nothing is saved |
 | `Zone: connection closed: map instance did not answer, peer <peer>` | warning | the map process of the player is alive but did not answer a request of the player within 5 s (overloaded or stuck; there is no `crashed` line). The client is disconnected. The connection asks the map once more to remove the character: when the map answers within another 5 s the character is saved (`left the world` follows), otherwise `save at leave failed: ..., map instance did not answer` follows and what happened since the last save is lost. During a map change the unanswered request can be the removal of the character from the old map: then the connection saves the character itself from what it read just before the change, `left the world` (or `save at leave failed: ..., character not found` / `database failure`) stands before this line, and the map is not asked again. Check the tick duration (`Pinata.Figures.print()`) |
@@ -180,8 +188,8 @@ The table layout is a documented interface: a change to it gets a changelog line
 | `item_key` | integer | the key of the item instance (`item_instances.id`); a key is never issued twice |
 | `item_id` | integer | the item type |
 | `count` | integer | the number of items |
-| `cen_delta` | integer | the change of the character's money (not written yet) |
-| `cen_after` | integer | the character's money after the action (not written yet) |
+| `cen_delta` | integer | the change of the character's money |
+| `cen_after` | integer | the character's money after the action |
 | `other_character_id` | integer | the other character of a trade or a gift (not written yet) |
 | `details` | JSON | what else belongs to the event; `jsonb` on PostgreSQL, JSON text on SQLite |
 
@@ -194,6 +202,8 @@ A column that does not apply to an event type is null. Two indexes serve the usu
 | `world_entered` | a character enters the world from character select | `account_id`, `character_id`, `map` (the stored map it enters) |
 | `world_left` | a character leaves the world: back to character select, quit, a lost connection, a second login, a stop of the server | `account_id`, `character_id`, `map` (the saved map), `details` `{"play_minutes": n}` |
 | `item_created` | a character is created: one row per starting item; a character skips the tutorial: one row per tutorial item given | `account_id`, `character_id`, `item_key`, `item_id`, `count`, `details` `{"box": b, "slot": s}` |
+| `soul_stones_bought` | a character buys HP or SP soul stones | `account_id`, `character_id`, `count` (the stones bought), `cen_delta` (minus the price), `cen_after`, `details` `{"kind": "hp" or "sp", "stones_after": n}` |
+| `soul_stone_used` | a character uses an HP or SP soul stone | `account_id`, `character_id`, `count` 1, `details` `{"kind": "hp" or "sp", "stones_after": n}` |
 
 Later versions add types (items, money, trades). Never logged: chat, map changes, emotes and refused requests; refusals are in the server log. A `world_entered` row has no `world_left` row when the entry fails after the character was loaded, when the map process or the node crashes, and when the client never arrives on the new map after a map change to another node. A `world_left` row can carry `play_minutes` 0: when the removal of the character from its map got no answer during a map change to another connection (`map instance did not answer`), the save before the removal already added the minutes.
 

@@ -17,6 +17,23 @@ defmodule GameData.TablesDocTest do
     end
   end
 
+  defmodule FilesFixture do
+    @behaviour GameData.Schema
+    defstruct [:file, :table, :rec]
+
+    @impl GameData.Schema
+    def __schema__ do
+      %{
+        files: ["One"],
+        source: {:csv_folder, "tables/World"},
+        key: :rec,
+        columns: [rec: {"Rec", :integer}],
+        indexes: [],
+        references: []
+      }
+    end
+  end
+
   defp short(module), do: module |> Module.split() |> List.last()
 
   test "tables.md is current" do
@@ -43,6 +60,11 @@ defmodule GameData.TablesDocTest do
     assert text =~ "folder of CSV files"
     assert text =~ "Key: `{file, table, rec}`"
     assert text =~ "`ItemInfo.inx_name` (by name, the later row wins)"
+  end
+
+  test "a folder schema with files names how many it reads" do
+    text = GameData.TablesDoc.render([FilesFixture])
+    assert text =~ "Source: `tables/World` (folder of CSV files, only the 1 file the module names)."
   end
 
   test "the user page has a line per table" do
