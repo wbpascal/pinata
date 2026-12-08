@@ -117,6 +117,17 @@ defmodule Settings.Schema do
         ]
       ]
     ],
+    game_log: [
+      type: :keyword_list,
+      keys: [
+        enabled: [
+          type: :boolean,
+          default: true,
+          doc:
+            "Write the game log: one row in the database table `game_log` for every action that changes stored state (see operation.md). When `false` no row is written; rows already written stay."
+        ]
+      ]
+    ],
     telemetry: [
       type: :keyword_list,
       keys: [

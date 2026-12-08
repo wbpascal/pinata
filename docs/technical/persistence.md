@@ -7,12 +7,13 @@ The `Persistence` boundary is the only code that names a repo, a schema or a que
 | Module | What |
 |---|---|
 | `Persistence` | the public operations (`create_account/2`, `check_login/2`, `set_blocked/2`, `set_login_able/2`, `list_characters/2`, `load_character/3`, `create_character/1`, `delete_character/3`, `rename_character/4`, `place_characters/2`, `set_admin_level/3`, `skip_tutorial/3`, `save_character/4`), each one `repo.transact` |
-| `Persistence.Supervisor` | starts the repo and the migration step |
+| `Persistence.Supervisor` | passes `game_log.enabled` to `Persistence.GameLog`, starts the repo and the migration step |
 | `Persistence.Repo` | private: maps `database.url` to a repo module and its config; `active/0` |
 | `Persistence.Repo.Postgres`, `Persistence.Repo.SQLite` | the two Ecto repos |
 | `Persistence.Migrations` | private: start-up migration step |
 | `Persistence.Account` | private: schema and name rules |
 | `Persistence.Character`, `Persistence.Item`, `Persistence.Skill`, `Persistence.Shortcut` | private: schemas of `characters`, `items`, `character_skills` and `character_shortcuts` |
+| `Persistence.GameLog` | private: schema of `game_log`, the writer `write/4` and the switch `game_log.enabled` |
 | `Persistence.Password` | private: PBKDF2 hashing |
 | `Persistence.Release` | operator commands without Mix; the `mix pinata.*` tasks only call it |
 
@@ -95,9 +96,21 @@ Unique index `(character_id, storage, slot)`. Storage 9 is the inventory; only c
 
 `character_skills`: `character_id` (references `characters`, delete cascade) and `skill_id` (0 to 65535), unique `(character_id, skill_id)`. `character_shortcuts`: `character_id`, `slot`, `code` (integer) and `value` (bigint), all at least 0, unique `(character_id, slot)`. Both are filled from the defaults at creation.
 
+## The game_log table
+
+`id` (bigint, primary key), `logged_at` (`utc_datetime`, not null), `type` (string, not null), `account_id`, `character_id`, `actor_account_id` (bigint), `map` (string), `item_key` (bigint), `item_id` (integer), `count`, `cen_delta`, `cen_after`, `other_character_id` (bigint) and `details` (`:map`: `jsonb` on PostgreSQL, JSON text on SQLite). Every column but `logged_at` and `type` is nullable: a column that does not apply to an event type is null. Two indexes with Ecto's default names: `(character_id, id)` and `(item_key, id)`. No foreign keys, on purpose: a row outlives its character and its account (the foreign keys of `characters` cascade), and `item_key` names items that may be gone. The layout is a documented interface ([`operation.md`](../user/operation.md), "Game log"); a change to it gets a changelog line.
+
+## Game log
+
+[ADR 0014](../adr/0014-the-game-log-is-a-table-written-in-the-transaction-of-the-action.md). `Persistence.GameLog.write(repo, type, logged_at, fields)` is the one writer. An operation that changes stored state calls it inside its own `repo.transact`, as its last statement, and returns its `{:error, :database}`; a database error raises and the transaction of the operation rolls back and writes the `error` line `Persistence: the database failed in <operation>`. So a row exists exactly when its action committed. `logged_at` is set by the operation from `Clock.system_time(:second)`, once per operation. Handlers pass no event.
+
+The switch: `Persistence.Supervisor.start_link/1` calls `Persistence.GameLog.configure/1` with `game_log.enabled` at every start (application environment `:game_log_enabled`); `write/4` then writes nothing. Without a start (release commands) the log is on.
+
+The event types are a closed set in `Persistence.GameLog` (`@types`), stored as text: `character_created` (`create_character/1`), `character_deleted` (`delete_character/3`), `world_entered` (`load_character/3`), `world_left` (`save_character/4` with `{:leave, minutes}`). A new type is added to `@types` and to the type `type()` by the issue that logs it, with its row in `operation.md`. Rule: one test per operation asserts its whole row (`test/persistence/game_log_test.exs`), one that the operation writes none with the log off, and one that a failing insert rolls the action back.
+
 ## Create
 
-`create_character/1` is one transaction of guarded statements: a check that the slot is free (`{:error, :slot_in_use}`), the insert of the character (a unique-index violation on the name is `{:error, :name_taken}`, on the slot `{:error, :slot_in_use}`, so the slot is reported before the name), then one `insert_all` for the items, the skills and the shortcuts, each matched against its row count. Any other failure is `{:error, :database}` with a logged line. A refusal leaves the transaction, so on PostgreSQL the next statement of the connection works (D02-B2 fixed). The name key is `Persistence.Character.name_key/1`; the same name is allowed in another world. `kq_date` is the creation time.
+`create_character/1` is one transaction of guarded statements: a check that the slot is free (`{:error, :slot_in_use}`), the insert of the character (a unique-index violation on the name is `{:error, :name_taken}`, on the slot `{:error, :slot_in_use}`, so the slot is reported before the name), then one `insert_all` for the items, the skills and the shortcuts, each matched against its row count. Any other failure is `{:error, :database}` with a logged line. A refusal leaves the transaction, so on PostgreSQL the next statement of the connection works (D02-B2 fixed). The name key is `Persistence.Character.name_key/1`; the same name is allowed in another world. `kq_date` is the creation time. Last in the transaction, the game log row `character_created` (`details` `{"slot": n}`), with `kq_date` as its `logged_at`.
 
 ## Rename
 
@@ -109,13 +122,13 @@ Unique index `(character_id, storage, slot)`. Storage 9 is the inventory; only c
 
 ## Map entry
 
-`load_character/3` (the Zone at map entry) is one transaction with two reads: the character by `(world_id, account_id, id)` and its items with storage 8 ordered by slot. It returns the stored values the map-entry burst sends (level, experience, position, HP, SP, money, stones, look, admin level) with the equipment; no row is `{:error, :not_found}`, a failure `{:error, :database}`.
+`load_character/3` (the Zone at the entry into the world, once per entry; a map change does not call it) is one transaction with two reads: the character by `(world_id, account_id, id)` and its items with storage 8 ordered by slot, then the game log row `world_entered` (`map` the stored map), so it is a write transaction. It returns the stored values the map-entry burst sends (level, experience, position, HP, SP, money, stones, look, admin level) with the equipment; no row is `{:error, :not_found}` and writes no game log row, a failure `{:error, :database}`.
 
 `list_characters/2`, `load_character/3` and `create_character/1` return the equipment as one type, `Persistence.Equipment`: the equipped items (storage 8) keyed by slot. Its reads are `item_id/2` (`0xFFFF` for an empty slot), `upgrade/2` (the low four bits, 0 for an empty slot) and `worn/1` (the worn items in slot order); `look_slots/0` is the order of the 20 slots of the equipment look, shared by `0x0C14` (`WorldManager.Avatar`) and `0x1C06` (`Zone.Sight`).
 
 ## Save
 
-`save_character/4` (the Zone, flow: [`flows/leave-world.md`](flows/leave-world.md)) is one transaction with one guarded `update_all` on `characters` by `(world_id, id)`. It sets `login_map`, `login_x`, `login_y`, `hp`, `sp` and `kq_date` (now, as the original's `p_Char_SaveLocation` sets `dKQDate`). The kind `:auto` (auto-save) stops there; `{:leave, minutes}` also sets `logout_at` to now and adds `minutes` to `play_minutes` (`inc:`). No other column is touched, so columns a later issue adds keep their values. One affected row is `:ok`, none (the row was deleted) `{:error, :not_found}`, any other failure `{:error, :database}` with a logged line. It runs in the Zone connection process, never in the map instance.
+`save_character/4` (the Zone, flow: [`flows/leave-world.md`](flows/leave-world.md)) is one transaction with one guarded `update_all` on `characters` by `(world_id, id)`. It sets `login_map`, `login_x`, `login_y`, `hp`, `sp` and `kq_date` (now, as the original's `p_Char_SaveLocation` sets `dKQDate`). The kind `:auto` (auto-save) stops there; `{:leave, minutes}` and `{:map_change, minutes}` (the save of a map change that reconnects, `Zone.Presence.depart/2`) also set `logout_at` to now and add `minutes` to `play_minutes` (`inc:`). After the update, `{:leave, minutes}` alone reads the `account_id` of the row and writes the game log row `world_left` (`map` the saved map, `details` `{"play_minutes": n}`); `:auto` and `{:map_change, minutes}` write none (a map change is never logged). No other column is touched, so columns a later issue adds keep their values. One affected row is `:ok`, none (the row was deleted) `{:error, :not_found}`, any other failure `{:error, :database}` with a logged line. It runs in the Zone connection process, never in the map instance.
 
 ## Tutorial skip
 
@@ -123,7 +136,7 @@ Unique index `(character_id, storage, slot)`. Storage 9 is the inventory; only c
 
 ## Delete
 
-`delete_character/3` is one transaction with one guarded `delete_all` on `characters` by `(world_id, account_id, slot)`. One affected row is `:ok`, none is `{:error, :not_found}`. The foreign keys of `items`, `character_skills` and `character_shortcuts` cascade, so the character is deleted with everything it owns (D02-B4 fixed: one transaction). `{:error, :guild_master}` is reserved for the guild milestone; nothing returns it yet. Any other failure is `{:error, :database}` with a logged line. Flow: [`flows/character-delete.md`](flows/character-delete.md).
+`delete_character/3` is one transaction: it reads the id of the character by `(world_id, account_id, slot)` (no row is `{:error, :not_found}`), deletes it with one guarded `delete_all` by id (one affected row goes on, none is `{:error, :not_found}`) and writes the game log row `character_deleted` (`details` `{"slot": n}`), then `:ok`. The foreign keys of `items`, `character_skills` and `character_shortcuts` cascade, so the character is deleted with everything it owns (D02-B4 fixed: one transaction). `{:error, :guild_master}` is reserved for the guild milestone; nothing returns it yet. Any other failure is `{:error, :database}` with a logged line. Flow: [`flows/character-delete.md`](flows/character-delete.md).
 
 ### Not carried over from the original (D02 section 3.1 to 3.2)
 
@@ -169,4 +182,4 @@ Differences from the original:
 
 ## Adding an operation or a migration
 
-An operation is a function in `Persistence` with a `@spec` and one `repo.transact` of guarded statements; follow the portability rules in [`AGENTS.md`](../../AGENTS.md). A migration is a new file in `priv/repo/migrations/` with a `change/0`; PostgreSQL nodes refuse to start until `Persistence.Release.migrate()` ran it.
+An operation is a function in `Persistence` with a `@spec` and one `repo.transact` of guarded statements; follow the portability rules in [`AGENTS.md`](../../AGENTS.md). An operation that changes stored state writes its game log row last in that transaction ("Game log" above, [ADR 0014](../adr/0014-the-game-log-is-a-table-written-in-the-transaction-of-the-action.md)). A migration is a new file in `priv/repo/migrations/` with a `change/0`; PostgreSQL nodes refuse to start until `Persistence.Release.migrate()` ran it.

@@ -61,7 +61,7 @@ sequenceDiagram
             S->>C: 0x5826, 0x182A
         else
             W-->>Z: node, host, port
-            Z->>P: save_character(..., {:leave, minutes})
+            Z->>P: save_character(..., {:map_change, minutes}), no game log row
             Note over Z: save failed: refused like a missing target (error line)
             Z->>A: leave(handle)
             A->>C: 0x1805 to the players in sight
@@ -105,8 +105,9 @@ sequenceDiagram
      and the client's next `0x1803` runs the burst and the WorldManager burst again. The auto-save timer of the first
      `0x1803` runs on (one timer per connection);
    - another map instance: `Cluster.WorldManager.zone_of/2` (one call, single-node mode too), then
-     `Zone.Presence.depart/2`: the save with `{:leave, minutes}` (play minutes since the map entry, `logout_at` set
-     as at any leave) and `leave/2` on the map instance; then `Cluster.Sessions.reserve/2` and `0x180A` with the node's `public_host`, its Zone port and the session
+     `Zone.Presence.depart/2`: the save with `{:map_change, minutes}` (play minutes since the map entry, `logout_at`
+     set as at a leave, but no game log row: a map change is never logged) and `leave/2` on the map instance; then
+     `Cluster.Sessions.reserve/2` and `0x180A` with the node's `public_host`, its Zone port and the session
      handle. The connection goes to step `:left`: it saves nothing more and stays open until the client closes it.
    - another map instance of this node (the node `zone_of/2` names is this one, `Zone.MapInstance.whereis/2` finds
      the instance) whose first `FieldList` row has the machine number (column `Fiesta`) of the player's map

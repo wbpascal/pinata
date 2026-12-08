@@ -27,7 +27,8 @@ defmodule Settings do
             :trace_ratio => float(),
             optional(:otlp_endpoint) => String.t()
           },
-          data: %{strict_references: boolean()}
+          data: %{strict_references: boolean()},
+          game_log: %{enabled: boolean()}
         }
 
   @doc "Reads and checks the settings. `env` is the process environment (`System.get_env/0`)."

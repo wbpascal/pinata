@@ -97,6 +97,18 @@ defmodule Pinata.StartTest do
     assert running() == @supervisors
   end
 
+  test "with game_log.enabled = false an operation writes no game log row", %{tmp_dir: tmp_dir} do
+    use_file(tmp_dir, "[game_log]\nenabled = false\n\n" <> ports())
+    assert :ok = Application.start(:pinata)
+    repo = Persistence.Repo.active()
+    repo.query!("DELETE FROM accounts")
+    repo.query!("DELETE FROM game_log")
+    {:ok, id} = Persistence.create_account("nolog", "pw")
+    c = Factory.character(id)
+    assert {:ok, _} = Persistence.load_character(0, id, c.id)
+    assert repo.query!("SELECT count(*) FROM game_log").rows == [[0]]
+  end
+
   test "a file with two errors reports both and the node does not start", %{tmp_dir: tmp_dir} do
     use_file(tmp_dir, "bogus = 1\n\n[login]\nport = 0\n")
 

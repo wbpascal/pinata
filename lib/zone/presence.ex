@@ -177,12 +177,12 @@ defmodule Zone.Presence do
   # which sends disappear and appear packets. Harmless for items (issue 159: no item or cen in the periodic save).
   @doc """
   A map change to another Zone connection (`0x180A`): `current` (the live player) is saved with the play minutes and
-  the logout time, then removed from the map. A failed save refuses the change; the player stays. Returns the removed
-  player, the one the reservation parks.
+  the logout time (kind `{:map_change, minutes}`, no game log row), then removed from the map. A failed save refuses
+  the change; the player stays. Returns the removed player, the one the reservation parks.
   """
   @spec depart(t(), Zone.Player.t()) :: {:ok, Zone.Player.t()} | {:error, save_failure() | :not_on_map | :map_lost}
   def depart(%__MODULE__{} = p, %Zone.Player{} = current) do
-    with :ok <- save(current, {:leave, minutes(p)}), do: remove(p.map, p.handle)
+    with :ok <- save(current, {:map_change, minutes(p)}), do: remove(p.map, p.handle)
   end
 
   @doc """

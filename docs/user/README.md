@@ -30,6 +30,6 @@ From a source checkout each of these has a `mix` task; they are listed in [`from
 | [`game-data.md`](game-data.md) | the files of the data directory read at start, which client tables must match, adding an item, changing a price |
 | [`accounts.md`](accounts.md) | creating, blocking and unblocking accounts |
 | [`gm-commands.md`](gm-commands.md) | the admin level of a character, the GM commands, the command log |
-| [`operation.md`](operation.md) | start, stop, logs, start-up failures, capacity figures, OpenTelemetry, memory, time zone, database and migrations, moving to a new version |
+| [`operation.md`](operation.md) | start, stop, logs, start-up failures, the game log, capacity figures, OpenTelemetry, memory, time zone, database and migrations, moving to a new version |
 | [`security.md`](security.md) | what to open, which secrets to change, account and connection settings, log lines to watch, limits of the client protocol |
 | [`multi-node.md`](multi-node.md) | PostgreSQL, the node list, which part runs where, the data directory check, a Docker Compose example |

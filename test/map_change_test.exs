@@ -209,6 +209,7 @@ defmodule MapChangeTest do
   end
 
   test "a town portal to RouVal01: 0x19C1, 0x180A, the new connection enters the reserved map and position" do
+    Persistence.Repo.active().query!("DELETE FROM game_log")
     cid = character!("admin", "Test1235", @town)
     p = in_world(endpoints(), "admin", "Test1235", @entry)
 
@@ -236,6 +237,9 @@ defmodule MapChangeTest do
              base
 
     assert on_map?("RouVal01", handle2)
+    # a map change writes no game log row: only the entry into the world
+    types = "SELECT type FROM game_log WHERE character_id = #{cid} ORDER BY id"
+    assert Persistence.Repo.active().query!(types).rows == [["world_entered"]]
     # the short WorldManager burst after a map change
     assert {[<<0x26, 0x58, 0::16>>, <<0x2A, 0x18, 0>>], wm} = until!(p.wm, 0x182A)
     wm = nothing!(wm)
