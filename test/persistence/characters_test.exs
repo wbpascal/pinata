@@ -390,6 +390,14 @@ defmodule Persistence.CharactersTest do
 
       assert deleted_rows.() == [[before + 2]]
       assert old.id < new.id
+
+      repo.query!("DELETE FROM characters WHERE id = #{new.id} AND deleted_at IS NOT NULL")
+      repo.query!("DELETE FROM characters WHERE id = #{live.id} AND deleted_at IS NOT NULL")
+
+      assert repo.all(from(c in Persistence.Character, select: c.id)) == [live.id]
+      assert owners.(ItemInstance) == [live.id]
+      assert owners.(Skill) == [live.id]
+      assert owners.(Shortcut) == [live.id]
     end
   end
 

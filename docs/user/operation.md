@@ -351,11 +351,13 @@ DELETE FROM characters WHERE deleted_at < '2026-06-01T00:00:00Z'
 
 It removes them with their items, skills and shortcuts. Live characters have no `deleted_at` and are never matched. After it a restore of these characters is impossible. The game log rows stay (they hold numbers, no names). With the `sqlite3` command-line tool run `PRAGMA foreign_keys = ON;` first in the same session: without it the items, skills and shortcuts of the removed characters stay behind.
 
-The same statement is how a player's request to erase a character is carried out: the player deletes the character in the client (or it is already deleted), then:
+A player's request to erase one character is carried out with a statement of the same kind, for that character only: the player deletes the character in the client (or it is already deleted), you find its id with the query at the top of this section, then run (with the same `PRAGMA` first in `sqlite3`):
 
 ```sql
-DELETE FROM characters WHERE deleted_at IS NOT NULL AND account_id = <account id>
+DELETE FROM characters WHERE id = <id> AND deleted_at IS NOT NULL
 ```
+
+It removes that character with its items, skills and shortcuts; the account's other characters, deleted or not, stay.
 
 Accounts have no delete operation.
 

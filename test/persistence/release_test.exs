@@ -202,6 +202,11 @@ defmodule Persistence.ReleaseTest do
       end
 
       assert_raise RuntimeError, "No character with the id #{c.id + 100}.", fn -> restore(c.id + 100) end
+
+      assert_raise RuntimeError, "No character with the id 99999999999999999999.", fn ->
+        restore(99_999_999_999_999_999_999)
+      end
+
       assert_raise RuntimeError, "Character #{c.id} is not deleted.", fn -> restore(c.id) end
     end
 

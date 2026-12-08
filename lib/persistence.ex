@@ -350,6 +350,9 @@ defmodule Persistence do
   """
   @spec restore_character(pos_integer()) ::
           {:ok, restored()} | {:error, :not_found | :not_deleted | :slot_in_use | :name_taken | :database}
+  # An id above the 64-bit range is not a character; the database would refuse it as a parameter.
+  def restore_character(id) when is_integer(id) and id > 9_223_372_036_854_775_807, do: {:error, :not_found}
+
   def restore_character(id) when is_integer(id) and id > 0 do
     repo = Repo.active()
 
