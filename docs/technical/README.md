@@ -53,7 +53,7 @@ flowchart TD
 
 ## Processes
 
-[`processes.md`](processes.md) describes the listener and the connection process. [`sight.md`](sight.md) describes who sees whom on a map instance (`Zone.Grid`, `Zone.Sight`); `Zone.Chat` holds the rules of chat and shout and the spam filter ([`flows/chat.md`](flows/chat.md)). [`movement.md`](movement.md) describes walking, running and stopping (`Zone.Mover`, the checks of `Zone.MapInstance`); [`flows/actions.md`](flows/actions.md) the emotes, the jump, the stance and the emote state of a player.
+[`processes.md`](processes.md) describes the listener and the connection process, and `Zone.Presence`, the Zone connection's side of the seam to its map instance. [`sight.md`](sight.md) describes who sees whom on a map instance (`Zone.Grid`, `Zone.Sight`); `Zone.Chat` holds the rules of chat and shout and the spam filter ([`flows/chat.md`](flows/chat.md)). [`movement.md`](movement.md) describes walking, running and stopping (`Zone.Mover`, the checks of `Zone.MapInstance`); [`flows/actions.md`](flows/actions.md) the emotes, the jump, the stance and the emote state of a player.
 
 ## Telemetry
 

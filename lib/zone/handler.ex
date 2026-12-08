@@ -10,18 +10,24 @@ defmodule Zone.Handler do
   map login on the connection monitors the session and closes when it ends.
 
   An accepted map login loads the character (`Persistence.load_character/3`), builds its `Zone.Player`, enters it
-  into the map instance (mode 0) and sends the burst of `Zone.MapEntry.login/1`. Any failure there answers
-  `0x1804 {0x142, 0xFF}` and closes with one `warning` line. On `0x1803` the player becomes visible (mode 1), the
+  into the map instance (mode 0, `Zone.Presence.enter/3`) and sends the burst of `Zone.MapEntry.login/1`. Any failure
+  there answers `0x1804 {0x142, 0xFF}` and closes with one `warning` line; a map instance that dies during the entry
+  closes with `map instance lost` and no `0x1804`. From then on the connection keeps a `Zone.Presence` for the map
+  entry (map instance, handle, world number, character id, name, admin level, time of the entry), not the player;
+  level, map and position are read from the live player on the map instance at the moment of use. Every call to the
+  map instance goes through `Zone.Presence`. On `0x1803` the player becomes visible (mode 1), the
   Zone sends the burst of `Zone.MapEntry.login_complete/1` and the WorldManager session sends its own
   (`Cluster.Sessions.map_login_done/1`). `0x200B` is accepted without an answer; `0x302C` and `0x3020` get the
   empty answers of `Zone.MapEntry.Placeholders`.
 
-  The leave path (flow: `docs/technical/flows/leave-world.md`): the player is removed from the map instance and
-  saved (`Persistence.save_character/4`, with the play minutes since the map entry and the logout time). It runs when
-  the session asks (`0x0C18 {1}`, `Cluster.Sessions.leave_world/1`; the connection stays open in step `:left`) and
-  when the connection ends for any reason but a kill (`terminate/1`): the client closed it, the session ended or was
-  replaced, the map instance stopped in order (the connection saves the snapshot the map sent) or the listener
-  stopped. A lost map instance closes the connection without a save. From `0x1803` on the player is auto-saved every
+  The leave path (flow: `docs/technical/flows/leave-world.md`, `Zone.Presence.leave/1`): the player is removed from
+  the map instance and saved, with the play minutes since the map entry and the logout time. It runs when the session
+  asks (`0x0C18 {1}`, `Cluster.Sessions.leave_world/1`; the connection stays open in step `:left`) and when the
+  connection ends for any reason but a kill (`terminate/1`): the client closed it, the session ended or was replaced,
+  or the listener stopped. A map instance stopped in order sends a snapshot of the player; the connection saves it,
+  then closes. A lost map instance (the `:DOWN`, or any request that finds it dead) closes the connection with
+  `map instance lost` and saves nothing; a leave that finds it dead writes
+  `save at leave failed: character <id>, map instance lost`. From `0x1803` on the player is auto-saved every
   10 minutes; a failed auto-save writes an `error` line and the player stays. `0x1071` and `0x1072` are accepted
   without effect: there are no logout timers.
 
@@ -33,10 +39,8 @@ defmodule Zone.Handler do
 
   Movement (flow: `docs/technical/flows/movement.md`): in the world, `0x2017` walk, `0x2019` run and `0x2012` stop go
   to the map instance (`Zone.MapInstance.move/5`, `stop/3`), which checks them against the server position and the
-  block data. Every answer (`0x201B`, `0x204A`) and every packet for this player comes as
-  `{:cluster, {:packets, packets}}`; the map sends them before it replies, so the connection takes them from its
-  mailbox right after the call and sends them before it reads the next frame (a heartbeat in the same TCP read would
-  otherwise be answered first). Before the world these packets get no answer.
+  block data. The calls go through `Zone.Presence`; `Zone.MapInstance` states in its specs how the caller's packets
+  of each operation arrive. Before the world these packets get no answer.
 
   Chat (flow: `docs/technical/flows/chat.md`): in the world, `0x2001` (normal chat) and `0x201E` (shout) go to the
   map instance (`Zone.MapInstance.chat/4`), which checks them with `Zone.Chat` and relays `0x2002` to the speaker and
@@ -57,7 +61,8 @@ defmodule Zone.Handler do
   the map instance sends `0x1809` and returns to step `:loading`; the next `0x1803` runs the burst again (one auto-save
   timer per connection). A change to another map instance of this node with the same `FieldList` machine number (the
   original's "same zone") also sends `0x1809` on the same connection, the handle kept; the player moves to the target
-  instance (`Zone.MapInstance.enter/3`), and a handle in use there falls back to `0x180A`. The new connection redeems
+  instance (`Zone.Presence.hand_over/4`), and a handle in use there falls back to `0x180A`. The change runs in
+  `Zone.Link.run/4` with the live player fetched just before. The new connection redeems
   the reservation as a `Cluster.Reservation.Entry` of kind `:map_change`: no database load, the parked player arrives on the reserved map and
   position (`Zone.Player.arrive/4`).
 
@@ -76,7 +81,7 @@ defmodule Zone.Handler do
   `&adminlevel` answers "Admin level is <n>". `&hide`, `&show` and `&dimension <n>` go to the map instance
   (`Zone.MapInstance.action/3`). `&kickout <name>` finds the session of the name on any node and kicks it
   (`Cluster.Sessions.kick/2`), answering "<name> is banned" (P02-B41 fixed) or "<name> is not in game" (Z11-B6
-  fixed); it does not wait for the kick. `&linkto` runs the map change (`Zone.Link.run/5`) to a free spot of the own
+  fixed); it does not wait for the kick. `&linkto` runs the map change (`Zone.Link.run/4`) to a free spot of the own
   map (no argument), the `RegenX` / `RegenY` point of `MapInfo` (`<map>`) or a point (`<map> <x> <y>`); an unknown
   map, a map that is not running and `&linkto -` answer "Invalid map name". A kick of this connection's character
   (`{:cluster, :kicked}` from the session) closes the connection; `terminate/1` saves the player.
@@ -117,22 +122,17 @@ defmodule Zone.Handler do
   @menu_reach2 1_000_000
 
   @enforce_keys [:checksums]
-  defstruct [:checksums, step: :login, session: :none, entry: :none, map: :none, player: :none, entered_at: :none] ++
-              [menu: :none, auto_save?: false]
+  defstruct [:checksums, step: :login, session: :none, entry: :none, presence: :none, menu: :none, auto_save?: false]
 
   @type t :: %__MODULE__{
           checksums: [GameData.ClientData.checksum()],
           step: :login | :loading | :in_world | :left,
           session: :none | pid(),
           entry: :none | Cluster.Reservation.Entry.t(),
-          map: :none | pid() | :stopped,
-          player: :none | Zone.Player.t(),
-          entered_at: :none | integer(),
+          presence: :none | Zone.Presence.t(),
           menu: :none | {Zone.Link.dest(), Zone.Grid.point(), binary()},
           auto_save?: boolean()
         }
-
-  @type entry_failure :: :not_found | :database | :no_map | :game_data | :no_block_data | :full | :no_free_cell
 
   @impl Net.Handler
   def init(_settings), do: %__MODULE__{checksums: GameData.client_checksums()}
@@ -153,8 +153,8 @@ defmodule Zone.Handler do
     end
   end
 
-  def handle_packet(%__MODULE__{step: :loading, player: %Zone.Player{} = p} = state, %MapLogincompleteCmd{}),
-    do: {state, [{:perform, {:login_complete, state.map, p.handle, state.session, state.auto_save?}}]}
+  def handle_packet(%__MODULE__{step: :loading, presence: %Zone.Presence{} = p} = state, %MapLogincompleteCmd{}),
+    do: {state, [{:perform, {:login_complete, p, state.session, state.auto_save?}}]}
 
   # Accepted without an answer, as the original after a map login (issue 88).
   def handle_packet(%__MODULE__{step: step} = state, %ActEndoftradeCmd{}) when step in [:loading, :in_world],
@@ -173,25 +173,25 @@ defmodule Zone.Handler do
   def handle_packet(%__MODULE__{step: step} = state, %CharLogoutcancelCmd{}) when step in [:loading, :in_world],
     do: {state, []}
 
-  def handle_packet(%__MODULE__{step: :in_world, player: %Zone.Player{} = p} = state, %BriefinfoInformCmd{handle: h}),
-    do: {state, [{:perform, {:inform, state.map, p.handle, h}}]}
+  def handle_packet(%__MODULE__{step: :in_world, presence: %Zone.Presence{} = p} = state, %BriefinfoInformCmd{handle: h}),
+      do: {state, [{:perform, {:inform, p, h}}]}
 
-  def handle_packet(%__MODULE__{step: :in_world, player: %Zone.Player{} = p} = state, %ActMovewalkCmd{} = m),
-    do: {state, [{:perform, {:move, state.map, p.handle, :walk, {m.from_x, m.from_y}, {m.to_x, m.to_y}}}]}
+  def handle_packet(%__MODULE__{step: :in_world, presence: %Zone.Presence{} = p} = state, %ActMovewalkCmd{} = m),
+    do: {state, [{:perform, {:move, p, :walk, {m.from_x, m.from_y}, {m.to_x, m.to_y}}}]}
 
-  def handle_packet(%__MODULE__{step: :in_world, player: %Zone.Player{} = p} = state, %ActMoverunCmd{} = m),
-    do: {state, [{:perform, {:move, state.map, p.handle, :run, {m.from_x, m.from_y}, {m.to_x, m.to_y}}}]}
+  def handle_packet(%__MODULE__{step: :in_world, presence: %Zone.Presence{} = p} = state, %ActMoverunCmd{} = m),
+    do: {state, [{:perform, {:move, p, :run, {m.from_x, m.from_y}, {m.to_x, m.to_y}}}]}
 
-  def handle_packet(%__MODULE__{step: :in_world, player: %Zone.Player{} = p} = state, %ActStopReq{x: x, y: y}),
-    do: {state, [{:perform, {:stop, state.map, p.handle, {x, y}}}]}
+  def handle_packet(%__MODULE__{step: :in_world, presence: %Zone.Presence{} = p} = state, %ActStopReq{x: x, y: y}),
+    do: {state, [{:perform, {:stop, p, {x, y}}}]}
 
   # A line starting with & is a GM command, checked before every chat rule; never shown as chat.
-  def handle_packet(%__MODULE__{step: :in_world, player: %Zone.Player{admin_level: 0}} = state, %ActChatReq{
+  def handle_packet(%__MODULE__{step: :in_world, presence: %Zone.Presence{admin_level: 0}} = state, %ActChatReq{
         content: "&" <> _
       }),
       do: {state, []}
 
-  def handle_packet(%__MODULE__{step: :in_world, player: %Zone.Player{} = p} = state, %ActChatReq{
+  def handle_packet(%__MODULE__{step: :in_world, presence: %Zone.Presence{} = p} = state, %ActChatReq{
         content: "&" <> _ = content
       }),
       do: {state, gm_command(state, p, content)}
@@ -199,59 +199,59 @@ defmodule Zone.Handler do
   def handle_packet(%__MODULE__{step: :in_world} = state, %ActChatReq{item_link_count: n}) when n > @max_item_links,
     do: {state, [{:log, :info, "chat dropped: #{n} item links"}]}
 
-  def handle_packet(%__MODULE__{step: :in_world, player: %Zone.Player{} = p} = state, %ActChatReq{} = req),
-    do: {state, [{:perform, {:chat, state.map, p.handle, :normal, line(req)}}]}
+  def handle_packet(%__MODULE__{step: :in_world, presence: %Zone.Presence{} = p} = state, %ActChatReq{} = req),
+    do: {state, [{:perform, {:chat, p, :normal, line(req)}}]}
 
   def handle_packet(%__MODULE__{step: :in_world} = state, %ActShoutCmd{item_link_count: n}) when n > @max_item_links,
     do: {state, [{:log, :info, "shout dropped: #{n} item links"}]}
 
-  def handle_packet(%__MODULE__{step: :in_world, player: %Zone.Player{} = p} = state, %ActShoutCmd{} = req),
-    do: {state, [{:perform, {:chat, state.map, p.handle, :shout, line(req)}}]}
+  def handle_packet(%__MODULE__{step: :in_world, presence: %Zone.Presence{} = p} = state, %ActShoutCmd{} = req),
+    do: {state, [{:perform, {:chat, p, :shout, line(req)}}]}
 
-  def handle_packet(%__MODULE__{step: :in_world, player: %Zone.Player{} = p} = state, %ActNpcclickCmd{npc_handle: h}),
-    do: {state, [{:perform, {:npc_click, state.map, p.handle, h}}]}
+  def handle_packet(%__MODULE__{step: :in_world, presence: %Zone.Presence{} = p} = state, %ActNpcclickCmd{npc_handle: h}),
+      do: {state, [{:perform, {:npc_click, p, h}}]}
 
   def handle_packet(
-        %__MODULE__{step: :in_world, player: %Zone.Player{} = p, menu: {dest, origin, name}} = state,
+        %__MODULE__{step: :in_world, presence: %Zone.Presence{} = p, menu: {dest, origin, name}} = state,
         %MenuServermenuAck{reply: 0}
       ),
-      do:
-        {%{state | menu: :none},
-         [{:perform, {:link, {:gate, name, origin}, state.map, p, state.entered_at, state.session, dest}}]}
+      do: {%{state | menu: :none}, [{:perform, {:link, {:gate, name, origin}, p, state.session, dest}}]}
 
   def handle_packet(%__MODULE__{step: :in_world} = state, %MenuServermenuAck{}), do: {%{state | menu: :none}, []}
 
-  def handle_packet(%__MODULE__{step: :in_world, player: %Zone.Player{} = p} = state, %MapTownportalReq{index: i}),
-    do: {state, [{:perform, {:town_portal, i, state.map, p, state.entered_at, state.session}}]}
+  def handle_packet(%__MODULE__{step: :in_world, presence: %Zone.Presence{} = p} = state, %MapTownportalReq{index: i}),
+    do: {state, [{:perform, {:town_portal, i, p, state.session}}]}
 
   def handle_packet(%__MODULE__{step: :loading} = state, %MapTownportalReq{}),
     do: {state, [{:send, %MapTownportalAck{error: 0x19C2}}]}
 
-  def handle_packet(%__MODULE__{step: :in_world, player: %Zone.Player{} = p} = state, %ActEmoticonCmd{emoticon_id: id}) do
+  def handle_packet(%__MODULE__{step: :in_world, presence: %Zone.Presence{} = p} = state, %ActEmoticonCmd{
+        emoticon_id: id
+      }) do
     case GameData.fetch(GameData.ActionViewInfo, id) do
       # a charged emote plays through an item (milestone 9)
       {:ok, %{action_type: 2}} -> {state, [{:log, :info, "emote ignored: charged emote #{id}"}]}
-      {:ok, _row} -> {state, [{:perform, {:action, state.map, p.handle, {:emote, id}}}]}
+      {:ok, _row} -> {state, [{:perform, {:action, p, {:emote, id}}}]}
       :error -> {state, [{:log, :info, "emote ignored: unknown id #{id}"}]}
     end
   end
 
-  def handle_packet(%__MODULE__{step: :in_world, player: %Zone.Player{} = p} = state, %ActEmoticonstopCmd{} = e) do
+  def handle_packet(%__MODULE__{step: :in_world, presence: %Zone.Presence{} = p} = state, %ActEmoticonstopCmd{} = e) do
     case GameData.fetch(GameData.ActionViewInfo, e.emoticon_id) do
       {:ok, _row} ->
-        {state, [{:perform, {:action, state.map, p.handle, {:emote_stop, e.emoticon_id, e.emoticon_frame}}}]}
+        {state, [{:perform, {:action, p, {:emote_stop, e.emoticon_id, e.emoticon_frame}}}]}
 
       :error ->
         {state, [{:log, :info, "emote stop ignored: unknown id #{e.emoticon_id}"}]}
     end
   end
 
-  def handle_packet(%__MODULE__{step: :in_world, player: %Zone.Player{} = p} = state, %ActJumpCmd{}),
-    do: {state, [{:perform, {:action, state.map, p.handle, :jump}}]}
+  def handle_packet(%__MODULE__{step: :in_world, presence: %Zone.Presence{} = p} = state, %ActJumpCmd{}),
+    do: {state, [{:perform, {:action, p, :jump}}]}
 
-  def handle_packet(%__MODULE__{step: :in_world, player: %Zone.Player{} = p} = state, %ActChangemodeReq{mode: mode})
+  def handle_packet(%__MODULE__{step: :in_world, presence: %Zone.Presence{} = p} = state, %ActChangemodeReq{mode: mode})
       when mode in [1, 2],
-      do: {state, [{:perform, {:action, state.map, p.handle, {:stance, mode}}}]}
+      do: {state, [{:perform, {:action, p, {:stance, mode}}}]}
 
   def handle_packet(%__MODULE__{step: :in_world} = state, %ActChangemodeReq{mode: mode}),
     do: {state, [{:log, :info, "stance ignored: mode #{mode}"}]}
@@ -279,10 +279,11 @@ defmodule Zone.Handler do
          {:close, :info, "map login refused: " <> text(reason)}
        ]}
 
-  def handle_info(state, {:entered, {:ok, map, player, entered_at}}),
-    do:
-      {%{state | step: :loading, map: map, player: player, entered_at: entered_at},
-       for(p <- Zone.MapEntry.login(player), do: {:send, p})}
+  def handle_info(state, {:entered, {:ok, presence, player}}),
+    do: {%{state | step: :loading, presence: presence}, for(p <- Zone.MapEntry.login(player), do: {:send, p})}
+
+  # No 0x1804: as before the guard, when the connection crashed there.
+  def handle_info(state, {:entered, {:error, :map_lost}}), do: lost(state)
 
   # 0x142: the original's code when the player cannot be placed on the map.
   def handle_info(state, {:entered, {:error, reason}}),
@@ -293,16 +294,20 @@ defmodule Zone.Handler do
          {:close, :warning, "map entry failed: " <> entry_text(reason)}
        ]}
 
+  # Any request that found the map instance dead: one close, nothing sent.
+  def handle_info(state, {tag, {:error, :map_lost}})
+      when tag in [:login_completed, :informed, :moved, :chatted, :npc_clicked, :town_portal, :gm_linkto],
+      do: lost(state)
+
   def handle_info(state, {:login_completed, {:ok, packets}}),
     do: {%{state | step: :in_world, auto_save?: true}, for(p <- packets, do: {:send, p})}
 
   def handle_info(state, {:login_completed, {:error, :not_entered}}),
     do: {state, [{:close, :warning, "map login complete failed: not on the map"}]}
 
-  def handle_info(state, {:informed, packets}), do: {state, for(p <- packets, do: {:send, p})}
-
-  def handle_info(state, {:moved, packets}), do: {state, for(p <- packets, do: {:send, p})}
-  def handle_info(state, {:chatted, packets}), do: {state, for(p <- packets, do: {:send, p})}
+  def handle_info(state, {:informed, {:ok, packets}}), do: {state, for(p <- packets, do: {:send, p})}
+  def handle_info(state, {:moved, {:ok, packets}}), do: {state, for(p <- packets, do: {:send, p})}
+  def handle_info(state, {:chatted, {:ok, packets}}), do: {state, for(p <- packets, do: {:send, p})}
 
   def handle_info(state, {:server_parameters, %{level: level, delay_s: delay}}),
     do: {state, [{:send, %MiscServerparameterAck{shout_level: level, shout_delay: delay}}]}
@@ -317,16 +322,19 @@ defmodule Zone.Handler do
   def handle_info(state, {:cluster, {:packets, _packets}}), do: {state, []}
 
   def handle_info(%__MODULE__{session: pid} = state, {:down, pid}), do: {state, [{:close, :info, "session ended"}]}
-
-  # terminate/1 then finds the map dead and saves nothing.
-  def handle_info(%__MODULE__{map: pid} = state, {:down, pid}), do: {state, [{:close, :warning, "map instance lost"}]}
+  def handle_info(%__MODULE__{presence: %Zone.Presence{map: pid}} = state, {:down, pid}), do: lost(state)
   def handle_info(state, {:down, _other}), do: {state, []}
 
-  def handle_info(%__MODULE__{step: step} = state, {:cluster, {:map_stopped, player}})
+  # The snapshot the map sent is saved at once, then the connection closes.
+  def handle_info(%__MODULE__{step: step, presence: %Zone.Presence{} = p} = state, {:cluster, {:map_stopped, player}})
       when step in [:loading, :in_world],
-      do: {%{state | map: :stopped, player: player}, [{:close, :info, "map instance stopped"}]}
+      do: {state, [{:perform, {:leave_stopped, p, player}}]}
 
   def handle_info(state, {:cluster, {:map_stopped, _player}}), do: {state, []}
+
+  # the snapshot is saved; the save line comes before the close line
+  def handle_info(state, {:stopped, lines}),
+    do: {%{state | step: :left, presence: :none, menu: :none}, lines ++ [{:close, :info, "map instance stopped"}]}
 
   def handle_info(state, {:cluster, :session_replaced}), do: {state, [{:close, :info, "session replaced"}]}
   def handle_info(state, {:cluster, :kicked}), do: {state, [{:close, :info, "kicked"}]}
@@ -334,17 +342,20 @@ defmodule Zone.Handler do
   def handle_info(state, {:gm_notice, text}), do: {state, [{:send, %ActNoticeCmd{unused: 0, text: text}}]}
   def handle_info(state, {:gm_ignored, text}), do: {state, [{:log, :info, text}]}
 
-  def handle_info(%__MODULE__{step: :in_world, map: map, player: %Zone.Player{} = p} = state, {:timer, :auto_save})
-      when is_pid(map),
-      do: {state, [{:perform, {:auto_save, map, p}}]}
+  def handle_info(%__MODULE__{step: :in_world, presence: %Zone.Presence{} = p} = state, {:timer, :auto_save}),
+    do: {state, [{:perform, {:auto_save, p}}]}
 
   # not in world (a 0x1809 in progress): the next 0x1803 arms the timer again
   def handle_info(state, {:timer, :auto_save}), do: {%{state | auto_save?: false}, []}
 
   def handle_info(state, {:auto_saved, _id, :ok}), do: {state, []}
+  def handle_info(state, {:auto_saved, _id, {:error, :map_lost}}), do: lost(state)
 
-  def handle_info(state, {:auto_saved, id, {:error, reason}}),
+  def handle_info(state, {:auto_saved, id, {:error, {:save, reason}}}),
     do: {state, [{:log, :error, "auto-save failed: character #{id}, " <> save_text(reason)}]}
+
+  def handle_info(state, {:auto_saved, id, {:error, :not_on_map}}),
+    do: {state, [{:log, :error, "auto-save failed: character #{id}, " <> save_text(:not_on_map)}]}
 
   def handle_info(state, {:npc_clicked, :none}), do: {state, []}
   def handle_info(state, {:npc_clicked, {:log, level, text}}), do: {state, [{:log, level, text}]}
@@ -353,49 +364,50 @@ defmodule Zone.Handler do
 
   def handle_info(state, {:town_portal_refused, code}), do: {state, [{:send, %MapTownportalAck{error: code}}]}
 
-  # The line comes before the answers, as the WorldManager refusals do: a reader of the answers finds it written.
-  def handle_info(state, {:linked, origin, p, dest, {:other, cmd}}),
-    do:
-      {%{state | step: :left, map: :none, player: :none, menu: :none},
-       [map_change_line(p, dest) | ack(origin)] ++ [{:send, cmd}]}
+  def handle_info(state, {:linked, _origin, _from, _dest, {:error, :map_lost}}), do: lost(state)
 
-  def handle_info(state, {:linked, origin, _p, _dest, {:same, player, cmd}}),
-    do: {%{state | step: :loading, player: player, menu: :none}, ack(origin) ++ [{:send, cmd}]}
+  # The line comes before the answers, as the WorldManager refusals do: a reader of the answers finds it written.
+  def handle_info(state, {:linked, origin, from, dest, {:other, cmd}}),
+    do:
+      {%{state | step: :left, presence: :none, menu: :none},
+       [map_change_line(from, dest) | ack(origin)] ++ [{:send, cmd}]}
+
+  def handle_info(state, {:linked, origin, _from, _dest, {:same, cmd}}),
+    do: {%{state | step: :loading, menu: :none}, ack(origin) ++ [{:send, cmd}]}
 
   # One connection, one auto-save timer: the next 0x1803 arms it again.
-  def handle_info(state, {:linked, origin, p, dest, {:moved, map, player, cmd}}),
+  def handle_info(state, {:linked, origin, from, dest, {:moved, presence, cmd}}),
     do:
-      {%{state | step: :loading, map: map, player: player, menu: :none},
-       [map_change_line(p, dest) | ack(origin)] ++ [{:send, cmd}]}
+      {%{state | step: :loading, presence: presence, menu: :none},
+       [map_change_line(from, dest) | ack(origin)] ++ [{:send, cmd}]}
 
   # The player is saved and removed already; nothing to answer.
-  def handle_info(state, {:linked, _origin, _p, _dest, {:error, :no_session}}),
-    do:
-      {%{state | step: :left, map: :none, player: :none, menu: :none},
-       [{:close, :warning, "map change failed: no session"}]}
+  def handle_info(state, {:linked, _origin, _from, _dest, {:error, :no_session}}),
+    do: {%{state | step: :left, presence: :none, menu: :none}, [{:close, :warning, "map change failed: no session"}]}
 
-  def handle_info(state, {:linked, _origin, _p, _dest, {:error, :too_far}}),
+  def handle_info(state, {:linked, _origin, _from, _dest, {:error, :too_far}}),
     do: {state, [{:log, :debug, "server menu answer dropped: too far from where the menu opened"}]}
 
-  def handle_info(state, {:linked, :gm, _p, _dest, {:error, reason}}) when reason in [:not_running, :no_map_info],
+  def handle_info(state, {:linked, :gm, _from, _dest, {:error, reason}}) when reason in [:not_running, :no_map_info],
     do: {state, [{:send, %ActNoticeCmd{unused: 0, text: "Invalid map name"}}]}
 
   # The line comes before the answer, as the WorldManager refusals do.
-  def handle_info(state, {:linked, origin, p, dest, {:error, reason}}),
-    do: {state, [{:log, level(reason), refusal_text(origin, p, dest, reason)} | refuse(origin)]}
+  def handle_info(state, {:linked, origin, from, dest, {:error, reason}}),
+    do: {state, [{:log, level(reason), refusal_text(origin, from, dest, reason)} | refuse(origin)]}
 
-  def handle_info(state, {:left, lines}), do: {%{state | step: :left, map: :none, player: :none}, lines}
+  def handle_info(state, {:left, lines}), do: {%{state | step: :left, presence: :none}, lines}
 
   # The session leaves the world (0x0C18 {1}); the reply goes out after the save.
   @impl Net.Handler
-  def handle_call(%__MODULE__{step: step} = state, :leave) when step in [:loading, :in_world],
-    do: {:ok, state, [{:perform, {:leave, state.map, state.player, state.entered_at}}]}
+  def handle_call(%__MODULE__{step: step, presence: %Zone.Presence{} = p} = state, :leave)
+      when step in [:loading, :in_world],
+      do: {:ok, state, [{:perform, {:leave, p}}]}
 
   def handle_call(state, :leave), do: {:ok, state, []}
 
   @impl Net.Handler
-  def terminate(%__MODULE__{step: step, player: %Zone.Player{} = p} = state) when step in [:loading, :in_world],
-    do: leave(state.map, p, state.entered_at)
+  def terminate(%__MODULE__{step: step, presence: %Zone.Presence{} = p}) when step in [:loading, :in_world],
+    do: left(Zone.Presence.leave(p), p)
 
   def terminate(_state), do: []
 
@@ -412,33 +424,10 @@ defmodule Zone.Handler do
     {:redeemed, result}
   end
 
-  def perform({:enter, %Cluster.Reservation.Entry{kind: :map_change} = entry}) do
-    result =
-      with {:ok, map} <- whereis(entry),
-           {:ok, player} <- Zone.Player.arrive(entry.player, entry, address(), self()),
-           {:ok, entered} <- Zone.MapInstance.enter(map, player) do
-        _ = Process.monitor(map)
-        {:ok, map, entered, Clock.monotonic_time(:millisecond)}
-      end
+  def perform({:enter, entry}), do: {:entered, Zone.Presence.enter(entry, address(), self())}
 
-    {:entered, result}
-  end
-
-  def perform({:enter, %Cluster.Reservation.Entry{kind: :first_entry} = entry}) do
-    result =
-      with {:ok, character} <- Persistence.load_character(entry.world_no, entry.user_no, entry.character_id),
-           {:ok, map} <- whereis(entry),
-           {:ok, player} <- Zone.Player.new(character, entry, address(), self()),
-           {:ok, entered} <- Zone.MapInstance.enter(map, player) do
-        _ = Process.monitor(map)
-        {:ok, map, entered, Clock.monotonic_time(:millisecond)}
-      end
-
-    {:entered, result}
-  end
-
-  def perform({:login_complete, map, handle, session, timer?}) do
-    result = Zone.MapInstance.login_complete(map, handle)
+  def perform({:login_complete, p, session, timer?}) do
+    result = Zone.Presence.login_complete(p)
 
     _ =
       with {:ok, _packets} <- result do
@@ -450,44 +439,33 @@ defmodule Zone.Handler do
     {:login_completed, result}
   end
 
-  def perform({:auto_save, map, p}) do
+  def perform({:auto_save, p}) do
     _ = auto_save_timer()
-
-    result =
-      case current(map, p.handle) do
-        {:ok, player} -> Persistence.save_character(p.world_no, p.character.id, Zone.Player.saved(player), :auto)
-        :error -> {:error, :not_on_map}
-      end
-
-    {:auto_saved, p.character.id, result}
+    {:auto_saved, p.character_id, Zone.Presence.auto_save(p)}
   end
 
-  def perform({:leave, map, player, entered_at}), do: {:left, leave(map, player, entered_at)}
+  def perform({:leave, p}), do: {:left, left(Zone.Presence.leave(p), p)}
+  def perform({:leave_stopped, p, snapshot}), do: {:stopped, left(Zone.Presence.leave_stopped(p, snapshot), p)}
 
-  def perform({:npc_click, map, own, h}) do
-    case Zone.MapInstance.npc(map, own, h) do
-      {:ok, npc, point} -> {:npc_clicked, gate_menu(npc, h, point)}
-      :error -> {:npc_clicked, :none}
+  def perform({:npc_click, p, h}) do
+    case Zone.Presence.npc(p, h) do
+      {:ok, {npc, point}} -> {:npc_clicked, gate_menu(npc, h, point)}
+      {:error, :no_npc} -> {:npc_clicked, :none}
+      {:error, :map_lost} = lost -> {:npc_clicked, lost}
     end
   end
 
-  def perform({:link, {:gate, _name, origin} = how, map, p, entered_at, session, dest}) do
-    case current(map, p.handle) do
-      {:ok, %Zone.Player{x: x, y: y}} ->
+  def perform({:link, {:gate, _name, origin} = how, p, session, dest}) do
+    case Zone.Presence.current(p) do
+      {:ok, %Zone.Player{x: x, y: y} = live} ->
         if dist2({x, y}, origin) <= @menu_reach2,
-          do: {:linked, how, p, dest, Zone.Link.run(map, p, entered_at, session, dest)},
-          else: {:linked, how, p, dest, {:error, :too_far}}
+          do: {:linked, how, from(p, live.map), dest, Zone.Link.run(p, live, session, dest)},
+          else: {:linked, how, from(p, live.map), dest, {:error, :too_far}}
 
-      :error ->
-        {:linked, how, p, dest, {:error, :not_on_map}}
+      {:error, reason} ->
+        {:linked, how, from(p, :none), dest, {:error, reason}}
     end
   end
-
-  def perform({:link, :town_portal, map, p, entered_at, session, dest}),
-    do: {:linked, :town_portal, p, dest, Zone.Link.run(map, p, entered_at, session, dest)}
-
-  def perform({:link, :gm, map, p, entered_at, session, dest}),
-    do: {:linked, :gm, p, dest, Zone.Link.run(map, p, entered_at, session, dest)}
 
   def perform({:kickout, world_no, name}) do
     case Cluster.Sessions.find_character(world_no, name) do
@@ -500,52 +478,58 @@ defmodule Zone.Handler do
     end
   end
 
-  def perform({:gm_linkto, [], map, p, entered_at, session}) do
-    case free_spot(map) do
-      {:ok, {x, y}} -> perform({:link, :gm, map, p, entered_at, session, %{map: p.map, map_client: p.map, x: x, y: y}})
-      :error -> {:gm_ignored, "&linkto ignored: no free spot found"}
+  def perform({:gm_linkto, [], p, session}) do
+    with {:ok, {x, y}} <- Zone.Presence.free_spot(p),
+         {:ok, live} <- Zone.Presence.current(p) do
+      dest = %{map: live.map, map_client: live.map, x: x, y: y}
+      {:linked, :gm, from(p, live.map), dest, Zone.Link.run(p, live, session, dest)}
+    else
+      {:error, :no_free_spot} -> {:gm_ignored, "&linkto ignored: no free spot found"}
+      {:error, :not_on_map} -> {:linked, :gm, from(p, :none), :none, {:error, :not_on_map}}
+      {:error, :map_lost} = lost -> {:gm_linkto, lost}
     end
   end
 
   # shortcut: &linkto - (back to the normal location) is not built (issue 93)
-  def perform({:gm_linkto, ["-" <> _ | _], _map, _p, _entered_at, _session}), do: {:gm_notice, "Invalid map name"}
+  def perform({:gm_linkto, ["-" <> _ | _], _p, _session}), do: {:gm_notice, "Invalid map name"}
 
-  def perform({:gm_linkto, [name | rest], map, p, entered_at, session}) do
+  def perform({:gm_linkto, [name | rest], p, session}) do
     with {:ok, info} <- GameData.fetch(GameData.MapInfo, name),
          {x, y} when x >= 0 and y >= 0 <- linkto_point(rest, info) do
-      perform({:link, :gm, map, p, entered_at, session, %{map: name, map_client: name, x: x, y: y}})
+      link(:gm, p, session, %{map: name, map_client: name, x: x, y: y})
     else
       :error -> {:gm_notice, "Invalid map name"}
       {_x, _y} -> {:gm_ignored, "&linkto ignored: coordinates out of range"}
     end
   end
 
-  # not in the original: it accepts 0x181A anywhere, a free teleport for a modified client
-  def perform({:town_portal, i, map, p, entered_at, session}) do
-    with true <- Zone.MapInstance.near_npc?(map, p.handle, "Gate_Town"),
-         {:ok, dest} <- Zone.Link.town_portal(i, p.character.level) do
-      perform({:link, :town_portal, map, p, entered_at, session, dest})
+  # not in the original: it accepts 0x181A anywhere, a free teleport for a modified client.
+  # The level is the live one.
+  def perform({:town_portal, i, p, session}) do
+    with {:ok, true} <- Zone.Presence.near_npc(p, "Gate_Town"),
+         {:ok, live} <- Zone.Presence.current(p),
+         {:ok, dest} <- Zone.Link.town_portal(i, live.character.level) do
+      {:linked, :town_portal, from(p, live.map), dest, Zone.Link.run(p, live, session, dest)}
     else
-      false -> {:town_portal_refused, 0x19C2}
-      {:error, code} -> {:town_portal_refused, code}
+      {:ok, false} -> {:town_portal_refused, 0x19C2}
+      {:error, :not_on_map} -> {:town_portal_refused, 0x19C2}
+      {:error, :map_lost} = lost -> {:town_portal, lost}
+      {:error, code} when is_integer(code) -> {:town_portal_refused, code}
     end
   end
 
-  def perform({:inform, map, own, handle}), do: {:informed, Zone.MapInstance.inform(map, own, handle)}
-
-  def perform({:move, map, own, kind, from, to}), do: moved(Zone.MapInstance.move(map, own, kind, from, to))
-
-  def perform({:stop, map, own, loc}), do: moved(Zone.MapInstance.stop(map, own, loc))
-  def perform({:action, map, own, action}), do: moved(Zone.MapInstance.action(map, own, action))
-
-  def perform({:chat, map, handle, kind, line}), do: {:chatted, Zone.MapInstance.chat(map, handle, kind, line)}
+  def perform({:inform, p, handle}), do: {:informed, Zone.Presence.inform(p, handle)}
+  def perform({:move, p, kind, from, to}), do: {:moved, Zone.Presence.move(p, kind, from, to)}
+  def perform({:stop, p, loc}), do: {:moved, Zone.Presence.stop(p, loc)}
+  def perform({:action, p, action}), do: {:moved, Zone.Presence.action(p, action)}
+  def perform({:chat, p, kind, line}), do: {:chatted, Zone.Presence.chat(p, kind, line)}
   def perform(:server_parameters), do: {:server_parameters, Zone.Chat.common().shout}
 
   # so_ply_AdminCommand (Z11 §1): the line is cut at 100 bytes and logged before the lookup (Z11-B1 fixed)
   defp gm_command(state, p, content) do
     line = binary_part(content, 0, min(byte_size(content), 100))
     {word, args} = Zone.GmCommand.parse(line)
-    log = {:log, :info, "GM command: character #{inspect(p.character.name)}: #{inspect(line)}"}
+    log = {:log, :info, "GM command: character #{inspect(p.name)}: #{inspect(line)}"}
     [log | gm(Zone.GmCommand.lookup(word, p.admin_level), word, args, state, p)]
   end
 
@@ -557,16 +541,16 @@ defmodule Zone.Handler do
   defp gm({:ok, :adminlevel}, _word, _args, _state, p),
     do: [{:send, %ActNoticeCmd{unused: 0, text: "Admin level is #{p.admin_level}"}}]
 
-  defp gm({:ok, :hide}, _word, _args, state, p), do: [{:perform, {:action, state.map, p.handle, :hide}}]
-  defp gm({:ok, :show}, _word, _args, state, p), do: [{:perform, {:action, state.map, p.handle, :show}}]
+  defp gm({:ok, :hide}, _word, _args, _state, p), do: [{:perform, {:action, p, :hide}}]
+  defp gm({:ok, :show}, _word, _args, _state, p), do: [{:perform, {:action, p, :show}}]
 
-  defp gm({:ok, :dimension}, _word, args, state, p),
-    do: [{:perform, {:action, state.map, p.handle, {:dimension, Zone.GmCommand.number(first(args))}}}]
+  defp gm({:ok, :dimension}, _word, args, _state, p),
+    do: [{:perform, {:action, p, {:dimension, Zone.GmCommand.number(first(args))}}}]
 
   defp gm({:ok, :kickout}, _word, args, _state, p), do: [{:perform, {:kickout, p.world_no, first(args)}}]
 
   defp gm({:ok, :linkto}, _word, args, state, p),
-    do: [{:perform, {:gm_linkto, args, state.map, p, state.entered_at, state.session}}]
+    do: [{:perform, {:gm_linkto, args, p, state.session}}]
 
   defp first([arg | _]), do: arg
   defp first([]), do: ""
@@ -575,60 +559,11 @@ defmodule Zone.Handler do
   defp linkto_point([xs, ys], _info), do: {Zone.GmCommand.number(xs), Zone.GmCommand.number(ys)}
   defp linkto_point(_rest, info), do: {info.regen_x, info.regen_y}
 
-  defp free_spot(map) do
-    Zone.MapInstance.free_spot(map)
-  catch
-    :exit, _ -> :error
-  end
-
-  # the packets the map instance sent this connection before its reply (one sender: they are in the mailbox)
-  defp moved(_result), do: {:moved, pushed([])}
-
-  defp pushed(acc) do
-    receive do
-      {:cluster, {:packets, packets}} -> pushed(acc ++ packets)
-    after
-      0 -> acc
-    end
-  end
-
   defp line(%{item_link_count: n, content: content, links: links}),
     do: %{item_link_count: n, content: content, links: links}
 
   defp auto_save_timer,
     do: Process.send_after(self(), {:timer, :auto_save}, Application.get_env(:pinata, :auto_save_ms, 600_000))
-
-  defp current(map, handle) do
-    Zone.MapInstance.player(map, handle)
-  catch
-    :exit, _ -> :error
-  end
-
-  # The one leave path: removed from the map (or the snapshot of a map stopped in order), then saved.
-  defp leave(:stopped, player, entered_at), do: save_at_leave(player, entered_at)
-
-  defp leave(map, player, entered_at) when is_pid(map) do
-    case remove(map, player.handle) do
-      {:ok, current} -> save_at_leave(current, entered_at)
-      :error -> []
-    end
-  end
-
-  defp remove(map, handle) do
-    Zone.MapInstance.leave(map, handle)
-  catch
-    :exit, _ -> :error
-  end
-
-  defp save_at_leave(p, entered_at) do
-    # max/2: a test clock can be set back while a connection is still in the world.
-    minutes = max(div(Clock.monotonic_time(:millisecond) - entered_at, 60_000), 0)
-
-    case Persistence.save_character(p.world_no, p.character.id, Zone.Player.saved(p), {:leave, minutes}) do
-      :ok -> [{:log, :info, "left the world: character #{p.character.id}, map #{p.map}"}]
-      {:error, reason} -> [{:log, :error, "save at leave failed: character #{p.character.id}, " <> save_text(reason)}]
-    end
-  end
 
   defp gate_menu(%Zone.Npc{row: %{map: map}} = npc, h, point) do
     case Zone.Link.gate(npc) do
@@ -649,8 +584,8 @@ defmodule Zone.Handler do
     end
   end
 
-  defp map_change_line(p, dest),
-    do: {:log, :info, "map change: character #{p.character.id}, map #{p.map} to #{dest.map}"}
+  defp map_change_line(from, dest),
+    do: {:log, :info, "map change: character #{from.character_id}, map #{from.map} to #{dest.map}"}
 
   defp ack(:town_portal), do: [{:send, %MapTownportalAck{error: 0x19C1}}]
   defp ack({:gate, _name, _origin}), do: []
@@ -666,14 +601,14 @@ defmodule Zone.Handler do
   defp level(:not_on_map), do: :warning
   defp level(:no_free_cell), do: :warning
 
-  defp refusal_text({:gate, name, _origin}, p, dest, :not_running),
-    do: "gate #{name} on map #{p.map}: destination #{dest.map} is not running"
+  defp refusal_text({:gate, name, _origin}, from, dest, :not_running),
+    do: "gate #{name} on map #{from.map}: destination #{dest.map} is not running"
 
   defp refusal_text(:town_portal, _p, dest, :not_running), do: "town portal refused: map #{dest.map} is not running"
   defp refusal_text(_origin, _p, dest, :no_map_info), do: "map change refused: no MapInfo row for #{dest.map_client}"
 
-  defp refusal_text(_origin, p, _dest, {:save, reason}),
-    do: "map change refused: save failed: character #{p.character.id}, " <> save_text(reason)
+  defp refusal_text(_origin, from, _dest, {:save, reason}),
+    do: "map change refused: save failed: character #{from.character_id}, " <> save_text(reason)
 
   defp refusal_text(_origin, _p, _dest, :not_on_map), do: "map change failed: not on the map"
 
@@ -685,13 +620,32 @@ defmodule Zone.Handler do
   defp save_text(:not_found), do: "character not found"
   defp save_text(:database), do: "database failure"
   defp save_text(:not_on_map), do: "not on the map"
+  defp save_text(:map_lost), do: "map instance lost"
 
-  defp whereis(entry) do
-    case Zone.MapInstance.whereis(entry.world_no, entry.map) do
-      {:ok, pid} -> {:ok, pid}
-      :error -> {:error, :no_map}
+  # the live player first: its map and position are read at the moment of use
+  defp link(how, p, session, dest) do
+    case Zone.Presence.current(p) do
+      {:ok, live} -> {:linked, how, from(p, live.map), dest, Zone.Link.run(p, live, session, dest)}
+      {:error, reason} -> {:linked, how, from(p, :none), dest, {:error, reason}}
     end
   end
+
+  defp from(p, map), do: %{character_id: p.character_id, map: map}
+
+  # The lines of a leave: removed and saved, or why not.
+  defp left({:ok, player}, p), do: [{:log, :info, "left the world: character #{p.character_id}, map #{player.map}"}]
+
+  defp left({:error, {:save, reason}}, p),
+    do: [{:log, :error, "save at leave failed: character #{p.character_id}, " <> save_text(reason)}]
+
+  defp left({:error, :map_lost}, p),
+    do: [{:log, :error, "save at leave failed: character #{p.character_id}, " <> save_text(:map_lost)}]
+
+  defp left({:error, :not_on_map}, _p), do: []
+
+  # The one close for a dead map instance; terminate/1 then has nothing to leave.
+  defp lost(state),
+    do: {%{state | step: :left, presence: :none, menu: :none}, [{:close, :warning, "map instance lost"}]}
 
   # The peer metadata set by Net.Connection: "address:port".
   defp address do

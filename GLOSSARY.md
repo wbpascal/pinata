@@ -74,6 +74,10 @@ _Avoid_: config, server info
 One running copy of a map with everything on it: players, monsters, NPCs, ground items. A field map has one for the life of its Zone node; instance content (Kingdom Quest, instance dungeon, mini-house) gets one per run.
 _Avoid_: map (alone, when the running copy is meant), field, room, channel
 
+**Presence**:
+What a Zone connection keeps about its player for one map entry (`Zone.Presence`): the map instance, the object handle, world number, character id, name, admin level and the time of the entry. Everything else is read from the live player on the map instance.
+_Avoid_: session (the WorldManager session), player (the struct on the map instance)
+
 **Map table**:
 WorldManager's record of which Zone node runs each map instance of its world.
 _Avoid_: zone list, map list

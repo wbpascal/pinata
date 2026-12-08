@@ -18,6 +18,9 @@ defmodule Zone.Player do
   the last relayed move packet (`0x2018` / `0x201A`, sent again after an appear; `:none` after a stop), `last_good`
   the last position the block check accepted (the entry position at first), where a pull-back puts the player.
 
+  Every arrival on a point (a map entry of a map change, a `0x1809` inside the map instance) shares one reset
+  (`reset/2`).
+
   `chat` is the state of the chat spam filter and the shout delay (`Zone.Chat`): empty at every entry into a map
   instance, never stored.
 
@@ -115,6 +118,28 @@ defmodule Zone.Player do
     end
   end
 
+  @doc """
+  The reset every arrival on a point shares (`arrive/4`, `Zone.MapInstance.relocate/3`): the point, mode 0, dimension
+  and sub-layer 0, no mover, no move, a fresh chat state. Handle, direction, stance and emote state are kept.
+  """
+  @spec reset(t(), Zone.Grid.point()) :: t()
+  def reset(%__MODULE__{} = player, {x, y}) do
+    fresh = __struct__()
+
+    %{
+      player
+      | x: x,
+        y: y,
+        last_good: {x, y},
+        mode: fresh.mode,
+        dimension: fresh.dimension,
+        sub_layer: fresh.sub_layer,
+        mover: fresh.mover,
+        move: fresh.move,
+        chat: fresh.chat
+    }
+  end
+
   @doc "The parked player of a map change on its new map: the reserved map and position, everything of the old map instance reset."
   @spec arrive(
           t(),
@@ -133,24 +158,16 @@ defmodule Zone.Player do
       [field | _] ->
         fresh = __struct__()
 
+        # a new connection: handle and direction are reset too; relocate/3 of the map instance keeps both
         {:ok,
          %{
-           player
+           reset(player, {x, y})
            | map: map,
-             x: x,
-             y: y,
-             last_good: {x, y},
              map_type: field.kq,
              address: address,
              conn: conn,
              handle: fresh.handle,
-             mode: fresh.mode,
-             dir: fresh.dir,
-             dimension: fresh.dimension,
-             sub_layer: fresh.sub_layer,
-             mover: fresh.mover,
-             move: fresh.move,
-             chat: fresh.chat
+             dir: fresh.dir
          }}
 
       [] ->
@@ -158,7 +175,7 @@ defmodule Zone.Player do
     end
   end
 
-  @doc "The values a save stores of the player (`Persistence.save_character/4`)."
+  @doc "The values a save of the character stores (the saves of `Zone.Presence`)."
   @spec saved(t()) :: Persistence.saved_character()
   def saved(%__MODULE__{} = p), do: %{map: p.map, x: p.x, y: p.y, hp: p.character.hp, sp: p.character.sp}
 end

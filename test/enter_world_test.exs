@@ -258,6 +258,17 @@ defmodule EnterWorldTest do
   describe "handlers" do
     @reservation Cluster.Reservation.first_entry(7, "Test1235", "RouN", :a@x)
 
+    defp presence,
+      do: %Zone.Presence{
+        map: self(),
+        handle: 8000,
+        world_no: 0,
+        character_id: 1,
+        name: "X",
+        admin_level: 0,
+        entered_at: 0
+      }
+
     defp wm_state(fields),
       do: struct!(WorldManager.Handler, Map.merge(%{worlds: [0], world_no: 0, step: :open, user_no: 1}, fields))
 
@@ -284,7 +295,7 @@ defmodule EnterWorldTest do
 
     test "a map change writes its line before 0x19C1 and before 0x180A or 0x1809" do
       state = %Zone.Handler{checksums: [], step: :in_world}
-      p = %{character: %{id: 7}, map: "RouN"}
+      p = %{character_id: 7, map: "RouN"}
       line = {:log, :info, "map change: character 7, map RouN to RouVal01"}
       town_portal = {:send, %Proto.Packets.MapTownportalAck{error: 0x19C1}}
 
@@ -294,7 +305,7 @@ defmodule EnterWorldTest do
       assert {_, [^line, {:send, :cmd}]} =
                Zone.Handler.handle_info(
                  state,
-                 {:linked, {:gate, "GateRou1", "RouN"}, p, %{map: "RouVal01"}, {:moved, :map, :player, :cmd}}
+                 {:linked, {:gate, "GateRou1", "RouN"}, p, %{map: "RouVal01"}, {:moved, :presence, :cmd}}
                )
     end
 
@@ -357,27 +368,50 @@ defmodule EnterWorldTest do
     end
 
     test "an auto-save timer in step :loading is dropped and the next 0x1803 arms it again" do
-      player =
-        struct!(Zone.Player,
-          character: %{},
-          world_no: 0,
-          map: "RouN",
-          x: 0,
-          y: 0,
-          walk_speed: 0,
-          run_speed: 0,
-          map_type: 0,
-          equipment: Persistence.Equipment.new([]),
-          address: "",
-          last_good: {0, 0}
-        )
-
-      state = %Zone.Handler{checksums: [], step: :loading, auto_save?: true, player: player}
+      state = %Zone.Handler{checksums: [], step: :loading, auto_save?: true, presence: presence()}
 
       assert {%{auto_save?: false} = loading, []} = Zone.Handler.handle_info(state, {:timer, :auto_save})
 
-      assert {_, [{:perform, {:login_complete, _, _, _, false}}]} =
+      assert {_, [{:perform, {:login_complete, _, _, false}}]} =
                Zone.Handler.handle_packet(loading, %Proto.Packets.MapLogincompleteCmd{})
+    end
+
+    test "a dead map instance closes with one line whatever was asked" do
+      state = %Zone.Handler{checksums: [], step: :in_world, presence: presence()}
+      e = {:error, :map_lost}
+
+      messages = [
+        {:login_completed, e},
+        {:informed, e},
+        {:moved, e},
+        {:chatted, e},
+        {:npc_clicked, e},
+        {:town_portal, e},
+        {:gm_linkto, e},
+        {:auto_saved, 1, e},
+        {:entered, e},
+        {:linked, :town_portal, %{character_id: 1, map: "RouN"}, :none, e},
+        {:down, self()}
+      ]
+
+      for msg <- messages do
+        assert {%{step: :left, presence: :none} = closed, [{:close, :warning, "map instance lost"}]} =
+                 Zone.Handler.handle_info(state, msg)
+
+        assert [] = Zone.Handler.terminate(closed)
+      end
+    end
+
+    test "a map stopped in order: the snapshot is saved, then the close" do
+      state = %Zone.Handler{checksums: [], step: :in_world, presence: presence()}
+
+      assert {^state, [{:perform, {:leave_stopped, _, :snapshot}}]} =
+               Zone.Handler.handle_info(state, {:cluster, {:map_stopped, :snapshot}})
+
+      line = {:log, :info, "left the world: character 1, map RouN"}
+
+      assert {%{step: :left, presence: :none}, [^line, {:close, :info, "map instance stopped"}]} =
+               Zone.Handler.handle_info(state, {:stopped, [line]})
     end
 
     test "pushed sight packets are dropped before the world and sent in it" do
