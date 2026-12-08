@@ -9,7 +9,10 @@ defmodule Replay.Deferrals do
   `{:absent, [index, ...], milestone, reason}` (these server packets are left out, by transcript index: for an opcode
   that built code also sends),
   `{:unsent, client_index, answer_indices, milestone, reason}` (a client packet and its answers are left out, by
-  transcript index), `{:mobs, mobs, milestone, reason}` (the monsters of a map are left out per object) and
+  transcript index), `{:instead, client_index, answer_indices, packet, milestone, reason}` (the built packet, a packet
+  struct, is sent as built in place of the client packet, handle fields are not rewritten; the captured answers are
+  left out, and `Replay.run/2` drops the server packets of the heartbeat round trip that follows on that
+  connection; packets the replacement causes on another connection are not dropped), `{:mobs, mobs, milestone, reason}` (the monsters of a map are left out per object) and
   `{:extra, module, milestone, reason}` (the rebuild sends server packets of that module the capture does not have at
   that place, a placeholder for an empty list the original leaves out; they are dropped).
 
@@ -23,10 +26,10 @@ defmodule Replay.Deferrals do
   alias Replay.Masks
 
   @type mobs :: %{
-          appear: [{module(), handle :: Masks.path(), mob_id :: Masks.path()}],
+          appear: [{module(), handle :: Masks.field_path(), mob_id :: Masks.field_path()}],
           lists: [{module(), array :: atom(), handle :: atom(), mob_id :: atom(), max :: pos_integer()}],
-          gone: [{module(), handle :: Masks.path()}],
-          about: [{module(), Masks.path()}],
+          gone: [{module(), handle :: Masks.field_path()}],
+          about: [{module(), Masks.field_path()}],
           npc?: (map :: String.t() | nil, mob_id :: non_neg_integer() -> boolean())
         }
 
@@ -36,6 +39,8 @@ defmodule Replay.Deferrals do
           | {:absent, module(), pos_integer(), String.t()}
           | {:absent, [pos_integer()], pos_integer(), String.t()}
           | {:unsent, client_index :: pos_integer(), answer_indices :: [pos_integer()], pos_integer(), String.t()}
+          | {:instead, client_index :: pos_integer(), answer_indices :: [pos_integer()], packet :: struct(),
+             pos_integer(), String.t()}
           | {:mobs, mobs(), pos_integer(), String.t()}
           | {:extra, module(), pos_integer(), String.t()}
 
@@ -50,6 +55,17 @@ defmodule Replay.Deferrals do
     Enum.each(entries, fn entry ->
       check_common!(entry)
       check_shape!(entry, packets)
+    end)
+
+    entries
+    |> Enum.flat_map(fn
+      {:unsent, client, _answers, _m, _r} -> [client]
+      {:instead, client, _answers, _packet, _m, _r} -> [client]
+      _other -> []
+    end)
+    |> Enum.frequencies()
+    |> Enum.each(fn {index, n} ->
+      if n > 1, do: raise(ArgumentError, "client packet #{index} is deferred twice")
     end)
   end
 
@@ -99,6 +115,18 @@ defmodule Replay.Deferrals do
     :ok
   end
 
+  defp check_shape!({:instead, client, answers, packet, _m, _r}, packets) when is_list(answers) do
+    if not Enum.any?(packets, &(&1.index == client and &1.dir == :client)),
+      do: raise(ArgumentError, "deferral :instead #{client} is not a client packet of the transcript")
+
+    for index <- answers,
+        not Enum.any?(packets, &(&1.index == index and &1.dir == :server)),
+        do: raise(ArgumentError, "deferral :instead answer #{inspect(index)} is not a server packet of the transcript")
+
+    if not packet_struct?(packet), do: raise(ArgumentError, "deferral :instead #{client} needs a packet struct")
+    :ok
+  end
+
   defp check_shape!({:mobs, %{appear: a, lists: l, gone: g, about: ab, npc?: f}, _m, _r}, _packets)
        when is_list(a) and is_list(l) and is_list(g) and is_list(ab) and is_function(f, 2) do
     Masks.validate!(for({mod, handle, id} <- a, p <- [handle, id], do: {mod, p, "x"}))
@@ -114,18 +142,22 @@ defmodule Replay.Deferrals do
 
   defp check_shape!(entry, _packets), do: raise(ArgumentError, "malformed deferral #{inspect(entry)}")
 
+  defp packet_struct?(%mod{}),
+    do: Code.ensure_loaded?(mod) and function_exported?(mod, :opcode, 0) and function_exported?(mod, :encode, 1)
+
+  defp packet_struct?(_other), do: false
+
   @doc """
   Takes the deferred packets out of the transcript packets and adds `:scope` (the map name of the connection, `nil`
   before the first one; `map_names` are `{module, path}` of the server packets that carry it). Indices are untouched.
+  A client packet of an `:instead` entry gets the opcode and payload of the built packet and the key `instead: true`.
   """
-  @spec apply([Replay.Transcript.packet()], [entry()], [{module(), Masks.path()}]) :: [map()]
+  @spec apply([Replay.Transcript.packet()], [entry()], [{module(), Masks.field_path()}]) :: [map()]
   def apply(packets, entries, map_names) do
-    unsent = for {:unsent, c, answers, _, _} <- entries, i <- [c | answers], into: MapSet.new(), do: i
-    absent_at = for {:absent, indices, _, _} when is_list(indices) <- entries, i <- indices, into: unsent, do: i
-    absent = for {:absent, mod, _, _} when is_atom(mod) <- entries, into: MapSet.new(), do: mod.opcode()
     mobs = for {:mobs, m, _, _} <- entries, do: m
     names = for {mod, path} <- map_names, do: {mod.opcode(), mod, path}
-    ctx = %{unsent: absent_at, absent: absent, mobs: mobs, names: names}
+    instead = for {:instead, c, _answers, built, _, _} <- entries, into: %{}, do: {c, built}
+    ctx = %{unsent: taken_out(entries), absent: absent(entries), mobs: mobs, names: names, instead: instead}
 
     {kept, _state} =
       Enum.reduce(packets, {[], %{scope: %{}, excluded: %{}}}, fn packet, {kept, state} ->
@@ -137,6 +169,15 @@ defmodule Replay.Deferrals do
 
     kept |> Enum.reverse() |> repack(for(m <- mobs, l <- m.lists, do: l))
   end
+
+  # the indices taken out: :unsent client packets and answers, :instead answers, :absent by index
+  defp taken_out(entries) do
+    unsent = for {:unsent, c, answers, _, _} <- entries, i <- [c | answers], into: MapSet.new(), do: i
+    unsent = for {:instead, _c, answers, _p, _, _} <- entries, i <- answers, into: unsent, do: i
+    for {:absent, indices, _, _} when is_list(indices) <- entries, i <- indices, into: unsent, do: i
+  end
+
+  defp absent(entries), do: for({:absent, mod, _, _} when is_atom(mod) <- entries, into: MapSet.new(), do: mod.opcode())
 
   # Runs of consecutive list packets of one connection are cut again into lists of at most max elements.
   defp repack(packets, []), do: packets
@@ -175,9 +216,16 @@ defmodule Replay.Deferrals do
     cond do
       packet.index in ctx.unsent -> {nil, state}
       packet.dir == :server and packet.opcode in ctx.absent -> {nil, state}
-      true -> packet |> with_scope(ctx, state) |> mobs(ctx.mobs)
+      true -> packet |> built(ctx.instead) |> with_scope(ctx, state) |> mobs(ctx.mobs)
     end
   end
+
+  defp built(%{dir: :client, index: index} = packet, instead) when is_map_key(instead, index) do
+    <<opcode::little-16, payload::binary>> = Proto.encode(Map.fetch!(instead, index))
+    packet |> Map.merge(%{opcode: opcode, payload: payload}) |> Map.put(:instead, true)
+  end
+
+  defp built(packet, _instead), do: packet
 
   defp with_scope(%{dir: :server} = packet, ctx, state) do
     case Enum.find(ctx.names, &(elem(&1, 0) == packet.opcode)) do

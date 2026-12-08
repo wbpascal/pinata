@@ -7,10 +7,10 @@ defmodule Zone.EquipmentTest do
 
   test "one worn item per class group" do
     items = [
-      {%{slot: 10, item_id: 1250, upgrade: 2}, 5},
-      {%{slot: 11, item_id: 1500, upgrade: 1}, 7},
-      {%{slot: 12, item_id: 35_740, upgrade: 0}, 26},
-      {%{slot: 13, item_id: 7000, upgrade: 0}, 4},
+      {%{slot: 10, item_id: 1250, upgrade: 2}, :weapon},
+      {%{slot: 11, item_id: 1500, upgrade: 1}, :shield},
+      {%{slot: 12, item_id: 35_740, upgrade: 0}, :cosweapon},
+      {%{slot: 13, item_id: 7000, upgrade: 0}, :amulet},
       {%{slot: 14, item_id: 9999, upgrade: 0}, :unknown}
     ]
 
@@ -41,7 +41,16 @@ defmodule Zone.EquipmentTest do
   end
 
   test "class/1" do
-    assert Zone.Equipment.class(1250) == 5
+    assert Zone.Equipment.class(1250) == :weapon
     assert Zone.Equipment.class(@no_row) == :unknown
+  end
+
+  test "brief/3 has a clause for every class" do
+    {"Class", {:enum, mapping}} = Keyword.fetch!(GameData.ItemInfo.__schema__().columns, :class)
+    item = %{slot: 10, item_id: 1250, upgrade: 0}
+
+    for class <- [:unknown | Map.values(mapping)] do
+      assert is_list(Zone.Equipment.brief(8000, item, class))
+    end
   end
 end

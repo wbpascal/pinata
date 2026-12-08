@@ -16,6 +16,9 @@ defmodule GameData do
       BadNameFilter,
       MapInfo,
       ItemInfo,
+      ItemInfoServer,
+      BelongTypeInfo,
+      UseClassTypeInfo,
       HairInfo,
       HairColorInfo,
       FaceInfo,
@@ -130,11 +133,60 @@ defmodule GameData do
   @spec all(module()) :: [struct()]
   def all(schema), do: for({_key, row} <- Enum.sort(table(schema).rows), do: row)
 
-  @doc "The row that `field` of `row` refers to. `:error` when it dangles (possible with `data.strict_references = false`)."
+  @doc """
+  The row that `field` of `row` refers to, by key or by an indexed field (the later row wins). `:error` when it
+  dangles (possible with `data.strict_references = false`) and for the empty cell (`nil`) of a folder table.
+  """
   @spec follow(struct(), atom()) :: {:ok, struct()} | :error
   def follow(%schema{} = row, field) do
-    target = Keyword.fetch!(schema.__schema__().references, field)
-    fetch(target, Map.fetch!(row, field))
+    value = Map.fetch!(row, field)
+
+    case Keyword.fetch!(schema.__schema__().references, field) do
+      {target, target_field} -> GameData.Loader.resolve(table(target), {:field, target_field}, value)
+      target -> GameData.Loader.resolve(table(target), :key, value)
+    end
+  end
+
+  @doc """
+  The item with this ID: its `ItemInfo` row and its `ItemInfoServer` row. `:error` when either is missing: an item
+  without a server row is an unknown item to every handler. Raises when the tables were not loaded.
+  """
+  @spec item(integer()) :: {:ok, {GameData.ItemInfo.t(), GameData.ItemInfoServer.t()}} | :error
+  def item(id) do
+    with {:ok, info} <- fetch(GameData.ItemInfo, id),
+         {:ok, server} <- follow(info, :id),
+         do: {:ok, {info, server}}
+  end
+
+  @doc "Every schema module, in the order of `docs/technical/tables.md`. A new schema module gets a line here."
+  @spec schemas() :: [module()]
+  def schemas do
+    [
+      GameData.SingleData,
+      GameData.BadNameFilter,
+      GameData.MapInfo,
+      GameData.ItemInfo,
+      GameData.ItemInfoServer,
+      GameData.BelongTypeInfo,
+      GameData.UseClassTypeInfo,
+      GameData.HairInfo,
+      GameData.HairColorInfo,
+      GameData.FaceInfo,
+      GameData.ActionViewInfo,
+      GameData.CharDefault,
+      GameData.CharDefaultItem,
+      GameData.CharDefaultSkill,
+      GameData.CharDefaultQuest,
+      GameData.CharDefaultShortcut,
+      GameData.FieldList,
+      GameData.ShineNpc,
+      GameData.LinkTable,
+      GameData.ChrCommon,
+      GameData.MobInfo,
+      GameData.TownPortal,
+      GameData.SpamerPenalty,
+      GameData.SpamerPenaltyRule
+    ]
   end
 
   @doc "The plain field maps: the `FieldList` rows with `KQ = 0` and no sub-map range, in file order. Raises when the table was not loaded."

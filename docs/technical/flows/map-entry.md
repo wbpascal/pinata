@@ -62,7 +62,7 @@ sequenceDiagram
 | Step | Packets | Kind | Milestone |
 |---|---|---|---|
 | `card_collection` | `0x10E4`, `0x10E7`, `0x10EA`, each `{0, 0}` | empty | 11 |
-| `equipment_briefs` | `0x1C04` for slots 1 to 29, then per worn item in slot order by `ItemInfo.Class` (`Zone.Equipment.briefs/2`): 5 → `0x1C05 {handle, item, upgrade, slot, 0xFFFF, 0xFF}`; 6, 7, 8 → `0x1C03`; 10, 26, 37 → `0x1C02`; 4, 38 → nothing; any other class or no `ItemInfo` row → `0x1C04` | real | 2 |
+| `equipment_briefs` | `0x1C04` for slots 1 to 29, then per worn item in slot order by `ItemInfo.Class` (`Zone.Equipment.briefs/2`): 5 `weapon` → `0x1C05 {handle, item, upgrade, slot, 0xFFFF, 0xFF}`; 6 `armor`, 7 `shield`, 8 `boot` → `0x1C03`; 10 `decoration`, 26 `cosweapon`, 37 `cosshield` → `0x1C02`; 4 `amulet`, 38 `bracelet` → nothing; any other class or an unknown item (no `ItemInfo` or `ItemInfoServer` row, `GameData.item/1`) → `0x1C04` | real | 2 |
 | `kq_team_type` | `0x583A {2}` | empty | 10 |
 | sight exchange | `0x1C09` / `0x1C07` batches of the standing NPCs and the players in sight (`Zone.Sight.entry/2`, [`sight.md`](sight.md)); the others in sight get `0x1C06` | real | 2 (mobs: 4) |
 | – | abstates `0x242A` / `0x1C18` (345, 291 with its reset after 5 s, 728) | absent | 4 |

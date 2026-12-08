@@ -27,6 +27,7 @@ From a source checkout each of these has a `mix` task; they are listed in [`from
 | [`install.md`](install.md) | the release archive, the container image, the data directory and its import, what differs on Windows, start-up errors |
 | [`from-source.md`](from-source.md) | building the release and the image yourself, starting without a release, the `mix` tasks |
 | [`settings.md`](settings.md) | every setting |
+| [`game-data.md`](game-data.md) | the files of the data directory read at start, which client tables must match, adding an item, changing a price |
 | [`accounts.md`](accounts.md) | creating, blocking and unblocking accounts |
 | [`gm-commands.md`](gm-commands.md) | the admin level of a character, the GM commands, the command log |
 | [`operation.md`](operation.md) | start, stop, logs, start-up failures, the game log, capacity figures, OpenTelemetry, memory, time zone, database and migrations, moving to a new version |
