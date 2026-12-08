@@ -3,6 +3,7 @@
 How a character in the world goes to another map instance through a Gate NPC, the town portal or the GM command
 `&linkto` (`Zone.Handler`,
 `Zone.Link`, `Zone.Presence`, `Zone.MapInstance`, `Cluster.WorldManager.zone_of/2`, `Cluster.Sessions.reserve/2`,
+`Cluster.Reservation`,
 `WorldManager.Handler`, `Persistence.save_character/4`). The old Zone connection asks WorldManager for the Zone node
 of the target map, saves the player, removes it from its map instance, parks the player struct in the WorldManager
 session as the reservation and sends `0x180A`. The client opens a new Zone connection, which redeems the reservation
@@ -117,7 +118,7 @@ sequenceDiagram
      instance: when the handle is in use on the target instance (or the target cannot take the player), the change
      falls back to the reconnect above, `0x180A`. Play minutes go on counting on the same connection.
 5. **Arrival**: the client connects to the address of `0x180A` (in single-node mode the same address and port) and
-   sends `0x1801` with the session handle. The redeem returns an entry of kind `:map_change`; the new connection does
+   sends `0x1801` with the session handle. The redeem returns a `Cluster.Reservation.Entry` of kind `:map_change`; the new connection does
    not load the character from the database but takes the parked struct (`Zone.Presence.enter/3`,
    `Zone.Player.arrive/4`, which shares the reset of `Zone.Player.reset/2`: the reserved map
    and position, the `FieldList` map type, the new connection, handle, mode 0, direction 90, dimension and sub-layer
@@ -126,7 +127,7 @@ sequenceDiagram
 
 ## The reservation
 
-- It lives in the WorldManager session process (`reservation` of `WorldManager.Handler`, kind `:map_change`, with
+- It lives in the WorldManager session process (`reservation` of `WorldManager.Handler`, a `Cluster.Reservation` of kind `:map_change`, with
   the target map, position, node and the player struct). There is no timer: it ends with the session, with the
   next `0x1001` or with `0x0C18 {1}` (one `info` line; the client went back to the character list between two
   maps, the player is saved already).

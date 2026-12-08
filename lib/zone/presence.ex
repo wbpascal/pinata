@@ -48,16 +48,16 @@ defmodule Zone.Presence do
   map change takes the parked player of the reservation (`Zone.Player.arrive/4`). The player enters the map
   instance of the entry, which the connection then monitors. Returns the presence and the entered player.
   """
-  @spec enter(Cluster.Sessions.entry(), String.t(), pid()) ::
+  @spec enter(Cluster.Reservation.Entry.t(), String.t(), pid()) ::
           {:ok, t(), Zone.Player.t()} | {:error, entry_failure()}
-  def enter(%{kind: :map_change} = entry, address, conn) do
+  def enter(%Cluster.Reservation.Entry{kind: :map_change} = entry, address, conn) do
     with {:ok, map} <- whereis(entry.world_no, entry.map),
          {:ok, player} <- Zone.Player.arrive(entry.player, entry, address, conn) do
       place(map, player)
     end
   end
 
-  def enter(%{kind: :first_entry} = entry, address, conn) do
+  def enter(%Cluster.Reservation.Entry{kind: :first_entry} = entry, address, conn) do
     with {:ok, character} <- Persistence.load_character(entry.world_no, entry.user_no, entry.character_id),
          {:ok, map} <- whereis(entry.world_no, entry.map),
          {:ok, player} <- Zone.Player.new(character, entry, address, conn) do

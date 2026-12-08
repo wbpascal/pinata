@@ -91,9 +91,9 @@ defmodule Zone.Player do
   (`WalkSpeed`, `RunSpeed`), the map type from the first `FieldList` row of the map, the equipment is the loaded one
   (`Persistence.Equipment`; its briefs: `Zone.Equipment`). A missing `ChrCommon` or `FieldList` row is `{:error, :game_data}`.
   """
-  @spec new(Persistence.loaded_character(), Cluster.Sessions.entry(), String.t(), pid()) ::
+  @spec new(Persistence.loaded_character(), Cluster.Reservation.Entry.t(), String.t(), pid()) ::
           {:ok, t()} | {:error, :game_data}
-  def new(character, entry, address, conn) do
+  def new(character, %Cluster.Reservation.Entry{} = entry, address, conn) do
     with {:ok, %{argument: walk}} <- GameData.fetch(GameData.ChrCommon, "WalkSpeed"),
          {:ok, %{argument: run}} <- GameData.fetch(GameData.ChrCommon, "RunSpeed"),
          [field | _] <- GameData.lookup(GameData.FieldList, :map_id_client, entry.map) do

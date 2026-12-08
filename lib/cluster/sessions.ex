@@ -7,9 +7,10 @@ defmodule Cluster.Sessions do
   and the sessions pass the whisper on in messages (flow: `docs/technical/flows/whisper.md`).
 
   A map change (flow: `docs/technical/flows/map-change.md`): the old Zone connection parks the player struct in the
-  session with `reserve/2`; the request carries the calling Zone connection and the session accepts it only from its
-  current Zone connection; a `leave` call that arrives during the wait is answered `:ok`. The reservation is the
-  map-login ticket the new Zone connection redeems with `redeem/2` as an entry of kind `:map_change`. It has no timer
+  session with `reserve/2`, as a `Cluster.Reservation` of kind `:map_change`; the request carries the calling Zone
+  connection and the session accepts it only from its current Zone connection; a `leave` call that arrives during the
+  wait is answered `:ok`. The reservation is the map-login ticket the new Zone connection redeems with `redeem/2`,
+  which answers a `Cluster.Reservation.Entry` of kind `:map_change` (`Cluster.Reservation.entry/3`). It has no timer
   and ends with the session process, its next `0x1001` or `0x0C18 {1}`.
 
   A kick (`&kickout`, flow: `docs/technical/flows/gm-commands.md`): the GM's Zone connection finds the session by
@@ -17,34 +18,6 @@ defmodule Cluster.Sessions do
   with `kicked/1`, which closes. Neither waits for an answer.
   """
 
-  @type entry ::
-          %{
-            kind: :first_entry,
-            world_no: Cluster.Registry.world_id(),
-            user_no: pos_integer(),
-            character_id: pos_integer(),
-            name: binary(),
-            map: String.t()
-          }
-          | %{
-              kind: :map_change,
-              world_no: Cluster.Registry.world_id(),
-              user_no: pos_integer(),
-              character_id: pos_integer(),
-              name: binary(),
-              map: String.t(),
-              x: non_neg_integer(),
-              y: non_neg_integer(),
-              player: struct()
-            }
-  @type reservation :: %{
-          character_id: pos_integer(),
-          map: String.t(),
-          x: non_neg_integer(),
-          y: non_neg_integer(),
-          node: node(),
-          player: struct()
-        }
   @type whisper :: %{
           talker: binary(),
           receiver: binary(),
@@ -133,7 +106,7 @@ defmodule Cluster.Sessions do
   Redeems the map-login ticket of the session with this handle for the calling Zone connection process. Every
   session with the handle is asked (a handle can repeat after 65536 logins); the character name and the node decide.
   """
-  @spec redeem(0..0xFFFF, binary()) :: {:ok, pid(), entry()} | {:error, refusal()}
+  @spec redeem(0..0xFFFF, binary()) :: {:ok, pid(), Cluster.Reservation.Entry.t()} | {:error, refusal()}
   def redeem(handle, name) do
     request = {:cluster, {:redeem, name, node(), self()}}
 
@@ -154,8 +127,8 @@ defmodule Cluster.Sessions do
   A `leave` call (`leave_world/1`) the session makes during the wait is answered `:ok` (the player is saved and off
   the map already); the session then refuses the reserve. 5 s at most.
   """
-  @spec reserve(pid(), reservation()) :: {:ok, 0..0xFFFF} | {:error, :no_session}
-  def reserve(pid, reservation) do
+  @spec reserve(pid(), Cluster.Reservation.t()) :: {:ok, 0..0xFFFF} | {:error, :no_session}
+  def reserve(pid, %Cluster.Reservation{kind: :map_change} = reservation) do
     # the reply goes to the monitor's alias, as in GenServer.call/3: a late reply never reaches the mailbox
     # (Net.Connection would crash on it)
     ref = Process.monitor(pid, alias: :reply_demonitor)
