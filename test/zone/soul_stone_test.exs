@@ -161,7 +161,7 @@ defmodule Zone.SoulStoneTest do
 
   # -- the window
 
-  test "window: the captured 0x3C05 of a level 40 Fighter and a level 33 Cleric", %{map: map} = t do
+  test "window: the captured 0x3C05 of a level 40 Fighter; Julia becomes the open NPC", %{map: map} = t do
     {_p, state} = in_world!(t, @julia, @fighter)
     {%{state: asked}, _log} = click(state, npc(map, "RouSoulMctJulia"))
     {%{sent: [window], state: opened}, _log} = answer(asked)
@@ -410,6 +410,20 @@ defmodule Zone.SoulStoneTest do
              "[error] Zone: connection closed: soul stone use failed: character #{p.character_id}, database failure"
 
     assert %{character: %{hp: 1}} = live(map, p.handle)
+  end
+
+  test "a use whose stored count differs closes the connection; the live HP stays", %{map: map} = t do
+    {p, state} = in_world!(t, @julia, Map.merge(@cleric, %{hp_stones: 3}))
+    set_points(map, p.handle, 1, 1)
+    Persistence.Repo.active().query!("UPDATE characters SET hp_stones = 2 WHERE id = #{p.character_id}")
+    {%{sent: [], closed?: true}, log} = packet(state, %SoulstoneHpUseReq{})
+
+    assert log =~
+             "[error] Zone: connection closed: soul stone use failed: character #{p.character_id}, " <>
+               "the stored soul stones differ"
+
+    assert %{character: %{hp: 1}} = live(map, p.handle)
+    assert log_rows() == []
   end
 
   test "pure steps: a dropped queued use, a timer outside the world", t do

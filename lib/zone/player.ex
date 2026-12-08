@@ -28,7 +28,7 @@ defmodule Zone.Player do
   `max_hp` and `max_sp` are the maxima the map entry sends: the HP and SP of the character at its arrival on a map
   (`new/5`, `reset/2`), until milestone 4 computes real ones. Soul stones heal up to them (`Zone.SoulStone`).
   `hp_order` is the change counter of `0x240E`: 1 in the entry burst and after every arrival, one more per HP change
-  the map instance sends.
+  the map instance sends; the u16 counter wraps through 0 after 0xFFFF.
 
   `chat` is the state of the chat spam filter and the shout delay (`Zone.Chat`): empty at every entry into a map
   instance, never stored.
@@ -95,7 +95,7 @@ defmodule Zone.Player do
           last_good: Zone.Grid.point(),
           max_hp: non_neg_integer(),
           max_sp: non_neg_integer(),
-          hp_order: 1..0xFFFF,
+          hp_order: 0..0xFFFF,
           mover: :none | Zone.Mover.t(),
           move: :none | Proto.Packets.ActSomeonemovewalkCmd.t() | Proto.Packets.ActSomeonemoverunCmd.t(),
           chat: Zone.Chat.state()
