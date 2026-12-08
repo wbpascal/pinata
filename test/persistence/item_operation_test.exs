@@ -98,6 +98,20 @@ defmodule Persistence.ItemOperationTest do
     assert character_id == a.id
   end
 
+  test "expires_at is written in whole seconds and round-trips through the factory", %{a: a} do
+    key = create(a, 9, 4, %{item_id: 13_503, expires_at: ~U[2027-01-02 03:04:00.925868Z]})
+    assert repo().get!(ItemInstance, key).expires_at == ~U[2027-01-02 03:04:00Z]
+
+    assert {:ok, []} = run([{:change, expected(key), %{expires_at: ~U[2027-01-03 05:06:00.500000Z]}}])
+    assert repo().get!(ItemInstance, key).expires_at == ~U[2027-01-03 05:06:00Z]
+
+    bytes = Factory.item_attr({:character, a.id}, 9, 4)
+    seed = %{owner: {:character, a.id}, box: 9, slot: 5, item_id: 13_503, lot: 1, attr: bytes}
+    assert Factory.item_instance(seed) == :stored
+    assert repo().one!(from(i in ItemInstance, where: i.slot == 5)).expires_at == ~U[2027-01-03 05:06:00Z]
+    assert Factory.item_attr({:character, a.id}, 9, 5) == bytes
+  end
+
   test "the key of a deleted highest instance is not issued again; a re-insert keeps its key", %{a: a} do
     low = create(a, 9, 0)
     high = create(a, 9, 1)

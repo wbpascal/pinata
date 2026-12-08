@@ -4,7 +4,7 @@ defmodule Persistence.ItemInstance do
   never reused. The owner is a world, an account and a character; `character_id` is nil exactly for the account
   storage (box 6). Box 9 is the inventory, box 8 the equipment (`slot` the `ItemEquipEnum` number). `attributes`
   holds the fields of the item's attribute that differ from its default (`Proto.Packets.ItemAttr.to_stored/1`);
-  `expires_at` is UTC.
+  `expires_at` is UTC in whole seconds (`Persistence.ItemOperation` cuts the microseconds).
   """
 
   use Ecto.Schema

@@ -19,7 +19,8 @@ defmodule Persistence.ItemOperation do
   A broken rule raises `ArgumentError`. An affected-row count other than 1 (or an occupied cell) stops the run with
   `{:error, :mismatch}`; the caller leaves its transaction with it, which rolls back. After the last statement the
   log callback gets the keys of the `:create` statements (in statement order) and returns the game log rows,
-  written in the same transaction.
+  written in the same transaction. `expires_at` is written in whole seconds (a time from `Clock` is cut to the
+  second).
   """
 
   import Ecto.Query
@@ -141,7 +142,8 @@ defmodule Persistence.ItemOperation do
     if moves? and repo.exists?(cell(target)) do
       {:error, :mismatch}
     else
-      one(repo.update_all(from(i in ItemInstance, where: ^guard(expected)), set: Map.to_list(changes)))
+      set = changes |> whole_seconds() |> Map.to_list()
+      one(repo.update_all(from(i in ItemInstance, where: ^guard(expected)), set: set))
     end
   end
 
@@ -151,7 +153,7 @@ defmodule Persistence.ItemOperation do
         (Map.has_key?(new, :key) and repo.exists?(from(i in ItemInstance, where: i.id == ^new.key)))
 
     row = new |> Map.take([:world_id, :account_id, :character_id, :box, :slot, :item_id, :lot, :upgrade]) |> keyed(new)
-    row = Map.merge(row, %{expires_at: new.expires_at, attributes: new.attributes})
+    row = Map.merge(row, whole_seconds(%{expires_at: new.expires_at, attributes: new.attributes}))
 
     with false <- taken?,
          {1, [%{id: key}]} <- repo.insert_all(ItemInstance, [row], returning: [:id]) do
@@ -160,6 +162,10 @@ defmodule Persistence.ItemOperation do
       _other -> {:error, :mismatch}
     end
   end
+
+  # `expires_at` in whole seconds: a time from `Clock` carries microseconds, the column and the wire do not.
+  defp whole_seconds(%{expires_at: %DateTime{} = t} = fields), do: %{fields | expires_at: DateTime.truncate(t, :second)}
+  defp whole_seconds(fields), do: fields
 
   defp keyed(row, %{key: key}), do: Map.put(row, :id, key)
   defp keyed(row, _new), do: row

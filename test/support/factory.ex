@@ -162,7 +162,8 @@ defmodule Factory do
 
         stored = %{lot: row.lot, upgrade: row.upgrade, end_time: end_time, attributes: row.attributes}
         {:ok, attr} = ItemAttr.from_stored(class, stored)
-        ItemAttr.encode(attr)
+        {:ok, bytes} = ItemAttr.encode(attr)
+        bytes
 
       :error ->
         <<>>

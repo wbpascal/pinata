@@ -209,6 +209,18 @@ defmodule Proto.Packets.ItemAttr do
   @max_portals 10
   @max_contents 8
 
+  @doc """
+  The stack limit of a class: the largest lot its wire field holds (255, 65,535 or 4,294,967,295); `:error` for a
+  class without a lot.
+  """
+  @spec max_lot(class()) :: {:ok, pos_integer()} | :error
+  def max_lot(class) do
+    case Map.fetch(@layouts, class) do
+      {:ok, {Lot, [{:uint, :lot, bits, _default}]}} -> {:ok, (1 <<< bits) - 1}
+      _other -> :error
+    end
+  end
+
   @doc "The classes, in no particular order."
   @spec classes() :: [class()]
   def classes, do: Map.keys(@layouts)
@@ -366,12 +378,25 @@ defmodule Proto.Packets.ItemAttr do
     end
   end
 
-  @doc "Encodes an attribute to its wire bytes."
-  @spec encode(t()) :: binary()
+  @doc """
+  Encodes an attribute to its wire bytes. A number too big for its field is `{:error, :out_of_range}`, never cut: a
+  lot above `max_lot/1` of its class, for example.
+  """
+  @spec encode(t()) :: {:ok, binary()} | {:error, :out_of_range}
   def encode(%{class: class} = attr) do
     {_module, layout} = Map.fetch!(@layouts, class)
-    for entry <- layout, into: <<>>, do: encode_entry(entry, attr)
+
+    if Enum.all?(layout, &in_range?(&1, attr)),
+      do: {:ok, for(entry <- layout, into: <<>>, do: encode_entry(entry, attr))},
+      else: {:error, :out_of_range}
   end
+
+  defp in_range?({:uint, field, bits, _default}, attr) do
+    value = Map.fetch!(attr, field)
+    is_integer(value) and value >= 0 and value < 1 <<< bits
+  end
+
+  defp in_range?(_entry, _attr), do: true
 
   defp encode_entry({:uint, field, bits, _default}, attr), do: <<Map.fetch!(attr, field)::little-size(bits)>>
   defp encode_entry({:bool32, field}, attr), do: <<if(Map.fetch!(attr, field), do: 1, else: 0)::little-32>>
@@ -417,9 +442,14 @@ defmodule Proto.Packets.ItemAttr do
 
   defp pad(text, size), do: <<text::binary, 0::size((size - byte_size(text)) * 8)>>
 
-  @doc "The `{itemid, attr}` of the client packets: the item ID (u16) followed by the encoded attribute."
-  @spec item(0..0xFFFF, t()) :: binary()
-  def item(item_id, attr), do: <<item_id::little-16, encode(attr)::binary>>
+  @doc """
+  The `{itemid, attr}` of the client packets: the item ID (u16) followed by the encoded attribute; the refusal of
+  `encode/1` otherwise.
+  """
+  @spec item(0..0xFFFF, t()) :: {:ok, binary()} | {:error, :out_of_range}
+  def item(item_id, attr) do
+    with {:ok, bytes} <- encode(attr), do: {:ok, <<item_id::little-16, bytes::binary>>}
+  end
 
   @doc """
   The stored form: `lot` (the lot of a `Lot`, at least 1; 1 otherwise), `upgrade` (0 without the field), `end_time`

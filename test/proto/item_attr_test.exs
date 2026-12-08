@@ -1,6 +1,8 @@
 defmodule Proto.ItemAttrTest do
   use ExUnit.Case, async: true
 
+  import Bitwise
+
   alias Proto.Packets.ItemAttr
   alias Replay.Items
   alias Replay.Transcript
@@ -75,7 +77,7 @@ defmodule Proto.ItemAttrTest do
     for r <- records do
       class = class(r.item_id)
       assert {:ok, attr} = ItemAttr.decode(class, r.attr), "item #{r.item_id}: #{Base.encode16(r.attr)}"
-      encoded = ItemAttr.encode(attr)
+      assert {:ok, encoded} = ItemAttr.encode(attr)
       assert encoded == Items.without_stale(r.item_id, r.attr), "item #{r.item_id}"
       assert byte_size(encoded) == Items.attr_size(r.item_id, r.attr)
       assert ItemAttr.from_stored(class, ItemAttr.to_stored(attr)) == {:ok, attr}, "item #{r.item_id}"
@@ -89,8 +91,9 @@ defmodule Proto.ItemAttrTest do
 
     for {class, size} <- @sizes do
       default = ItemAttr.default(class)
-      assert byte_size(ItemAttr.encode(default)) == size, inspect(class)
-      assert ItemAttr.decode(class, ItemAttr.encode(default)) == {:ok, default}
+      assert {:ok, encoded} = ItemAttr.encode(default)
+      assert byte_size(encoded) == size, inspect(class)
+      assert ItemAttr.decode(class, encoded) == {:ok, default}
       assert ItemAttr.to_stored(default).attributes == %{}
       assert ItemAttr.from_stored(class, ItemAttr.to_stored(default)) == {:ok, default}
     end
@@ -100,7 +103,7 @@ defmodule Proto.ItemAttrTest do
     ids = Map.new(GameData.all(GameData.ItemInfo), &{&1.class, &1.id})
 
     for {class, id} <- ids do
-      encoded = ItemAttr.encode(ItemAttr.default(class))
+      assert {:ok, encoded} = ItemAttr.encode(ItemAttr.default(class))
       assert Items.attr_size(id, encoded) == byte_size(encoded), inspect(class)
     end
 
@@ -115,7 +118,7 @@ defmodule Proto.ItemAttrTest do
     ]
 
     for {class, attr} <- variants, Map.has_key?(ids, class) do
-      encoded = ItemAttr.encode(attr)
+      assert {:ok, encoded} = ItemAttr.encode(attr)
       assert Items.attr_size(ids[class], encoded) == byte_size(encoded), inspect(class)
       assert ItemAttr.decode(class, encoded) == {:ok, attr}
     end
@@ -132,7 +135,8 @@ defmodule Proto.ItemAttrTest do
 
     for t <- [~N[2020-01-01 00:00:00], ~N[2026-11-14 12:21:00]] do
       attr = struct!(ItemAttr.default(:houseskin), end_time: t)
-      assert ItemAttr.decode(:houseskin, ItemAttr.encode(attr)) == {:ok, attr}
+      assert {:ok, bytes} = ItemAttr.encode(attr)
+      assert ItemAttr.decode(:houseskin, bytes) == {:ok, attr}
     end
 
     assert {:ok, %{option_flag: 1, options: [{1, 5}, {4, 5}, {2, 1}]}} =
@@ -149,7 +153,24 @@ defmodule Proto.ItemAttrTest do
     assert ItemAttr.from_stored(:weapon, %{stored | attributes: %{"bound" => 1}}) == :error
     assert ItemAttr.from_stored(:bytelot, %{stored | attributes: %{"end_time" => "never"}}) == :error
 
-    assert <<250, 0, _::binary>> = ItemAttr.item(250, ItemAttr.default(:weapon))
+    assert {:ok, <<250, 0, _::binary>>} = ItemAttr.item(250, ItemAttr.default(:weapon))
+  end
+
+  test "a lot at the stack limit of its class encodes; one above it is refused, never cut" do
+    for {class, bits} <- [bytelot: 8, wordlot: 16, dwrdlot: 32] do
+      max = (1 <<< bits) - 1
+      assert ItemAttr.max_lot(class) == {:ok, max}
+      at_limit = struct!(ItemAttr.default(class), lot: max)
+      assert {:ok, <<^max::little-size(^bits)>> = encoded} = ItemAttr.encode(at_limit)
+      assert ItemAttr.decode(class, encoded) == {:ok, at_limit}
+
+      above = struct!(ItemAttr.default(class), lot: max + 1)
+      assert ItemAttr.encode(above) == {:error, :out_of_range}
+      assert ItemAttr.item(250, above) == {:error, :out_of_range}
+    end
+
+    assert ItemAttr.max_lot(:weapon) == :error
+    assert ItemAttr.encode(struct!(ItemAttr.default(:weapon), upgrade: 256)) == {:error, :out_of_range}
   end
 
   describe "the stored form" do
@@ -158,7 +179,7 @@ defmodule Proto.ItemAttrTest do
     end
 
     test "weapon 13503 of the captures" do
-      bytes = ItemAttr.encode(ItemAttr.default(:weapon))
+      assert {:ok, bytes} = ItemAttr.encode(ItemAttr.default(:weapon))
       bytes = binary_part(bytes, 0, byte_size(bytes) - 1) <> hex("07 010500 040500 020100")
       assert {:ok, attr} = ItemAttr.decode(:weapon, bytes)
 
