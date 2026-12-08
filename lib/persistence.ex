@@ -39,6 +39,8 @@ defmodule Persistence do
           kq_date: DateTime.t(),
           tutorial_state: 0..3,
           tutorial_step: non_neg_integer(),
+          rename_right: boolean(),
+          rename_resets_relations: boolean(),
           equipment: Equipment.t()
         }
 
@@ -88,7 +90,9 @@ defmodule Persistence do
     :kq_y,
     :kq_date,
     :tutorial_state,
-    :tutorial_step
+    :tutorial_step,
+    :rename_right,
+    :rename_resets_relations
   ]
 
   @type loaded_character :: %{
@@ -591,6 +595,137 @@ defmodule Persistence do
       end)
 
     with {:ok, :renamed} <- result, do: :ok
+  end
+
+  @type rename_item :: %{key: pos_integer(), slot: integer(), item_id: 0..0xFFFF, lot: pos_integer()}
+
+  @doc """
+  Gives a character the rename right by a rename item of its inventory (`Zone.RenameItem`), in one transaction:
+  the guarded update `rename_right = false` → `true` (with `rename_resets_relations`), then one taken from the
+  instance's lot (`Persistence.ItemOperation`: deleted at lot 1, else its lot one lower, guarded by key, owner, cell
+  and lot), then the game log row `rename_right_granted`. `:already_granted` when the character has the right (the
+  item stays), `:not_found` for a character that is gone, `:mismatch` when the stored instance differs; every error
+  rolls back.
+  """
+  @spec grant_rename_right(
+          %{world_id: non_neg_integer(), account_id: pos_integer(), character_id: pos_integer()},
+          rename_item(),
+          boolean()
+        ) :: :ok | {:error, :already_granted | :not_found | :mismatch | :database}
+  def grant_rename_right(owner, item, resets?) when is_boolean(resets?) do
+    repo = Repo.active()
+    now = DateTime.from_unix!(Clock.system_time(:second))
+    %{world_id: world_id, account_id: account_id, character_id: character_id} = owner
+
+    result =
+      transact(repo, "grant_rename_right", fn ->
+        query =
+          from(c in Character.live(),
+            where: c.id == ^character_id and c.world_id == ^world_id and c.account_id == ^account_id
+          )
+
+        guarded = from(c in query, where: c.rename_right == false)
+
+        case repo.update_all(guarded, set: [rename_right: true, rename_resets_relations: resets?]) do
+          {1, _} -> take_rename_item(repo, now, owner, item, resets?)
+          {0, _} -> {:error, if(repo.exists?(query), do: :already_granted, else: :not_found)}
+        end
+      end)
+
+    with {:ok, :granted} <- result, do: :ok
+  end
+
+  defp take_rename_item(repo, now, owner, item, resets?) do
+    owner = Map.take(owner, [:world_id, :account_id, :character_id])
+    expected = Map.merge(owner, %{key: item.key, box: @inventory, slot: item.slot, lot: item.lot})
+
+    statement =
+      if item.lot == 1, do: {:delete, expected}, else: {:change, expected, %{lot: item.lot - 1}}
+
+    fields = %{
+      account_id: owner.account_id,
+      character_id: owner.character_id,
+      item_key: item.key,
+      item_id: item.item_id,
+      count: 1,
+      details: %{
+        "box" => @inventory,
+        "slot" => item.slot,
+        "lot_after" => item.lot - 1,
+        "resets_relations" => resets?
+      }
+    }
+
+    case ItemOperation.run(repo, now, [statement], fn _created -> [{:rename_right_granted, fields}] end) do
+      {:ok, _keys} -> {:ok, :granted}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  @doc """
+  Renames the character in a slot by its rename right (`0xB409`), in one transaction: one guarded update
+  (`WHERE id = ? AND rename_right = TRUE`) sets the name and clears `rename_right` and `rename_resets_relations`,
+  then the game log row `character_renamed` (names as lower-case hex of their bytes). `:no_right` without the
+  right, `:not_found` for an empty slot, `:name_taken` for the name of another live character of the world
+  (without regard to ASCII letter case) and for a name byte-equal to the current one; the right stays on every
+  error.
+  """
+  @spec rename_character_by_right(non_neg_integer(), pos_integer(), non_neg_integer(), binary()) ::
+          :ok | {:error, :not_found | :no_right | :name_taken | :database}
+  def rename_character_by_right(world_id, account_id, slot, name) do
+    repo = Repo.active()
+    now = DateTime.from_unix!(Clock.system_time(:second))
+
+    result =
+      transact(repo, "rename_character_by_right", fn ->
+        query =
+          from(c in Character.live(),
+            where: c.world_id == ^world_id and c.account_id == ^account_id and c.slot == ^slot
+          )
+
+        case repo.one(query) do
+          nil -> {:error, :not_found}
+          %Character{rename_right: false} -> {:error, :no_right}
+          %Character{name: ^name} -> {:error, :name_taken}
+          %Character{} = character -> rename_by_right(repo, now, character, name)
+        end
+      end)
+
+    with {:ok, :renamed} <- result, do: :ok
+  end
+
+  defp rename_by_right(repo, now, character, name) do
+    changeset =
+      character
+      |> Ecto.Changeset.change(
+        name: name,
+        name_key: Character.name_key(name),
+        rename_right: false,
+        rename_resets_relations: false
+      )
+      |> Ecto.Changeset.unique_constraint(:name_key, name: :characters_world_id_name_key_index)
+      # the guard: the UPDATE is `WHERE id = ? AND rename_right = TRUE`; a row without the right is stale
+      |> Map.put(:filters, %{rename_right: true})
+
+    case repo.update(changeset, stale_error_field: :id) do
+      {:ok, _character} ->
+        renamed = %{
+          account_id: character.account_id,
+          character_id: character.id,
+          details: %{
+            "slot" => character.slot,
+            "old_name" => Base.encode16(character.name, case: :lower),
+            "new_name" => Base.encode16(name, case: :lower),
+            "resets_relations" => character.rename_resets_relations
+          }
+        }
+
+        with :ok <- GameLog.write(repo, :character_renamed, now, renamed), do: {:ok, :renamed}
+
+      # Leaves the transaction: on PostgreSQL a failed statement aborts it.
+      {:error, %{errors: errors}} ->
+        {:error, if(Keyword.has_key?(errors, :name_key), do: :name_taken, else: :no_right)}
+    end
   end
 
   @type placement :: %{name: binary(), map: String.t(), x: non_neg_integer(), y: non_neg_integer()}

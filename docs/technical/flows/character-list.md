@@ -46,7 +46,7 @@ The same record is sent in `0x1406` after a creation, with two differences: see 
 | `kq_handle` | constant `0xFFFFFFFF` |
 | `kq_map_name`, `kq_x`, `kq_y` | `kq_map`, `kq_x`, `kq_y` |
 | `kq_date` | `kq_date` in local time: year:4 (low bits), month:4, day:5, hour:5, min:6 in 24 bits little-endian; the next byte holds the seconds (low 6 bits) |
-| `need_change_id`, `change_id_init`, `change_id_row_no` | 0, `0x64`, 0 |
+| `need_change_id`, `change_id_init`, `change_id_row_no` | from `rename_right` and `rename_resets_relations`: `0, 0x64, 0` without the rename right; `1, 0, 1` with the right of the basic item; `1, 1, 1` with the right of the premium item. There is no `tCharacterChangeID` table: `nRowNo` is 1 with the right, the number of a first row as in capture 37b ([`character-rename.md`](character-rename.md)) |
 | `tutorial_state`, `tutorial_step` | `tutorial_state`, `tutorial_step` |
 
 Equipment slot (`item_instances.slot`, box 8) to index in `equip`:
@@ -78,7 +78,8 @@ The line is written before the list is sent.
 
 ## Differences from the original
 
-- No newbie / comeback round trip (`0x0C60` to `0x0C64`), no tutorial-skip flag, no rename rights (`0x0C5F` waits for milestone 2).
+- No newbie / comeback round trip (`0x0C60` to `0x0C64`), no tutorial-skip flag, no `0x0C5F`.
+- `nRowNo` of the rename right is 1, not the row number of a `tCharacterChangeID` row (one right per character).
 - `nKQHandle` is the constant `0xFFFFFFFF`.
 - The list is ordered by slot.
 - The handle is a counter.

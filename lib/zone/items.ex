@@ -128,6 +128,20 @@ defmodule Zone.Items do
     end
   end
 
+  @doc """
+  One taken from the lot of the instance in its cell: the new item state and the new content of the cell, `:empty`
+  when the lot was 1. A flow calls it after its `Persistence` operation succeeded.
+  """
+  @spec take_one(t(), Instance.t()) :: {t(), :empty | Instance.t()}
+  def take_one(%__MODULE__{cells: cells} = items, %Instance{lot: 1} = i),
+    do: {%{items | cells: Map.delete(cells, {i.box, i.slot})}, :empty}
+
+  def take_one(%__MODULE__{cells: cells} = items, %Instance{lot: lot, attr: attr} = i) when lot > 1 do
+    attr = if is_struct(attr, ItemAttr.Lot), do: %{attr | lot: lot - 1}, else: attr
+    left = %{i | lot: lot - 1, attr: attr}
+    {%{items | cells: Map.put(cells, {i.box, i.slot}, left)}, left}
+  end
+
   @doc "The instances of a box, in slot order."
   @spec instances(t(), 8 | 9) :: [Instance.t()]
   def instances(%__MODULE__{cells: cells}, box) do

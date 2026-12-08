@@ -219,6 +219,22 @@ defmodule Proto.Packets.UserConnectionChangeCharIdAck do
   field :name, {:char, 20}
 end
 
+defmodule Proto.Packets.UserConnectionChangeCharIdItemUseReq do
+  @moduledoc "0xB410 NC_USER_CONNECTION_CHANGE_CHAR_ID_ITEM_USE_REQ, client to server (sent to Zone): use the rename item of an inventory slot."
+  use Proto.Packet, opcode: 0xB410
+  # official: nInvenSlot
+  field :slot, :u8
+end
+
+defmodule Proto.Packets.UserConnectionChangeCharIdItemUseAck do
+  @moduledoc "0xB413 NC_USER_CONNECTION_CHANGE_CHAR_ID_ITEM_USE_ACK, server to client: 0x20B0 and the used item, or a refusal code."
+  use Proto.Packet, opcode: 0xB413
+  # official: nError
+  field :error, :u16
+  # official: nUsedItemID
+  field :used_item_id, :u16
+end
+
 defmodule Proto.Packets.UserLoginworldfailAck do
   @moduledoc "0x0C15 NC_USER_LOGINWORLDFAIL_ACK, server to client."
   use Proto.Packet, opcode: 0x0C15

@@ -10,9 +10,24 @@ defmodule Persistence.GameLog do
 
   @type t :: %__MODULE__{}
 
-  @types [:character_created, :character_deleted, :world_entered, :world_left, :item_created]
+  @types [
+    :character_created,
+    :character_deleted,
+    :world_entered,
+    :world_left,
+    :item_created,
+    :rename_right_granted,
+    :character_renamed
+  ]
 
-  @type type :: :character_created | :character_deleted | :world_entered | :world_left | :item_created
+  @type type ::
+          :character_created
+          | :character_deleted
+          | :world_entered
+          | :world_left
+          | :item_created
+          | :rename_right_granted
+          | :character_renamed
 
   @type fields :: %{
           optional(:account_id) => pos_integer(),

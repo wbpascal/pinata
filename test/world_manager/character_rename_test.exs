@@ -73,9 +73,9 @@ defmodule WorldManager.CharacterRenameTest do
   defp request(slot, name), do: <<slot, String.pad_trailing(name, 20, <<0>>)::binary-20>>
   defp ack(slot, name, code), do: <<0x10, 0x14, request(slot, name)::binary, code::little-16>>
 
-  defp three(id) do
+  defp three(id, test2 \\ %{}) do
     Factory.character(id, %{slot: 0, name: "Test1235"})
-    Factory.character(id, %{slot: 1, name: "Test2"})
+    Factory.character(id, Map.merge(%{slot: 1, name: "Test2"}, test2))
     Factory.character(id, %{slot: 2, name: "X37-Ren"})
   end
 
@@ -162,7 +162,7 @@ defmodule WorldManager.CharacterRenameTest do
   end
 
   # the capture answered 0x20D1 with slot 7 (index 227) and 0x20C0 (index 231)
-  test "0xB409 always answers 0x20C3 with the slot of the request (P02-B34 fixed)", %{id: id} do
+  test "0xB409 without the rename right answers 0x20C3 with the slot of the request (P02-B34 fixed)", %{id: id} do
     three(id)
     seven = request(7, "Other")
 
@@ -176,5 +176,78 @@ defmodule WorldManager.CharacterRenameTest do
       end)
 
     assert {[{0, "Test1235"}, {1, "Test2"}, {2, "X37-Ren"}], _} = names(client)
+  end
+
+  describe "0xB409 with the rename right" do
+    defp change_ids(client) do
+      {:ok, client} = TestClient.send_packet(client, %UserAvatarListReq{unset: 0})
+      assert {:ok, %UserLoginworldAck{avatars: avatars}, client} = TestClient.recv(client)
+      {Map.new(avatars, &{&1.slot, {&1.name, &1.need_change_id, &1.change_id_init, &1.change_id_row_no}}), client}
+    end
+
+    defp change_id(client, payload) do
+      {:ok, client} = TestClient.send_raw(client, <<0x09, 0xB4, payload::binary>>)
+      assert {:ok, body, client} = TestClient.recv_raw(client)
+      {body, client}
+    end
+
+    test "capture 37b index 226: a taken name answers 0x20D1 with the slot of the request", %{id: id} do
+      three(id, %{rename_right: true})
+      {body, client} = world_login() |> change_id(capture(@capture, 226))
+      # the capture's index 227 carries slot 7 (stack garbage, P02-B34 fixed)
+      assert body == <<0x0C, 0xB4, 0xD1, 0x20>> <> capture(@capture, 226)
+      assert {%{1 => {"Test2", 1, 0, 1}}, _} = change_ids(client)
+    end
+
+    test "capture 37b index 230: renamed, the bytes of index 231; the right is spent", %{id: id} do
+      three(id, %{rename_right: true})
+      {body, client} = world_login() |> change_id(capture(@capture, 230))
+      assert body == <<0x0C, 0xB4>> <> capture(@capture, 231)
+      assert {%{1 => {"X37Id", 0, 0x64, 0}}, client} = change_ids(client)
+      {body, _client} = change_id(client, request(1, "X37Again"))
+      assert body == <<0x0C, 0xB4, 0xC3, 0x20>> <> request(1, "X37Again")
+    end
+
+    test "the unchanged name answers 0x20D1, the own name in another case is accepted", %{id: id} do
+      three(id, %{rename_right: true})
+      {body, client} = world_login() |> change_id(request(1, "Test2"))
+      assert body == <<0x0C, 0xB4, 0xD1, 0x20>> <> request(1, "Test2")
+      {body, _client} = change_id(client, request(1, "TEST2"))
+      assert body == <<0x0C, 0xB4, 0xC0, 0x20>> <> request(1, "TEST2")
+    end
+
+    test "an invalid name answers 0x20D3 and the right stays", %{id: id} do
+      three(id, %{rename_right: true})
+      long = String.duplicate("a", 17)
+      {body, client} = world_login() |> change_id(request(1, long))
+      assert body == <<0x0C, 0xB4, 0xD3, 0x20>> <> request(1, long)
+      {body, client} = change_id(client, request(1, "X37 Sp"))
+      assert body == <<0x0C, 0xB4, 0xD3, 0x20>> <> request(1, "X37 Sp")
+      assert {%{1 => {"Test2", 1, 0, 1}}, _} = change_ids(client)
+    end
+
+    test "a database failure answers 0x20C5", %{id: id} do
+      three(id, %{rename_right: true})
+      client = world_login()
+      Persistence.Repo.active().query!("ALTER TABLE characters RENAME TO characters_off")
+      on_exit(fn -> Persistence.Repo.active().query!("ALTER TABLE characters_off RENAME TO characters") end)
+
+      log =
+        capture_log(fn ->
+          {body, _client} = change_id(client, request(1, "Free1"))
+          assert body == <<0x0C, 0xB4, 0xC5, 0x20>> <> request(1, "Free1")
+        end)
+
+      assert log =~ "the database failed in rename_character_by_right"
+    end
+
+    test "the list shows the right of the basic and of the premium item", %{id: id} do
+      three(id, %{rename_right: true})
+      assert {%{0 => {"Test1235", 0, 0x64, 0}, 1 => {"Test2", 1, 0, 1}}, _} = change_ids(world_login())
+
+      {:ok, other} = Persistence.create_account("other", "pw")
+      Factory.character(other, %{slot: 0, name: "Premium", rename_right: true, rename_resets_relations: true})
+      assert {%{0 => {"Premium", 1, 1, 1}}, _} = change_ids(world_login("other"))
+    end
   end
 end
