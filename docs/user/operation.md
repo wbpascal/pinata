@@ -60,6 +60,8 @@ Lines an administrator acts on:
 | `<Part>: listening on <address>:<port>` | info | the listener is bound; the address is the one the socket reports |
 | `Pinata: node started, parts <parts>, <single-node or multi-node> mode, database <sqlite or postgres>` | info | the node is up; this is the last start-up line |
 | `Zone: <n> of <total> NPC rows skipped: their map does not run` | info | the NPC rows of maps that are not field maps are not placed (12 of 537 in the original data) |
+| `Zone: merchant <MobName> sells nothing: no shop list in tables/NPCItemList` | warning | at start: a merchant has no shop list, so its shop window does not open (`UrgSwaItemMct` in the original data). Add the list (see [`game-data.md`](game-data.md), "Put an item in a shop") or ignore it |
+| `Zone: shop list of <MobName>: no item named <name>, left out` | warning | at start: a shop list names an item that `ItemInfo.shn` does not have; that good is not sold (`ManaBurn13` of `BeraSkillHal` in the original data). Correct the name or ignore it |
 | `WorldManager: Zone node <node> joined world <n> at <host>:<port>, <m> maps` | info | a Zone node joined; `<m>` maps are assigned to it |
 | `Zone: world <n>: <m> map instances started` | info | the Zone node runs its maps |
 | `Zone: world <n>: <m> map instances taken over from a lost Zone node` | info | this Zone node got the maps of a lost one |
@@ -122,7 +124,11 @@ Lines an administrator acts on:
 | `Zone: map change failed: not on the map, peer <peer>` | warning | the character was no longer on its map instance when the map change ran; report it |
 | `Zone: connection closed: map change failed: no session, peer <peer>` | warning | the WorldManager connection ended, or the player went back to character select, during a map change; the character was saved at its old position |
 | `WorldManager: map-login ticket dropped: back to the character list, peer <peer>` | info | the player went back to character select between two maps (or before entering a map); nothing to do |
-| `Zone: NPC click dropped: role <role> is not built, peer <peer>` | debug | a click on an NPC whose role (shop, quest, other gate kinds) this version does not handle |
+| `Zone: NPC click dropped: role <role> <argument> is not built, peer <peer>` | debug | a click on an NPC whose role (soul stones, storage, guild, other gate kinds) this version does not handle |
+| `Zone: NPC click dropped: NPC <MobName> is open, peer <peer>` | debug | a click on an NPC while a shop window is open; ignored until the player closes it or walks away |
+| `Zone: merchant <MobName> on map <map> has no shop list, peer <peer>` | debug | a click on a merchant without a shop list (see the `warning` line at start) |
+| `Zone: NPC menu answer dropped: no NPC menu is open, peer <peer>` / `Zone: NPC menu answer dropped: too far from where the menu opened, peer <peer>` | debug | an answer to the NPC menu without a menu, or after the player walked more than 1000 units away |
+| `Zone: open NPC closed: out of range, peer <peer>` | debug | the player walked more than 1000 units away from an open shop |
 | `Zone: server menu answer dropped: too far from where the menu opened, peer <peer>` | debug | "Yes" at a gate menu after the player walked more than 1000 units away |
 | `Zone: connection closed: map instance lost, peer <peer>` | warning | the map process of the player crashed (see the `crashed` line), noticed when it ended or when a request of the player found it dead; the client is disconnected, nothing is saved |
 | `Zone: connection closed: map instance stopped, peer <peer>` | info | the map was stopped in order; the character was saved first |

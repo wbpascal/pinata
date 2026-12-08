@@ -1,18 +1,19 @@
 # Flow modules of the Zone connection
 
 The rule for every request of the client on the Zone connection that is more than one packet in and one packet out:
-the map change and the GM commands now, the item flows of milestone 3 next.
+the map change, the GM commands and the NPC menu now, the item flows of milestone 3 next.
 
 ## What a flow is
 
 A flow is one request of the client on the Zone connection, from its packet to its answer: the check of the packet,
 the effect on the map instance, the cluster or the database, and the answer packets and log lines. Each flow lives in
-one module of the `Zone` part. Two are built:
+one module of the `Zone` part. Three are built:
 
 | Flow | Module | Tag | Diagram |
 |---|---|---|---|
-| map change: gate click, server menu answer, town portal, `&linkto` | `Zone.Link` | `:map_change` | [`flows/map-change.md`](flows/map-change.md) |
+| map change: gate menu, server menu answer, town portal, `&linkto` | `Zone.Link` | `:map_change` | [`flows/map-change.md`](flows/map-change.md) |
 | GM commands: the frame, `&adminlevel`, `&hide`, `&show`, `&dimension`, `&kickout` | `Zone.GmCommand` | `:gm` | [`flows/gm-commands.md`](flows/gm-commands.md) |
+| NPC menu and the open NPC: click `0x200A`, answer `0x201D`, end of trade `0x200B`, the shop windows | `Zone.NpcMenu` | `:npc` | [`flows/npc-menu.md`](flows/npc-menu.md) |
 
 ## What a flow module holds
 
@@ -52,9 +53,10 @@ The handler names no request and no result of a flow.
   else. A flow does not call `Logger`; `Net.Connection` adds the part and the peer address.
 - A log line that goes with an answer comes before the send, so a reader of the answer finds the line written.
 - A flow changes only the state fields it owns, and its moduledoc names them (`Zone.Link`: `step`, `presence`,
-  `menu`; `Zone.GmCommand`: none).
+  `menu`, `npc` (cleared on every map change); `Zone.GmCommand`: none; `Zone.NpcMenu`: `npc`).
 - One flow hands over to another only by returning the other's effect (`&linkto`: `Zone.GmCommand.packet/2` returns
-  `Zone.Link.linkto/3`), never by calling its `perform/1`.
+  `Zone.Link.linkto/3`; the click on a Gate NPC: `Zone.NpcMenu.result/2` returns the result of `Zone.Link.click/3`,
+  a pure function), never by calling its `perform/1`.
 - No catch-all clause on the flow's own `result()`: it is a closed set of our own values.
 - `packet/2` covers every state the handler's dispatch clause lets through.
 - A refactoring of a flow keeps the packets a connection receives and their order; transcripts, masks, deferrals and
@@ -63,7 +65,7 @@ The handler names no request and no result of a flow.
 ## Testing a flow
 
 A flow is tested through its own module, without sockets (`test/zone/link_test.exs`,
-`test/zone/gm_command_flow_test.exs`). The test process is the connection: it enters a character into a map instance
+`test/zone/gm_command_flow_test.exs`, `test/zone/npc_menu_test.exs`). The test process is the connection: it enters a character into a map instance
 of world 200 (`Zone.Presence.enter/3`, `Zone.Presence.login_complete/1`) and builds the `%Zone.Handler{}` state.
 `TestFlow.run/1` (`test/support/test_flow.ex`) takes what `packet/2` returned and carries the effects out as
 `Net.Connection` does: a send is collected, a log line is written as `Zone: <message>, peer flow-test`, a close as
@@ -72,7 +74,7 @@ and `Zone.Handler.handle_info/2`. The test asserts the sent packets, the state a
 lines (level, part, text). Every refusal gets its packets and its line, every outcome its state. A pure step is also
 asserted on its own (`result/2` with a hand-built result).
 
-The socket tests (`test/map_change_test.exs`, `test/gm_command_test.exs`) and the replay tests stay for what other
+The socket tests (`test/map_change_test.exs`, `test/gm_command_test.exs`, `test/npc_menu_test.exs`) and the replay tests stay for what other
 connections see and for the bytes on the wire.
 
 ## Adding a flow

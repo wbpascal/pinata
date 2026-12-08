@@ -9,6 +9,11 @@ A character has an inventory: items can be moved, split, stacked, sorted, worn, 
 - A node with the WorldManager or the Zone part reads the item tables of the data directory at start-up (`ItemInfo.shn` with more columns, `ItemInfoServer.shn`, `BelongTypeInfo.shn`, `UseClassTypeInfo.shn`) and does not start when one is missing or damaged, when an item has no `ItemInfoServer` row, or when `Class`, `Type`, `Equip` or `ItemFunc` of an item holds a value outside the original's set; the error names the file and the row (#181).
 - The game log: creating and deleting a character and entering and leaving the world each write a row to the database table `game_log`, in the transaction of the action; `docs/user/operation.md`, "Game log", documents the columns, the event types and example queries. The setting `game_log.enabled` (default `true`) switches it off (#182).
 - Creating a character writes one game log row `item_created` per starting item, with its item key, item ID and count (#183).
+- NPC menus: a click on an NPC within 1,000 units shows its dialog, and a merchant opens its shop window with the goods of its shop list (`tables/NPCItemList/<MobName>`); buying and selling follow. A node with the Zone part reads the folder `tables/NPCItemList` at start-up and does not start when it is missing or damaged; a merchant without a shop list (`UrgSwaItemMct` in the original data) and a good that names no item sell nothing and each write a `warning` line at start-up (#196).
+
+### Differences from the original server
+
+- A click on an NPC while a shop window is open is ignored; the original switched to the second NPC without telling the client, and every buy-back was then refused without a message (P02-B31) (#196).
 
 ### Moving from the previous version
 

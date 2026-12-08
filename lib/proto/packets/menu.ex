@@ -35,3 +35,45 @@ defmodule Proto.Packets.MenuServermenuAck do
   # official: reply
   field :reply, :u8
 end
+
+defmodule Proto.Packets.MenuShopopentableWeaponCmd do
+  @moduledoc """
+  0x3C09 NC_MENU_SHOPOPENTABLE_WEAPON_CMD, server to client: the shop window of a `Merchant Weapon`. `items` holds
+  `item_num` records `MENUITEM {u8 slot, u16 item}` (Z02 §6.5, capture-validation §8.1).
+  """
+  use Proto.Packet, opcode: 0x3C09
+  # official: itemnum
+  field :item_num, :u16
+  # official: npc
+  field :npc_handle, :u16
+  # official: itemlist
+  field :items, {:records, :item_num, 3}
+end
+
+defmodule Proto.Packets.MenuShopopentableSkillCmd do
+  @moduledoc """
+  0x3C0A NC_MENU_SHOPOPENTABLE_SKILL_CMD, server to client: the shop window of a `Merchant Skill`, the layout of
+  `0x3C09`: `item_num` records `MENUITEM {u8 slot, u16 item}` (Z02 §6.5; in no capture).
+  """
+  use Proto.Packet, opcode: 0x3C0A
+  # official: itemnum
+  field :item_num, :u16
+  # official: npc
+  field :npc_handle, :u16
+  # official: itemlist
+  field :items, {:records, :item_num, 3}
+end
+
+defmodule Proto.Packets.MenuShopopentableItemCmd do
+  @moduledoc """
+  0x3C0B NC_MENU_SHOPOPENTABLE_ITEM_CMD, server to client: the shop window of a `Merchant Item` or `WeaponTitle`.
+  `items` holds `item_num` records `MENUITEM {u8 slot, u16 item}` (Z02 §6.5, capture-validation §8.1).
+  """
+  use Proto.Packet, opcode: 0x3C0B
+  # official: itemnum
+  field :item_num, :u16
+  # official: npc
+  field :npc_handle, :u16
+  # official: itemlist
+  field :items, {:records, :item_num, 3}
+end
