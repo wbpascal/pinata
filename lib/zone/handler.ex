@@ -76,7 +76,9 @@ defmodule Zone.Handler do
   answer, town portal, `&linkto`; `Zone.Link`, flow: `docs/technical/flows/map-change.md`), the GM commands
   (`Zone.GmCommand`, flow: `docs/technical/flows/gm-commands.md`) and the NPC menu with the open NPC (the click
   `0x200A`, the answer `0x201D`, the end of trade `0x200B` in the world, and the range check of the open NPC on every
-  move and stop; `Zone.NpcMenu`, flow: `docs/technical/flows/npc-menu.md`) live in their flow modules. The handler dispatches
+  move and stop; `Zone.NpcMenu`, flow: `docs/technical/flows/npc-menu.md`) and the item moves (`0x300B`, `0x300D`, refused
+  in the step `:loading`, checked against the item state in `:in_world`; `Zone.ItemMove`, flow:
+  `docs/technical/flows/item-move.md`) live in their flow modules. The handler dispatches
   by step and packet type to `packet/2` of the flow, runs a `{:perform, {tag, request}}` through `perform/1` of the
   flow and hands the tagged result to its `result/2`; it names no request and no result of a flow. A
   `{:error, :map_lost}` of any flow closes the connection with `map instance lost`, a `{:error, :map_timeout}` with
@@ -104,7 +106,9 @@ defmodule Zone.Handler do
   alias Proto.Packets.CharLogoutcancelCmd
   alias Proto.Packets.CharLogoutreadyCmd
   alias Proto.Packets.ItemChargedinvenopenReq
+  alias Proto.Packets.ItemRelocReq
   alias Proto.Packets.ItemRewardinvenopenReq
+  alias Proto.Packets.ItemSplitReq
   alias Proto.Packets.MapLogincompleteCmd
   alias Proto.Packets.MapLoginfailAck
   alias Proto.Packets.MapLoginReq
@@ -270,6 +274,15 @@ defmodule Zone.Handler do
   def handle_packet(%__MODULE__{step: step} = state, %MiscServerparameterReq{}) when step in [:loading, :in_world],
     do: {state, [{:perform, :server_parameters}]}
 
+  # The item moves (Zone.ItemMove): refused while loading, checked against the item state in the world.
+  def handle_packet(%__MODULE__{step: step, items: %Zone.Items{}} = state, %ItemRelocReq{} = packet)
+      when step in [:loading, :in_world],
+      do: Zone.ItemMove.packet(state, packet)
+
+  def handle_packet(%__MODULE__{step: step, items: %Zone.Items{}} = state, %ItemSplitReq{} = packet)
+      when step in [:loading, :in_world],
+      do: Zone.ItemMove.packet(state, packet)
+
   def handle_packet(state, _packet), do: {state, []}
 
   @impl Net.Handler
@@ -340,6 +353,7 @@ defmodule Zone.Handler do
   def handle_info(state, {:map_change, result}), do: Zone.Link.result(state, result)
   def handle_info(state, {:gm, result}), do: Zone.GmCommand.result(state, result)
   def handle_info(state, {:npc, result}), do: Zone.NpcMenu.result(state, result)
+  def handle_info(state, {:item_move, result}), do: Zone.ItemMove.result(state, result)
 
   def handle_info(state, {:server_parameters, %{level: level, delay_s: delay}}),
     do: {state, [{:send, %MiscServerparameterAck{shout_level: level, shout_delay: delay}}]}
@@ -444,6 +458,7 @@ defmodule Zone.Handler do
   def perform({:map_change, request}), do: {:map_change, Zone.Link.perform(request)}
   def perform({:gm, request}), do: {:gm, Zone.GmCommand.perform(request)}
   def perform({:npc, request}), do: {:npc, Zone.NpcMenu.perform(request)}
+  def perform({:item_move, request}), do: {:item_move, Zone.ItemMove.perform(request)}
 
   def perform({:inform, p, handle}), do: {:informed, Zone.Presence.inform(p, handle)}
   def perform({:move, p, kind, from, to}), do: {:moved, Zone.Presence.move(p, kind, from, to)}

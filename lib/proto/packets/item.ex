@@ -23,3 +23,36 @@ defmodule Proto.Packets.ItemEquipchangeCmd do
   field :location, :u8
   field :item, :rest
 end
+
+defmodule Proto.Packets.ItemRelocReq do
+  @moduledoc """
+  0x300B NC_ITEM_RELOC_REQ, client to server: move the item of cell `from` to cell `to` (both locations,
+  `box <<< 10 ||| slot`); the server chooses a move, a merge, an exchange or a split-and-merge (`Zone.ItemMove`).
+  """
+  use Proto.Packet, opcode: 0x300B
+  field :from, :u16
+  field :to, :u16
+end
+
+defmodule Proto.Packets.ItemRelocAck do
+  @moduledoc "0x300C NC_ITEM_RELOC_ACK, server to client: the answer to `0x300B`; `0x241` is success."
+  use Proto.Packet, opcode: 0x300C
+  field :error, :u16
+end
+
+defmodule Proto.Packets.ItemSplitReq do
+  @moduledoc """
+  0x300D NC_ITEM_SPLIT_REQ, client to server: split `lot` off the stack of cell `from` into the empty cell `to`
+  (both locations, `box <<< 10 ||| slot`).
+  """
+  use Proto.Packet, opcode: 0x300D
+  field :from, :u16
+  field :to, :u16
+  field :lot, :u32
+end
+
+defmodule Proto.Packets.ItemSplitAck do
+  @moduledoc "0x300E NC_ITEM_SPLIT_ACK, server to client: the answer to `0x300D`; `0x441` is success."
+  use Proto.Packet, opcode: 0x300E
+  field :error, :u16
+end

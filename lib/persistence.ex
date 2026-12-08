@@ -229,6 +229,139 @@ defmodule Persistence do
     )
   end
 
+  @typedoc "The owner of the item instances of an item operation: the character, its account and world."
+  @type item_owner :: %{world_id: non_neg_integer(), account_id: pos_integer(), character_id: pos_integer()}
+  @typedoc "An item instance as the caller holds it: every write is guarded by these values."
+  @type held_item :: %{key: pos_integer(), box: 8 | 9, slot: integer(), lot: pos_integer()}
+  @type item_cell :: {box :: 8 | 9, slot :: non_neg_integer()}
+
+  @doc """
+  Moves a held item instance of the character to an empty cell (`Persistence.ItemOperation`, one `:change`), in one
+  transaction. A move inside one box writes no game log row. `{:error, :mismatch}` when the stored instance is not
+  the held one or the cell is taken; nothing is written then.
+  """
+  @spec move_item(item_owner(), held_item(), item_cell()) :: :ok | {:error, :mismatch | :database}
+  def move_item(owner, item, {box, slot}) do
+    run_items("move_item", [{:change, expected(owner, item), %{box: box, slot: slot}}], fn _keys -> [] end)
+  end
+
+  @doc """
+  Exchanges the cells of two held item instances of the character in one transaction, under the unique index of the
+  cell: the instance with the lower key is parked at slot -1 of its own box, the other moves to its cell, then the
+  first moves from slot -1 to the cell of the other. Writes no game log row.
+  """
+  @spec exchange_items(item_owner(), held_item(), held_item()) :: :ok | {:error, :mismatch | :database}
+  def exchange_items(owner, a, b) do
+    [low, high] = Enum.sort_by([a, b], & &1.key)
+
+    statements = [
+      {:change, expected(owner, low), %{slot: -1}},
+      {:change, expected(owner, high), %{box: low.box, slot: low.slot}},
+      {:change, expected(owner, %{low | slot: -1}), %{box: high.box, slot: high.slot}}
+    ]
+
+    run_items("exchange_items", statements, fn _keys -> [] end)
+  end
+
+  @doc """
+  Merges the held source stack into the held target stack of the same item in one transaction: the source is
+  deleted, the target gets the sum of the lots. Writes the game log row `item_merged` (the source key, its lot,
+  `into_key`).
+  """
+  @spec merge_items(item_owner(), held_item(), held_item(), non_neg_integer()) :: :ok | {:error, :mismatch | :database}
+  def merge_items(owner, source, target, item_id) do
+    statements =
+      by_key([
+        {source.key, {:delete, expected(owner, source)}},
+        {target.key, {:change, expected(owner, target), %{lot: source.lot + target.lot}}}
+      ])
+
+    log = fn _keys ->
+      [{:item_merged, item_log(owner, source.key, item_id, source.lot, %{"into_key" => target.key})}]
+    end
+
+    run_items("merge_items", statements, log)
+  end
+
+  @doc """
+  Moves `lot` of the held source stack onto the held target stack of the same item in one transaction (the
+  split-and-merge); `lot` is below the source's lot. Writes the game log row `item_lot_moved` (the source key, the
+  moved lot, `into_key`).
+  """
+  @spec move_item_lot(item_owner(), held_item(), held_item(), non_neg_integer(), pos_integer()) ::
+          :ok | {:error, :mismatch | :database}
+  def move_item_lot(owner, source, target, item_id, lot) when lot > 0 and lot < source.lot do
+    statements =
+      by_key([
+        {source.key, {:change, expected(owner, source), %{lot: source.lot - lot}}},
+        {target.key, {:change, expected(owner, target), %{lot: target.lot + lot}}}
+      ])
+
+    log = fn _keys -> [{:item_lot_moved, item_log(owner, source.key, item_id, lot, %{"into_key" => target.key})}] end
+    run_items("move_item_lot", statements, log)
+  end
+
+  @doc """
+  Splits `lot` off the held source stack into a new instance in an empty cell, in one transaction; `lot` is below the
+  source's lot. The new instance has upgrade 0, no end time and no stored attributes. Writes the game log row
+  `item_split` (the new key, the lot, `from_key`, `box`, `slot`) and returns the new key.
+  """
+  @spec split_item(item_owner(), held_item(), item_cell(), non_neg_integer(), pos_integer()) ::
+          {:ok, pos_integer()} | {:error, :mismatch | :database}
+  def split_item(owner, source, {box, slot}, item_id, lot) when lot > 0 and lot < source.lot do
+    new = %{box: box, slot: slot, item_id: item_id, lot: lot, upgrade: 0, expires_at: nil, attributes: %{}}
+
+    statements = [
+      {:change, expected(owner, source), %{lot: source.lot - lot}},
+      {:create, Map.merge(owner, new)}
+    ]
+
+    log = fn [key] ->
+      [{:item_split, item_log(owner, key, item_id, lot, %{"from_key" => source.key, "box" => box, "slot" => slot})}]
+    end
+
+    repo = Repo.active()
+    now = DateTime.from_unix!(Clock.system_time(:second))
+
+    transact(repo, "split_item", fn ->
+      case ItemOperation.run(repo, now, statements, log) do
+        {:ok, [key]} -> {:ok, key}
+        {:error, reason} -> {:error, reason}
+      end
+    end)
+  end
+
+  defp run_items(operation, statements, log) do
+    repo = Repo.active()
+    now = DateTime.from_unix!(Clock.system_time(:second))
+
+    result =
+      transact(repo, operation, fn ->
+        with {:ok, _keys} <- ItemOperation.run(repo, now, statements, log), do: {:ok, :done}
+      end)
+
+    case result do
+      {:ok, :done} -> :ok
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  defp expected(owner, held), do: Map.merge(owner, Map.take(held, [:key, :box, :slot, :lot]))
+
+  # The statements of two instances in ascending key order (Persistence.ItemOperation).
+  defp by_key(keyed), do: keyed |> Enum.sort_by(&elem(&1, 0)) |> Enum.map(&elem(&1, 1))
+
+  defp item_log(owner, key, item_id, count, details) do
+    %{
+      account_id: owner.account_id,
+      character_id: owner.character_id,
+      item_key: key,
+      item_id: item_id,
+      count: count,
+      details: details
+    }
+  end
+
   @doc """
   Creates a character with its starting items, skills and shortcuts in one transaction, with the game log row
   `character_created` and one row `item_created` per starting item. The items are written as item instances

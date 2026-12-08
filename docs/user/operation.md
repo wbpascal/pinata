@@ -194,6 +194,11 @@ A column that does not apply to an event type is null. Two indexes serve the usu
 | `world_entered` | a character enters the world from character select | `account_id`, `character_id`, `map` (the stored map it enters) |
 | `world_left` | a character leaves the world: back to character select, quit, a lost connection, a second login, a stop of the server | `account_id`, `character_id`, `map` (the saved map), `details` `{"play_minutes": n}` |
 | `item_created` | a character is created: one row per starting item; a character skips the tutorial: one row per tutorial item given | `account_id`, `character_id`, `item_key`, `item_id`, `count`, `details` `{"box": b, "slot": s}` |
+| `item_merged` | a player drops a stack onto a stack of the same item in the inventory and the two become one | `account_id`, `character_id`, `item_key` (the stack that is gone), `item_id`, `count` (its lot), `details` `{"into_key": k}` (the stack that holds it now) |
+| `item_lot_moved` | a player drops a stack onto a stack of the same item that cannot take it all, and part of it fills the other up to the item's limit | `account_id`, `character_id`, `item_key` (the stack it came from), `item_id`, `count` (the moved lot), `details` `{"into_key": k}` |
+| `item_split` | a player splits a stack in the inventory | `account_id`, `character_id`, `item_key` (the new stack), `item_id`, `count` (its lot), `details` `{"from_key": k, "box": b, "slot": s}` |
+
+A move to an empty cell or an exchange of two cells inside the inventory writes no row: the item keys stay the same.
 
 Later versions add types (items, money, trades). Never logged: chat, map changes, emotes and refused requests; refusals are in the server log. A `world_entered` row has no `world_left` row when the entry fails after the character was loaded, when the map process or the node crashes, and when the client never arrives on the new map after a map change to another node. A `world_left` row can carry `play_minutes` 0: when the removal of the character from its map got no answer during a map change to another connection (`map instance did not answer`), the save before the removal already added the minutes.
 

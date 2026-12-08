@@ -6,7 +6,7 @@ The `Persistence` boundary is the only code that names a repo, a schema or a que
 
 | Module | What |
 |---|---|
-| `Persistence` | the public operations (`create_account/2`, `check_login/2`, `set_blocked/2`, `set_login_able/2`, `list_characters/2`, `load_character/3`, `load_items/3`, `create_character/1`, `delete_character/3`, `restore_character/1`, `rename_character/4`, `place_characters/2`, `set_admin_level/3`, `skip_tutorial/4`, `save_character/4`), each one `repo.transact` |
+| `Persistence` | the public operations (`create_account/2`, `check_login/2`, `set_blocked/2`, `set_login_able/2`, `list_characters/2`, `load_character/3`, `load_items/3`, `move_item/3`, `exchange_items/3`, `merge_items/4`, `move_item_lot/5`, `split_item/5`, `create_character/1`, `delete_character/3`, `restore_character/1`, `rename_character/4`, `place_characters/2`, `set_admin_level/3`, `skip_tutorial/4`, `save_character/4`), each one `repo.transact` |
 | `Persistence.Supervisor` | passes `game_log.enabled` to `Persistence.GameLog`, starts the repo and the migration step |
 | `Persistence.Repo` | private: maps `database.url` to a repo module and its config; `active/0` |
 | `Persistence.Repo.Postgres`, `Persistence.Repo.SQLite` | the two Ecto repos |
@@ -118,6 +118,18 @@ The migration `20261208000000_create_item_instances` (version 0.3.0) creates the
 
 Order rule: every `:cen` stands before every instance statement, in strictly ascending `character_id`; the keys of the instance statements ascend in the order of their first appearance, and a key may appear again later (an exchange parks the lower key at slot -1, moves the higher one, then moves the lower one). Statements run in the given order. A broken rule, or a call outside a transaction, raises `ArgumentError`. An affected-row count other than 1 or an occupied cell stops the run with `{:error, :mismatch}`, which the caller returns from its transaction, so it rolls back. A unique violation that passes the checks (a race on PostgreSQL) raises and becomes `{:error, :database}` with a logged line. After the last statement `log` gets the created keys in statement order and returns the game log rows, written through `Persistence.GameLog.write/4` in the same transaction. No `lock:`, no fragment, no upsert.
 
+### Item moves
+
+The item moves of the inventory (`Zone.ItemMove`, [`flows/item-move.md`](flows/item-move.md)) are five operations. Each takes the owner (`world_id`, `account_id`, `character_id`) and the instances as the connection holds them (`held_item`: key, box, slot, lot; every statement is guarded by these), is one `repo.transact` around one `ItemOperation.run/4`, and returns `{:error, :mismatch}` (not logged here; the connection closes with an `error` line) when a stored instance differs from the held one or a target cell is taken, `{:error, :database}` on a database failure.
+
+- `move_item(owner, item, {box, slot})`: one `:change` of box and slot. No game log row. `:ok`.
+- `exchange_items(owner, a, b)`: three `:change` statements under the unique index of the cell: the lower key to slot -1 of its own box, the higher key to the cell of the lower one, the lower key from slot -1 to the cell of the higher one. The keys travel with the instances. No game log row. `:ok`.
+- `merge_items(owner, source, target, item_id)`: a `:delete` of the source and a `:change` of the target's lot to the sum, the lower key first. Game log row `item_merged` (`item_key` the source, `count` its lot, `details` `{"into_key": target}`). `:ok`.
+- `move_item_lot(owner, source, target, item_id, lot)`, `0 < lot < source lot`: two `:change` statements of the lots, the lower key first. Game log row `item_lot_moved` (`item_key` the source, `count` the moved lot, `details` `{"into_key": target}`). `:ok`.
+- `split_item(owner, source, {box, slot}, item_id, lot)`, `0 < lot < source lot`: a `:change` of the source's lot, then a `:create` of the new instance (upgrade 0, no end time, no attributes). Game log row `item_split` (`item_key` the new key, `count` the lot, `details` `{"from_key": source, "box": b, "slot": s}`). `{:ok, new_key}`.
+
+All rows carry `account_id` and `character_id`; `map` stays null.
+
 ## The character_skills and character_shortcuts tables
 
 `character_skills`: `character_id` (references `characters`, delete cascade) and `skill_id` (0 to 65535), unique `(character_id, skill_id)`. `character_shortcuts`: `character_id`, `slot`, `code` (integer) and `value` (bigint), all at least 0, unique `(character_id, slot)`. Both are filled from the defaults at creation.
@@ -132,7 +144,7 @@ Order rule: every `:cen` stands before every instance statement, in strictly asc
 
 The switch: `Persistence.Supervisor.start_link/1` calls `Persistence.GameLog.configure/1` with `game_log.enabled` at every start (application environment `:game_log_enabled`); `write/4` then writes nothing. Without a start (release commands) the log is on.
 
-The event types are a closed set in `Persistence.GameLog` (`@types`), stored as text: `character_created` (`create_character/1`), `character_deleted` (`delete_character/3`), `world_entered` (`load_character/3`), `world_left` (`save_character/4` with `{:leave, minutes}`), `item_created` (`create_character/1`, one per starting item; `skip_tutorial/4`, one per tutorial item). A new type is added to `@types` and to the type `type()` by the issue that logs it, with its row in `operation.md`. Rule: one test per operation asserts its whole row (`test/persistence/game_log_test.exs`), one that the operation writes none with the log off, and one that a failing insert rolls the action back.
+The event types are a closed set in `Persistence.GameLog` (`@types`), stored as text: `character_created` (`create_character/1`), `character_deleted` (`delete_character/3`), `world_entered` (`load_character/3`), `world_left` (`save_character/4` with `{:leave, minutes}`), `item_created` (`create_character/1`, one per starting item; `skip_tutorial/4`, one per tutorial item), `item_merged` (`merge_items/4`), `item_lot_moved` (`move_item_lot/5`), `item_split` (`split_item/5`). A new type is added to `@types` and to the type `type()` by the issue that logs it, with its row in `operation.md`. Rule: one test per operation asserts its whole row (`test/persistence/game_log_test.exs`), one that the operation writes none with the log off, and one that a failing insert rolls the action back.
 
 ## Create
 
