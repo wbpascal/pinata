@@ -195,7 +195,7 @@ defmodule Zone.Storage do
   def result(%Zone.Handler{items: %Zone.Items{owner: owner}} = state, {:failed, direction, :database}) do
     {state,
      [
-       {:log, :error, "#{failure(direction)} failed: character #{owner.character_id}, database failure"},
+       {:log, :error, "#{label(direction)} failed: character #{owner.character_id}, database failure"},
        {:send, ack(direction, balance(state), @failed)}
      ]}
   end
@@ -204,7 +204,7 @@ defmodule Zone.Storage do
     {state,
      [
        {:close, :error,
-        "#{failure(direction)} failed: character #{owner.character_id}, the stored cen differs from the item state"}
+        "#{label(direction)} failed: character #{owner.character_id}, the stored cen differs from the item state"}
      ]}
   end
 
@@ -228,7 +228,4 @@ defmodule Zone.Storage do
 
   defp label(:deposit), do: "storage deposit"
   defp label(:withdraw), do: "storage withdrawal"
-
-  defp failure(:deposit), do: "storage deposit"
-  defp failure(:withdraw), do: "storage withdrawal"
 end

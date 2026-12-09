@@ -85,8 +85,8 @@ defmodule Zone.Handler do
   `docs/technical/flows/character-rename.md`), item moves (`0x300B`, `0x300D`; `Zone.ItemMove`, flow:
   `docs/technical/flows/item-move.md`) and item use (`0x3015`, `0x3019`; `Zone.ItemUse`, flow:
   `docs/technical/flows/item-use.md`) and the account storage (the click on a `StoreManager`, `0x301C`, `0x301E`;
-  `Zone.Storage`, flow: `docs/technical/flows/storage.md`) live in their flow modules. A purchase the database cannot write answers
-  `0x3004 {0x206}` and the connection stays open. The handler dispatches
+  `Zone.Storage`, flow: `docs/technical/flows/storage.md`) live in their flow modules. A purchase the database
+  cannot write answers `0x3004 {0x206}` and the connection stays open. The handler dispatches
   by step and packet type to `packet/2` of the flow, runs a `{:perform, {tag, request}}` through `perform/1` of the
   flow and hands the tagged result to its `result/2`; it names no request and no result of a flow. A
   `{:error, :map_lost}` of any flow closes the connection with `map instance lost`, a `{:error, :map_timeout}` with

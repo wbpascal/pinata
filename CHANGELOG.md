@@ -39,7 +39,7 @@ A character has an inventory: items can be moved, split, stacked, sorted, worn, 
 - A click on an NPC while a shop window is open is ignored; the original switched to the second NPC without telling the client, and every buy-back was then refused without a message (P02-B31) (#196).
 - A sale without an open merchant is answered as a failed sale ("Failed to sell the item."); the original answered with a purchase code that the client ignores (Z04-B1) (#197).
 - A soul stone use that waits for the end of the cooldown is checked again when it is carried out: with full HP or SP, or a dead character, nothing happens and no stone is spent; the original spent the stone (Z30-B2) (#199).
-- A refused deposit or withdrawal of cen at the account storage now shows its message and the current balance; the original sent a short packet (Z04-B8) (#200).
+- A deposit or withdrawal of cen at the account storage with nothing to move now shows "Not enough money to deposit." / "Not enough money to withdraw."; the original sent a short packet that the client misread (Z04-B8) (#200).
 
 ### Moving from the previous version
 
