@@ -6,7 +6,7 @@ The `Persistence` boundary is the only code that names a repo, a schema or a que
 
 | Module | What |
 |---|---|
-| `Persistence` | the public operations (`create_account/2`, `check_login/2`, `set_blocked/2`, `set_login_able/2`, `list_characters/2`, `load_character/3`, `load_items/3`, `move_item/3`, `exchange_items/3`, `merge_items/4`, `move_item_lot/5`, `split_item/5`, `create_character/1`, `delete_character/3`, `restore_character/1`, `rename_character/4`, `place_characters/2`, `set_admin_level/3`, `skip_tutorial/4`, `save_character/4`), each one `repo.transact` |
+| `Persistence` | the public operations (`create_account/2`, `check_login/2`, `set_blocked/2`, `set_login_able/2`, `list_characters/2`, `load_character/3`, `load_items/3`, `move_item/3`, `exchange_items/3`, `merge_items/4`, `move_item_lot/5`, `split_item/5`, `create_character/1`, `delete_character/3`, `restore_character/1`, `rename_character/4`, `place_characters/2`, `set_admin_level/3`, `skip_tutorial/4`, `gm_create_item/2`, `gm_add_cen/3`, `gm_clear_inventory/2`, `save_character/4`), each one `repo.transact` |
 | `Persistence.Supervisor` | passes `game_log.enabled` to `Persistence.GameLog`, starts the repo and the migration step |
 | `Persistence.Repo` | private: maps `database.url` to a repo module and its config; `active/0` |
 | `Persistence.Repo.Postgres`, `Persistence.Repo.SQLite` | the two Ecto repos |
@@ -144,7 +144,7 @@ All rows carry `account_id` and `character_id`; `map` stays null.
 
 The switch: `Persistence.Supervisor.start_link/1` calls `Persistence.GameLog.configure/1` with `game_log.enabled` at every start (application environment `:game_log_enabled`); `write/4` then writes nothing. Without a start (release commands) the log is on.
 
-The event types are a closed set in `Persistence.GameLog` (`@types`), stored as text: `character_created` (`create_character/1`), `character_deleted` (`delete_character/3`), `world_entered` (`load_character/3`), `world_left` (`save_character/4` with `{:leave, minutes}`), `world_lost` (`record_world_lost/3`), `item_created` (`create_character/1`, one per starting item; `skip_tutorial/4`, one per tutorial item), `item_merged` (`merge_items/4`), `item_lot_moved` (`move_item_lot/5`), `item_split` (`split_item/5`). A new type is added to `@types` and to the type `type()` by the issue that logs it, with its row in `operation.md`. Rule: one test per operation asserts its whole row (`test/persistence/game_log_test.exs`), one that the operation writes none with the log off, and one that a failing insert rolls the action back.
+The event types are a closed set in `Persistence.GameLog` (`@types`), stored as text: `character_created` (`create_character/1`), `character_deleted` (`delete_character/3`), `world_entered` (`load_character/3`), `world_left` (`save_character/4` with `{:leave, minutes}`), `world_lost` (`record_world_lost/3`), `item_created` (`create_character/1`, one per starting item; `skip_tutorial/4`, one per tutorial item), `item_merged` (`merge_items/4`), `item_lot_moved` (`move_item_lot/5`), `item_split` (`split_item/5`), `gm_item_created` (`gm_create_item/2`), `gm_cen_added` (`gm_add_cen/3`), and `gm_item_destroyed` (`gm_clear_inventory/2`, one per item). The three GM types carry the GM's account in `actor_account_id`. A new type is added to `@types` and to the type `type()` by the issue that logs it, with its row in `operation.md`. Rule: one test per operation asserts its whole row (`test/persistence/game_log_test.exs`), one that the operation writes none with the log off, and one that a failing insert rolls the action back.
 
 ## Create
 
@@ -175,6 +175,16 @@ The event types are a closed set in `Persistence.GameLog` (`@types`), stored as 
 ## Tutorial skip
 
 `skip_tutorial/4` takes the tutorial items the handler placed (`WorldManager.StartingItems`, rows of `tables/TutorialCharacterData/DEFAULT_ITEM.csv` of the class). It is one transaction: it reads the id of the character by `(world_id, account_id, slot)` and `tutorial_state = 0` (no row is `{:error, :not_found}`), runs one guarded `update_all` setting `tutorial_state` to 2 (none affected is `{:error, :not_found}`), checks the target cell (`character_id`, `box`, `slot`) of each item, and stores the free ones with `Persistence.ItemOperation` (upgrade 0, no expiry, default attribute) with one game log row `item_created` per stored item. An item whose cell is occupied is not stored (D02 §8, "Duplicate Inven Cell ... (Skipped)"); the result `{:ok, occupied}` lists these and the WorldManager writes one `warning` line per item. A mismatch of `ItemOperation` (a cell taken meanwhile) is `{:error, :database}` with the `error` line `Persistence: the database failed in skip_tutorial: a tutorial item cell is occupied`; any other failure is `{:error, :database}` with a logged line, and the transaction rolls back. Flow: [`flows/enter-world.md`](flows/enter-world.md).
+
+## GM item operations
+
+The GM commands `&makeitem`, `&getmoney` and `&cleariv` ([`flows/gm-commands.md`](flows/gm-commands.md)) act on the GM's own character; the owner is `%{world_id, account_id, character_id}` of its connection. Each is one transaction with one `Persistence.ItemOperation.run/4` and its game log rows, `actor_account_id` the owner's account:
+
+- `gm_create_item(owner, new)`: one `:create` of the new instance in box 9, slot `new.slot`; row `gm_item_created` (`item_key`, `item_id`, `count` the lot, `details` `{"box": 9, "slot": s}`). Result `{:ok, item_instance}` (the stored instance with its key).
+- `gm_add_cen(owner, expected, amount)`: one `:cen` from `expected` to `expected + amount`; row `gm_cen_added` (`cen_delta`, `cen_after`). Result `{:ok, new_cen}`.
+- `gm_clear_inventory(owner, items)`: one `:delete` per instance (key, box 9, slot, lot), in key order; one row `gm_item_destroyed` per instance in the same order. Result `:ok`. An empty list is `:ok` without a transaction.
+
+A mismatch of `ItemOperation` (an occupied cell, a different balance, a missing or changed instance, a deleted character) is `{:error, :mismatch}` and rolls back; `Persistence` writes no line for it, the connection closes with its own `error` line. Any other failure is `{:error, :database}` with the line `Persistence: the database failed in gm_…`.
 
 ## Delete
 

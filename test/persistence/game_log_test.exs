@@ -72,6 +72,19 @@ defmodule Persistence.GameLogTest do
     )
   end
 
+  defp owner(id, c), do: %{world_id: 0, account_id: id, character_id: c.id}
+
+  defp potion(slot), do: %{slot: slot, item_id: 3500, lot: 10, upgrade: 0, expires_at: nil, attributes: %{}}
+
+  defp seed(c, slot, item_id, lot) do
+    :stored =
+      Factory.item_instance(%{owner: {:character, c.id}, box: 9, slot: slot, item_id: item_id, lot: lot, attr: nil})
+
+    repo().one!(
+      from(i in ItemInstance, where: i.character_id == ^c.id and i.box == 9 and i.slot == ^slot, select: i.id)
+    )
+  end
+
   defp log_off, do: Application.put_env(:pinata, :game_log_enabled, false)
 
   defp table_off do
@@ -218,6 +231,94 @@ defmodule Persistence.GameLogTest do
       assert {stored.login_map, stored.play_minutes, stored.logout_at} == {"Eld", 3, @logged_at}
     end
 
+    test "gm_create_item/2 writes gm_item_created with the GM's account as actor", %{id: id} do
+      c = Factory.character(id)
+      assert {:ok, made} = Persistence.gm_create_item(owner(id, c), potion(3))
+      key = repo().one!(from(i in ItemInstance, where: i.character_id == ^c.id, select: i.id))
+
+      assert made == %{
+               key: key,
+               box: 9,
+               slot: 3,
+               item_id: 3500,
+               lot: 10,
+               upgrade: 0,
+               expires_at: nil,
+               attributes: %{}
+             }
+
+      assert take(rows()) == [
+               row(%{
+                 type: "gm_item_created",
+                 account_id: id,
+                 character_id: c.id,
+                 actor_account_id: id,
+                 item_key: key,
+                 item_id: 3500,
+                 count: 10,
+                 details: %{"box" => 9, "slot" => 3}
+               })
+             ]
+
+      # an occupied cell: a mismatch, no row
+      assert {:error, :mismatch} = Persistence.gm_create_item(owner(id, c), potion(3))
+      assert length(rows()) == 1
+    end
+
+    test "gm_add_cen/3 writes gm_cen_added; a stale balance writes none", %{id: id} do
+      c = Factory.character(id, %{money: 500})
+      assert {:ok, 600} = Persistence.gm_add_cen(owner(id, c), 500, 100)
+
+      assert take(rows()) == [
+               row(%{
+                 type: "gm_cen_added",
+                 account_id: id,
+                 character_id: c.id,
+                 actor_account_id: id,
+                 cen_delta: 100,
+                 cen_after: 600
+               })
+             ]
+
+      assert Factory.cen(c.id) == 600
+      assert {:error, :mismatch} = Persistence.gm_add_cen(owner(id, c), 500, 100)
+      assert Factory.cen(c.id) == 600
+      assert length(rows()) == 1
+    end
+
+    test "gm_clear_inventory/2 writes gm_item_destroyed per item in key order; a stale lot deletes nothing",
+         %{id: id} do
+      c = Factory.character(id)
+      k1 = seed(c, 4, 3500, 7)
+      k2 = seed(c, 1, 3500, 9)
+      items = [%{key: k2, slot: 1, item_id: 3500, lot: 9}, %{key: k1, slot: 4, item_id: 3500, lot: 7}]
+
+      assert {:error, :mismatch} =
+               Persistence.gm_clear_inventory(owner(id, c), [%{key: k1, slot: 4, item_id: 3500, lot: 8} | tl(items)])
+
+      assert rows() == []
+      assert count(ItemInstance) == 2
+
+      assert :ok = Persistence.gm_clear_inventory(owner(id, c), items)
+      assert count(ItemInstance) == 0
+
+      expected = fn key, slot, lot ->
+        row(%{
+          type: "gm_item_destroyed",
+          account_id: id,
+          character_id: c.id,
+          actor_account_id: id,
+          item_key: key,
+          item_id: 3500,
+          count: lot,
+          details: %{"box" => 9, "slot" => slot}
+        })
+      end
+
+      assert take(rows()) == [expected.(k1, 4, 7), expected.(k2, 1, 9)]
+      assert :ok = Persistence.gm_clear_inventory(owner(id, c), [])
+    end
+
     test "record_world_lost/3 writes world_lost with the stored map and the reason", %{id: id} do
       c = Factory.character(id, %{login_map: "Eld"})
       before = repo().get!(Persistence.Character, c.id)
@@ -273,6 +374,17 @@ defmodule Persistence.GameLogTest do
       assert rows() == []
     end
 
+    test "the GM item operations succeed and write no row", %{id: id} do
+      log_off()
+      c = Factory.character(id, %{money: 5})
+      assert {:ok, %{slot: 0}} = Persistence.gm_create_item(owner(id, c), potion(0))
+      assert {:ok, 10} = Persistence.gm_add_cen(owner(id, c), 5, 5)
+      key = repo().one!(from(i in ItemInstance, where: i.character_id == ^c.id, select: i.id))
+      assert :ok = Persistence.gm_clear_inventory(owner(id, c), [%{key: key, slot: 0, item_id: 3500, lot: 10}])
+      assert rows() == []
+      assert {count(ItemInstance), Factory.cen(c.id)} == {0, 10}
+    end
+
     test "the item moves succeed and write no row", %{id: id} do
       log_off()
       {c, owner, %{0 => a, 1 => b, 2 => d}} = stacks(id, @stacks)
@@ -324,6 +436,32 @@ defmodule Persistence.GameLogTest do
       table_off()
       log = TestLog.capture(fn -> assert {:error, :database} = Persistence.load_character(0, id, c.id) end)
       assert_failed(log, "load_character")
+    end
+
+    test "gm_create_item/2", %{id: id} do
+      c = Factory.character(id)
+      table_off()
+      log = TestLog.capture(fn -> assert {:error, :database} = Persistence.gm_create_item(owner(id, c), potion(0)) end)
+      assert_failed(log, "gm_create_item")
+      assert count(ItemInstance) == 0
+    end
+
+    test "gm_add_cen/3", %{id: id} do
+      c = Factory.character(id, %{money: 5})
+      table_off()
+      log = TestLog.capture(fn -> assert {:error, :database} = Persistence.gm_add_cen(owner(id, c), 5, 100) end)
+      assert_failed(log, "gm_add_cen")
+      assert Factory.cen(c.id) == 5
+    end
+
+    test "gm_clear_inventory/2", %{id: id} do
+      c = Factory.character(id)
+      key = seed(c, 0, 3500, 10)
+      table_off()
+      items = [%{key: key, slot: 0, item_id: 3500, lot: 10}]
+      log = TestLog.capture(fn -> assert {:error, :database} = Persistence.gm_clear_inventory(owner(id, c), items) end)
+      assert_failed(log, "gm_clear_inventory")
+      assert count(ItemInstance) == 1
     end
 
     test "save_character/4 with {:leave, minutes}", %{id: id} do

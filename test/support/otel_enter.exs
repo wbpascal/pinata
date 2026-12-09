@@ -7,6 +7,8 @@ conn = spawn(fn -> Process.sleep(:infinity) end)
 {:ok, %Zone.Player{handle: handle}} =
   Zone.MapInstance.enter(map, %Zone.Player{
     character: :otel_smoke,
+    max_hp: 0,
+    max_sp: 0,
     world_no: 0,
     map: 0,
     x: 0,

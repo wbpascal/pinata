@@ -149,6 +149,108 @@ defmodule Zone.ItemsTest do
     assert [%{items: <<_size, 0x00, 0x24, 1250::little-16, ^bytes::binary>>}] = Items.box_packets(items)
   end
 
+  describe "fresh_gm/2, the GM item creation path" do
+    # the 0x3001 item bytes (item ID, attribute) of the &makeitem answers of the captures
+    @made [
+      # 26_11_16_46_items-merge-buyback-refusals, 0x3001 after the &makeitem at 1794850711.12
+      {"LeatherBoots", "000000000000000000000000000001"},
+      # same transcript, after 1794850714.16
+      {"NormalEar117", "97fc0000000000000000000000010000000000000000000000000000000000000000000000000001"},
+      # same transcript, after 1794850717.27 (stale bytes in user_title, Z12)
+      {"BroadSword",
+       "fc0000000000000000ffff00000000ffff00000000ffff00000000ffff0000000000000000000000eb20d8a6010000000f00" <>
+         "ffffffffffffffffff0000000000000001"},
+      # 26_12_04_53_items-bound-storage-arrange-equip-briefs, after 1796580276.45
+      {"WoodenShield", "c80000000000000000000000000001"}
+    ]
+
+    # 26_11_15_21_items-drop-split-storage-use-shop, after 1794763210.89: rolled one random option
+    @skull_ring "9b080000000000000000000000010000000000000000000000000000000000000000000000000003000100"
+
+    defp made(name, lot \\ :full) do
+      {:ok, id} = Items.id_of(name)
+      {:ok, fresh} = Items.fresh_gm(id, lot)
+      row = Map.merge(fresh, %{key: 77, box: 9, slot: 4})
+      {:ok, items, instance} = Items.put_stored(items([]), row)
+      assert Items.fetch(items, 9, 4) == {:ok, instance}
+      instance
+    end
+
+    defp captured(hex) do
+      <<id::little-16, attr::binary>> = Base.decode16!(hex, case: :lower)
+      {:ok, attr} = ItemAttr.decode(class(id), attr)
+      {id, attr}
+    end
+
+    test "equipment and an amulet equal the captured attributes" do
+      for {name, hex} <- @made do
+        {id, attr} = captured(hex)
+        attr = if Map.has_key?(attr, :user_title), do: %{attr | user_title: ""}, else: attr
+        assert %Instance{item_id: ^id, lot: 1, upgrade: 0, expires_at: nil, attr: ^attr} = made(name), name
+      end
+
+      # the captured SkullRing rolled a random option; Pinata rolls none
+      {2203, attr} = captured(@skull_ring)
+      assert attr.options != []
+      assert made("SkullRing").attr == %{attr | option_flag: 1, options: []}
+    end
+
+    test "the lot: MaxLot by default, 1 .. MaxLot by -l, ignored for a class without lot" do
+      {:ok, {%{max_lot: 50}, _server}} = GameData.item(3500)
+      assert %Instance{item_id: 3500, lot: 50, attr: %ItemAttr.Lot{lot: 50}} = made("BestLowHpPotion")
+      assert %Instance{lot: 10, attr: %ItemAttr.Lot{lot: 10}} = made("BestLowHpPotion", 10)
+      assert %Instance{lot: 1} = made("BestLowHpPotion", 1)
+      assert Items.fresh_gm(3500, 0) == {:error, {:lot, 50}}
+      assert Items.fresh_gm(3500, 51) == {:error, {:lot, 50}}
+      assert Items.fresh_gm(3500, -3) == {:error, {:lot, 50}}
+
+      {:ok, boots} = Items.id_of("LeatherBoots")
+      assert Items.fresh_gm(boots, 0) == Items.fresh_gm(boots, :full)
+      assert Items.fresh_gm(boots, 9999) == Items.fresh_gm(boots, :full)
+    end
+
+    test "unknown items, unknown names and classes not built yet" do
+      assert Items.id_of("NoSuchItemName") == :error
+      assert Items.fresh_gm(@no_row, :full) == {:error, :unknown_item}
+
+      riding =
+        GameData.ItemInfo |> GameData.all() |> Enum.find(&(&1.class == :riding and GameData.item(&1.id) != :error))
+
+      assert Items.fresh_gm(riding.id, :full) == {:error, {:class_not_built, :riding}}
+    end
+
+    test "of several rows with one name the last" do
+      {name, rows} =
+        GameData.ItemInfo
+        |> GameData.all()
+        |> Enum.group_by(& &1.inx_name)
+        |> Enum.find(fn {_name, rows} -> length(rows) > 1 end)
+
+      assert Items.id_of(name) == {:ok, List.last(rows).id}
+    end
+  end
+
+  test "free_slot/1: the lowest free cell of 48; skipped occupants keep theirs" do
+    assert Items.free_slot(items([])) == {:ok, 0}
+    assert Items.free_slot(items([row(9, 0, 3500), row(9, 1, 3500), row(9, 3, 3500), row(8, 2, 1250)])) == {:ok, 2}
+    assert Items.free_slot(items([row(9, 0, @no_row), row(9, 1, 1250, %{attributes: %{"bogus" => 1}})])) == {:ok, 2}
+    full = items(for(slot <- 0..47, do: row(9, slot, 3500)))
+    assert Items.free_slot(full) == :error
+    assert Items.free_slot(items(for(slot <- 0..46, do: row(9, slot, 3500)) ++ [row(9, 48, 3500)])) == {:ok, 47}
+  end
+
+  test "put_stored/2 refuses unreadable instances; delete/3, put_cen/2, max_cen/0" do
+    items = items([row(9, 0, 3500), row(8, 10, 1250)], 5)
+    assert Items.put_stored(items, row(9, 1, @no_row)) == {:error, :unknown}
+    assert Items.put_stored(items, row(9, 1, 1250, %{attributes: %{"bogus" => 1}})) == {:error, :invalid}
+
+    deleted = Items.delete(items, 9, 0)
+    assert Items.fetch(deleted, 9, 0) == {:error, :empty}
+    assert {:ok, _} = Items.fetch(deleted, 8, 10)
+    assert Items.put_cen(items, 700).cen == 700
+    assert Items.max_cen() == 9_223_372_036_854_775_807
+  end
+
   test "put/2 and delete/3 replace and empty a cell" do
     items = items([row(9, 0, 3500, %{lot: 10}), row(9, 1, @no_row)])
     {:ok, a} = Items.fetch(items, 9, 0)

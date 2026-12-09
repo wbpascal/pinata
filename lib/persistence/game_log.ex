@@ -19,7 +19,10 @@ defmodule Persistence.GameLog do
     :item_created,
     :item_merged,
     :item_lot_moved,
-    :item_split
+    :item_split,
+    :gm_item_created,
+    :gm_cen_added,
+    :gm_item_destroyed
   ]
 
   @type type ::
@@ -32,6 +35,9 @@ defmodule Persistence.GameLog do
           | :item_merged
           | :item_lot_moved
           | :item_split
+          | :gm_item_created
+          | :gm_cen_added
+          | :gm_item_destroyed
 
   @type fields :: %{
           optional(:account_id) => pos_integer(),

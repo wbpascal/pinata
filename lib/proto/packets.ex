@@ -41,6 +41,7 @@ defmodule Proto.Packets do
     0x1002 => Proto.Packets.CharLoginfailAck,
     0x1003 => Proto.Packets.CharLoginAck,
     0x1012 => Proto.Packets.CharGuildCmd,
+    0x1033 => Proto.Packets.CharCenchangeCmd,
     0x1035 => Proto.Packets.CharChangeparamchangeCmd,
     0x1038 => Proto.Packets.CharClientBaseCmd,
     0x1039 => Proto.Packets.CharClientShapeCmd,
