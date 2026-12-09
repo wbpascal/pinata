@@ -33,12 +33,13 @@ defmodule Zone.Handler do
   connection ends for any reason but a kill (`terminate/1`): the client closed it, the session ended or was replaced,
   or the listener stopped. A map instance stopped in order sends a snapshot of the player; the connection saves it,
   then closes. A lost map instance (the `:DOWN`, or any request that finds it dead) closes the connection with
-  `map instance lost` and saves nothing; a leave that finds it dead writes
-  `save at leave failed: character <id>, map instance lost`. A map instance that is alive but does not answer a
-  request in 5 s closes the connection with `map instance did not answer` (`warning`); the connection keeps its
-  presence, so the leave of `terminate/1` removes and saves the player if the map instance answers that call, and
-  writes `save at leave failed: character <id>, map instance did not answer` if not. A map change whose removal of
-  the player got no answer (`Zone.Presence.removal_timeout/0`) is the exception: the connection saves the leave
+  `map instance lost`, saves nothing and writes the game log row `world_lost` (`map_lost`) in `terminate/1`; a leave
+  that finds it dead writes `save at leave failed: character <id>, map instance lost` and the row `world_lost`. A
+  map instance that is alive but does not answer a request in 5 s closes the connection with
+  `map instance did not answer` (`warning`); the connection keeps its presence, so the leave of `terminate/1`
+  removes and saves the player if the map instance answers that call, and writes
+  `save at leave failed: character <id>, map instance did not answer` and the game log row `world_lost` if not. A
+  map change whose removal of the player got no answer (`Zone.Presence.removal_timeout/0`) is the exception: the connection saves the leave
   itself, writes the leave line and closes with `map instance did not answer`. From `0x1803` on the player is auto-saved every
   10 minutes; a failed auto-save writes an `error` line and the player stays. `0x1071` and `0x1072` are accepted
   without effect: there are no logout timers.
@@ -77,7 +78,9 @@ defmodule Zone.Handler do
   (`Zone.GmCommand`, flow: `docs/technical/flows/gm-commands.md`; its item and money commands `&makeitem`,
   `&getmoney` and `&cleariv` are the first item flows and change `items`) and the NPC menu with the open NPC (the click
   `0x200A`, the answer `0x201D`, the end of trade `0x200B` in the world, and the range check of the open NPC on every
-  move and stop; `Zone.NpcMenu`, flow: `docs/technical/flows/npc-menu.md`) live in their flow modules. The handler dispatches
+  move and stop; `Zone.NpcMenu`, flow: `docs/technical/flows/npc-menu.md`) and the item moves (`0x300B`, `0x300D`, refused
+  in the step `:loading`, checked against the item state in `:in_world`; `Zone.ItemMove`, flow:
+  `docs/technical/flows/item-move.md`) live in their flow modules. The handler dispatches
   by step and packet type to `packet/2` of the flow, runs a `{:perform, {tag, request}}` through `perform/1` of the
   flow and hands the tagged result to its `result/2`; it names no request and no result of a flow. A
   `{:error, :map_lost}` of any flow closes the connection with `map instance lost`, a `{:error, :map_timeout}` with
@@ -105,7 +108,9 @@ defmodule Zone.Handler do
   alias Proto.Packets.CharLogoutcancelCmd
   alias Proto.Packets.CharLogoutreadyCmd
   alias Proto.Packets.ItemChargedinvenopenReq
+  alias Proto.Packets.ItemRelocReq
   alias Proto.Packets.ItemRewardinvenopenReq
+  alias Proto.Packets.ItemSplitReq
   alias Proto.Packets.MapLogincompleteCmd
   alias Proto.Packets.MapLoginfailAck
   alias Proto.Packets.MapLoginReq
@@ -129,6 +134,7 @@ defmodule Zone.Handler do
     session: :none,
     entry: :none,
     presence: :none,
+    lost: :none,
     items: :none,
     menu: :none,
     npc: :none,
@@ -141,6 +147,7 @@ defmodule Zone.Handler do
           session: :none | pid(),
           entry: :none | Cluster.Reservation.Entry.t(),
           presence: :none | Zone.Presence.t(),
+          lost: :none | Zone.Presence.t(),
           items: :none | Zone.Items.t(),
           menu: :none | Zone.Link.menu(),
           npc: :none | Zone.NpcMenu.t(),
@@ -271,6 +278,15 @@ defmodule Zone.Handler do
   def handle_packet(%__MODULE__{step: step} = state, %MiscServerparameterReq{}) when step in [:loading, :in_world],
     do: {state, [{:perform, :server_parameters}]}
 
+  # The item moves (Zone.ItemMove): refused while loading, checked against the item state in the world.
+  def handle_packet(%__MODULE__{step: step, items: %Zone.Items{}} = state, %ItemRelocReq{} = packet)
+      when step in [:loading, :in_world],
+      do: Zone.ItemMove.packet(state, packet)
+
+  def handle_packet(%__MODULE__{step: step, items: %Zone.Items{}} = state, %ItemSplitReq{} = packet)
+      when step in [:loading, :in_world],
+      do: Zone.ItemMove.packet(state, packet)
+
   def handle_packet(state, _packet), do: {state, []}
 
   @impl Net.Handler
@@ -341,6 +357,7 @@ defmodule Zone.Handler do
   def handle_info(state, {:map_change, result}), do: Zone.Link.result(state, result)
   def handle_info(state, {:gm, result}), do: Zone.GmCommand.result(state, result)
   def handle_info(state, {:npc, result}), do: Zone.NpcMenu.result(state, result)
+  def handle_info(state, {:item_move, result}), do: Zone.ItemMove.result(state, result)
 
   def handle_info(state, {:server_parameters, %{level: level, delay_s: delay}}),
     do: {state, [{:send, %MiscServerparameterAck{shout_level: level, shout_delay: delay}}]}
@@ -404,6 +421,12 @@ defmodule Zone.Handler do
   def terminate(%__MODULE__{step: step, presence: %Zone.Presence{} = p}) when step in [:loading, :in_world],
     do: left(Zone.Presence.leave(p), p)
 
+  # the map instance died: terminate/1 writes the game log row world_lost of the stay
+  def terminate(%__MODULE__{lost: %Zone.Presence{} = p}) do
+    :ok = Zone.Presence.lost(p, :map_lost)
+    []
+  end
+
   def terminate(_state), do: []
 
   @impl Net.Handler
@@ -445,6 +468,7 @@ defmodule Zone.Handler do
   def perform({:map_change, request}), do: {:map_change, Zone.Link.perform(request)}
   def perform({:gm, request}), do: {:gm, Zone.GmCommand.perform(request)}
   def perform({:npc, request}), do: {:npc, Zone.NpcMenu.perform(request)}
+  def perform({:item_move, request}), do: {:item_move, Zone.ItemMove.perform(request)}
 
   def perform({:inform, p, handle}), do: {:informed, Zone.Presence.inform(p, handle)}
   def perform({:move, p, kind, from, to}), do: {:moved, Zone.Presence.move(p, kind, from, to)}
@@ -491,9 +515,12 @@ defmodule Zone.Handler do
   defp skipped_line(id, n, what),
     do: [{:log, :warning, "map login: character #{id}: #{n} item instances #{what} not sent"}]
 
-  # The one close for a dead map instance; terminate/1 then has nothing to leave.
+  # The one close for a dead map instance; terminate/1 then has nothing to leave, it writes the game log row
+  # world_lost of the presence kept in `lost` (none after a failed entry: Zone.Presence.enter/3 wrote it).
   defp lost(state),
-    do: {%{state | step: :left, presence: :none, menu: :none, npc: :none}, [{:close, :warning, "map instance lost"}]}
+    do:
+      {%{state | step: :left, presence: :none, lost: state.presence, menu: :none, npc: :none},
+       [{:close, :warning, "map instance lost"}]}
 
   # The one close for a map instance that is alive but did not answer: the state keeps the presence, so
   # terminate/1 asks once more (Zone.Presence.leave/1) and saves the player if the map instance answers.

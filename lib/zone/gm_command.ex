@@ -20,7 +20,7 @@ defmodule Zone.GmCommand do
 
   Item and money commands (the first item flows, `docs/technical/flow-modules.md`, "Item flows"): `Zone.GmCommand`
   owns the field `items` (`Zone.Items`) of the connection state for them. `&makeitem <InxName> [-l<lot>]` (level 100)
-  creates one instance (`Zone.Items.fresh/2`; the lot is `MaxLot` unless `-l` names one; `-u -s -p -e -n` are ignored)
+  creates one instance (`Zone.Items.fresh_gm/2`; the lot is `MaxLot` unless `-l` names one; `-u -s -p -e -n` are ignored)
   in the first free of the 48 inventory cells and answers `0x3001`; `&getmoney <n>` (level 100) adds 1 to
   4,294,967,295 cen, at most up to `Zone.Items.max_cen/0`, and answers `0x1033` only; `&cleariv` (level 1) destroys
   every shown inventory instance (box 9) and answers one `0x3001` with an empty cell per instance, in slot order.
@@ -146,7 +146,7 @@ defmodule Zone.GmCommand do
     lot = lot_option(options)
 
     with {:name, {:ok, id}} <- {:name, Zone.Items.id_of(name)},
-         {:ok, fresh} <- Zone.Items.fresh(id, lot),
+         {:ok, fresh} <- Zone.Items.fresh_gm(id, lot),
          {:slot, {:ok, slot}} <- {:slot, Zone.Items.free_slot(items)} do
       [ask({:make_item, items.owner, Map.put(fresh, :slot, slot)})]
     else
@@ -247,7 +247,7 @@ defmodule Zone.GmCommand do
   def result(state, {:notice, text}), do: {state, [{:send, %ActNoticeCmd{unused: 0, text: text}}]}
 
   def result(%Zone.Handler{items: %Zone.Items{} = items} = state, {:made, {:ok, row}}) do
-    case Zone.Items.put(items, row) do
+    case Zone.Items.put_stored(items, row) do
       {:ok, items, instance} ->
         cell = {@inventory, instance.slot}
         {%{state | items: items}, [{:send, Zone.Items.cell_change(cell, cell, instance)}]}

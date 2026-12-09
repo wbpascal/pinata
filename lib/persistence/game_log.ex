@@ -15,7 +15,11 @@ defmodule Persistence.GameLog do
     :character_deleted,
     :world_entered,
     :world_left,
+    :world_lost,
     :item_created,
+    :item_merged,
+    :item_lot_moved,
+    :item_split,
     :gm_item_created,
     :gm_cen_added,
     :gm_item_destroyed
@@ -26,7 +30,11 @@ defmodule Persistence.GameLog do
           | :character_deleted
           | :world_entered
           | :world_left
+          | :world_lost
           | :item_created
+          | :item_merged
+          | :item_lot_moved
+          | :item_split
           | :gm_item_created
           | :gm_cen_added
           | :gm_item_destroyed

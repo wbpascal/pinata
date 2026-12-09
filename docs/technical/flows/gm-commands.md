@@ -181,7 +181,7 @@ sequenceDiagram
 
 Checks of `packet/2`, in order: `&makeitem` without a name; the name (`Zone.Items.id_of/1`, byte-exact `InxName`,
 the last of several rows) and the item (`GameData.item/1`); the lot of `-l` (only for a class with a lot,
-`1 .. min(max(MaxLot, 1), wire maximum)`); the class (`Zone.Items.fresh/2`); a free cell among the 48 cells of the
+`1 .. min(max(MaxLot, 1), wire maximum)`); the class (`Zone.Items.fresh_gm/2`); a free cell among the 48 cells of the
 inventory (`Zone.Items.free_slot/1`; an `:unknown` or `:invalid` occupant keeps its cell). `&getmoney`: the amount is
 read like `number/1` without the 32-bit clamp, 1 to 4,294,967,295, and is cut to the room left below
 `Zone.Items.max_cen/0` (the largest `bigint`); a full purse is refused. `&cleariv`: the `Instance`s of box 9; an
@@ -191,7 +191,7 @@ A mismatch means the stored state differs from the connection's item state (the 
 `Persistence` writes no line of its own for it, the connection closes with its `error` line and keeps its item
 state. A database failure has the `Persistence: the database failed in gm_…` line before it.
 
-The fresh attribute (`Zone.Items.fresh/2`, the one creation path that the shop purchase will use): the lot classes
+The fresh attribute (`Zone.Items.fresh_gm/2`): the lot classes
 the default with the lot; weapons, armour, shields, boots and bracelets the default with `option_flag` 1 (identified,
 no options); amulets also the first upgrade option byte 1 (captured: `NormalEar117`); a bind item one empty portal
 `{0xFFFF, 10000, 10000}`; an amount item `MaxLot` as amount; skill scrolls, licences, coins and KQ items the

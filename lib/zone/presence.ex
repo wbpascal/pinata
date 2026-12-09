@@ -20,11 +20,13 @@ defmodule Zone.Presence do
   (`t:unanswered/0`); the caller writes the one log line:
 
   - A map instance that is dead or dies during the call yields `{:error, :map_lost}`. The connection closes and
-    nothing is saved: the dead instance took the live player with it.
+    nothing is saved: the dead instance took the live player with it. The stay gets the game log row `world_lost`
+    (`lost/2`).
   - A map instance that is alive but does not answer in 5 s (`Zone.MapInstance`, application environment key
     `:map_call_ms`) yields `{:error, :map_timeout}`; the request stays in its mailbox. The connection closes but keeps
     its presence, so the leave of `Zone.Handler.terminate/1` (`leave/1`, one more call of at most 5 s) removes and
-    saves the player if the map instance answers that call. The two removals of a map change (`depart/2`, the old
+    saves the player if the map instance answers that call; if it does not, the stay gets the game log row
+    `world_lost` and nothing is saved. The two removals of a map change (`depart/2`, the old
     instance in `hand_over/4`) are the exception: that leave would find the player gone, so the connection saves
     the leave itself and returns `t:removal_timeout/0`.
 
@@ -84,21 +86,49 @@ defmodule Zone.Presence do
   @spec enter(Cluster.Reservation.Entry.t(), String.t(), pid()) ::
           {:ok, t(), Zone.Player.t(), Zone.Items.t()} | {:error, entry_failure()}
   def enter(%Cluster.Reservation.Entry{kind: :map_change} = entry, address, conn) do
+    result =
+      with {:ok, items} <- Zone.Items.load(entry.world_no, entry.user_no, entry.character_id),
+           {:ok, map} <- whereis(entry.world_no, entry.map),
+           {:ok, player} <- Zone.Player.arrive(entry.player, entry, address, conn) do
+        place(map, %{player | equipment: Zone.Items.equipment(items)}, items)
+      end
+
+    entered(result, entry)
+  end
+
+  # Items first: a failed item read leaves no world_entered game log row. A failure after the load ends the stay
+  # that load_character opened: the row world_lost (entry_failed).
+  def enter(%Cluster.Reservation.Entry{kind: :first_entry} = entry, address, conn) do
     with {:ok, items} <- Zone.Items.load(entry.world_no, entry.user_no, entry.character_id),
-         {:ok, map} <- whereis(entry.world_no, entry.map),
-         {:ok, player} <- Zone.Player.arrive(entry.player, entry, address, conn) do
-      place(map, %{player | equipment: Zone.Items.equipment(items)}, items)
+         {:ok, character} <- Persistence.load_character(entry.world_no, entry.user_no, entry.character_id) do
+      result =
+        with {:ok, map} <- whereis(entry.world_no, entry.map),
+             {:ok, player} <- Zone.Player.new(character, Zone.Items.equipment(items), entry, address, conn) do
+          place(map, player, items)
+        end
+
+      entered(result, entry)
     end
   end
 
-  # Items first: a failed item read leaves no world_entered game log row.
-  def enter(%Cluster.Reservation.Entry{kind: :first_entry} = entry, address, conn) do
-    with {:ok, items} <- Zone.Items.load(entry.world_no, entry.user_no, entry.character_id),
-         {:ok, character} <- Persistence.load_character(entry.world_no, entry.user_no, entry.character_id),
-         {:ok, map} <- whereis(entry.world_no, entry.map),
-         {:ok, player} <- Zone.Player.new(character, Zone.Items.equipment(items), entry, address, conn) do
-      place(map, player, items)
-    end
+  # the stay is open (loaded at the first entry, or open since the map change parked the player): a failed entry
+  # ends it with the game log row world_lost
+  defp entered({:ok, _presence, _player, _items} = ok, _entry), do: ok
+
+  defp entered({:error, _reason} = failed, entry) do
+    _ = Persistence.record_world_lost(entry.world_no, entry.character_id, :entry_failed)
+    failed
+  end
+
+  @doc """
+  The stay in the world ended without a leave save (the map instance was lost or the
+  session refused the map change): writes the game log row `world_lost` with the reason. A failed
+  write is logged by `Persistence` and changes nothing here.
+  """
+  @spec lost(t(), Persistence.lost_reason()) :: :ok
+  def lost(%__MODULE__{} = p, reason) do
+    _ = Persistence.record_world_lost(p.world_no, p.character_id, reason)
+    :ok
   end
 
   @doc "The live player on the map instance, its mover stepped to now."
@@ -175,13 +205,20 @@ defmodule Zone.Presence do
 
   @doc """
   The leave: the player is removed from the map, then saved with the play minutes and the logout time. Never
-  refused: after a failed save the player is off the map. Returns the removed player.
+  refused: after a failed save the player is off the map. Returns the removed player. A removal that fails (the map
+  instance lost or silent, the player not on the map) saves nothing and writes the game log row `world_lost` with
+  that reason.
   """
   @spec leave(t()) :: {:ok, Zone.Player.t()} | {:error, save_failure() | :not_on_map | unanswered()}
   def leave(%__MODULE__{} = p) do
-    with {:ok, removed} <- remove(p.map, p.handle),
-         :ok <- save(removed, {:leave, minutes(p)}),
-         do: {:ok, removed}
+    case remove(p.map, p.handle) do
+      {:ok, removed} ->
+        with :ok <- save(removed, {:leave, minutes(p)}), do: {:ok, removed}
+
+      {:error, reason} = failed when reason in [:map_lost, :map_timeout, :not_on_map] ->
+        :ok = lost(p, reason)
+        failed
+    end
   end
 
   @doc "The leave after the map instance stopped in order: the snapshot it sent is saved; no map call."
