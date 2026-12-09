@@ -660,6 +660,42 @@ defmodule Persistence.GameLogTest do
     end
   end
 
+  describe "item arrange" do
+    test "arrange_items/3 writes item_merged and item_lot_moved with the keys, counts and into_key", %{id: id} do
+      {c, owner, %{0 => a, 1 => b, 2 => d}} = stacks(id, @stacks)
+      items = [Map.put(a, :to, {1, 6}), Map.put(b, :to, {0, 10}), Map.put(d, :to, :deleted)]
+
+      logs = [
+        %{type: :item_merged, key: d.key, item_id: 3500, count: 4, into_key: b.key},
+        %{type: :item_lot_moved, key: a.key, item_id: 3500, count: 3, into_key: b.key}
+      ]
+
+      assert :ok = Persistence.arrange_items(owner, items, logs)
+      assert Factory.item_instances({:character, c.id}) == [{9, 0, 3500, 10}, {9, 1, 3500, 6}]
+
+      assert take(rows()) == [
+               row(%{
+                 type: "item_merged",
+                 account_id: id,
+                 character_id: c.id,
+                 item_key: d.key,
+                 item_id: 3500,
+                 count: 4,
+                 details: %{"into_key" => b.key}
+               }),
+               row(%{
+                 type: "item_lot_moved",
+                 account_id: id,
+                 character_id: c.id,
+                 item_key: a.key,
+                 item_id: 3500,
+                 count: 3,
+                 details: %{"into_key" => b.key}
+               })
+             ]
+    end
+  end
+
   describe "switched off" do
     test "every operation succeeds and writes no row", %{id: id} do
       log_off()
@@ -714,6 +750,16 @@ defmodule Persistence.GameLogTest do
       assert :ok = Persistence.move_item_lot(owner, a, b, 3500, 3)
       assert {:ok, _key} = Persistence.split_item(owner, %{a | lot: 7}, {9, 9}, 3500, 2)
       assert Factory.item_instances({:character, c.id}) == [{9, 0, 3500, 5}, {9, 1, 3500, 13}, {9, 9, 3500, 2}]
+      assert rows() == []
+    end
+
+    test "arrange_items/3 succeeds and writes no row", %{id: id} do
+      log_off()
+      {c, owner, %{0 => a, 1 => b, 2 => d}} = stacks(id, @stacks)
+      items = [Map.put(a, :to, {1, 10}), Map.put(b, :to, {0, 10}), Map.put(d, :to, :deleted)]
+      logs = [%{type: :item_merged, key: d.key, item_id: 3500, count: 4, into_key: b.key}]
+      assert :ok = Persistence.arrange_items(owner, items, logs)
+      assert Factory.item_instances({:character, c.id}) == [{9, 0, 3500, 10}, {9, 1, 3500, 10}]
       assert rows() == []
     end
 
@@ -937,6 +983,16 @@ defmodule Persistence.GameLogTest do
       assert_failed(log, "split_item")
       assert Factory.item_instances({:character, c.id}) == @stored
       assert count(ItemInstance) == 3
+    end
+
+    test "arrange_items/3", %{id: id} do
+      {c, owner, %{0 => a, 1 => b, 2 => d}} = stacks(id, @stacks)
+      table_off()
+      items = [Map.put(a, :to, {1, 10}), Map.put(b, :to, {0, 6}), Map.put(d, :to, :deleted)]
+      logs = [%{type: :item_merged, key: d.key, item_id: 3500, count: 4, into_key: b.key}]
+      log = TestLog.capture(fn -> assert {:error, :database} = Persistence.arrange_items(owner, items, logs) end)
+      assert_failed(log, "arrange_items")
+      assert Factory.item_instances({:character, c.id}) == @stored
     end
 
     test "record_world_lost/3", %{id: id} do
