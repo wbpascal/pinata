@@ -4,8 +4,9 @@ defmodule Zone.Flow do
   client with its check of the packet (`packet/2`, pure), its effect (`perform/1`, impure, in the connection
   process) and its answer (`result/2`, pure). `Zone.Handler` dispatches to the three functions and holds nothing
   else of the flow. `Zone.Link` (map change), `Zone.GmCommand` (GM commands), `Zone.NpcMenu` (NPC menu and the open
-  NPC), `Zone.Drop` (drop and destroy), `Zone.SoulStone` (soul stones), `Zone.ShopTrade` (merchant trade), `Zone.BuyBack` (buy-back),
-  `Zone.RenameItem` (rename item), `Zone.ItemUse` (item use) and `Zone.ItemMove` (item moves) are the flows built.
+  NPC), `Zone.Drop` (drop and destroy), `Zone.SoulStone` (soul stones), `Zone.ShopTrade` (merchant trade),
+  `Zone.BuyBack` (buy-back), `Zone.RenameItem` (rename item), `Zone.ItemUse` (item use) and `Zone.ItemMove` (item
+  moves) are the flows built.
 
   `packet/2` gets a state whose step the handler's dispatch clause has checked and returns the new state and the
   effects of `Net.Handler`, among them `{:perform, {tag, request}}`. `perform/1` runs the request in the connection

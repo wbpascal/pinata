@@ -67,12 +67,12 @@ The handler names no request and no result of a flow.
   else. A flow does not call `Logger`; `Net.Connection` adds the part and the peer address.
 - A log line that goes with an answer comes before the send, so a reader of the answer finds the line written.
 - A flow changes only the state fields it owns, and its moduledoc names them (`Zone.Link`: `step`, `presence`,
-  `menu`, `npc` and `buy_back` (cleared on every map change); `Zone.GmCommand`: none; `Zone.NpcMenu`: `npc`; `Zone.Drop`: `items`
-  and `menu`, which it shares with `Zone.Link` (one server menu per connection: an item menu is
+  `menu`, `npc` and `buy_back` (cleared on every map change); `Zone.GmCommand`: none; `Zone.NpcMenu`: `npc`;
+  `Zone.Drop`: `items` and `menu`, which it shares with `Zone.Link` (one server menu per connection: an item menu is
   `{:item, kind, instance, opened_at}`, a gate menu the 3-tuple of `Zone.Link`); `Zone.SoulStone`: `stone_timers` and
   `items` after a successful write (it sets `npc` only through `Zone.NpcMenu.opened/4` and
-  `Zone.NpcMenu.result/2`); `Zone.ShopTrade`, `Zone.ItemMove` and `Zone.RenameItem`: `items`; `Zone.BuyBack`: `buy_back` and `items` after a
-  successful write; `Zone.ItemUse`: `items`, `cooldowns`).
+  `Zone.NpcMenu.result/2`); `Zone.ShopTrade`, `Zone.ItemMove` and `Zone.RenameItem`: `items`; `Zone.BuyBack`: `buy_back` and `items` after
+  a successful write; `Zone.ItemUse`: `items`, `cooldowns`).
 - One flow hands over to another only by returning the other's effect (`&linkto`: `Zone.GmCommand.packet/2` returns
   `Zone.Link.linkto/3`; the click on a Gate NPC: `Zone.NpcMenu.result/2` returns the result of `Zone.Link.click/3`,
   a pure function; the click on a soul stone merchant: `Zone.NpcMenu.result/2` returns the result of
@@ -150,8 +150,8 @@ asserted on its own (`result/2` with a hand-built result).
 
 The socket tests (`test/map_change_test.exs`, `test/gm_command_test.exs`, `test/npc_menu_test.exs`,
 `test/drop_test.exs`,
-`test/soul_stone_test.exs`, `test/shop_test.exs`, `test/buy_back_test.exs`, `test/rename_right_test.exs`, `test/item_use_test.exs`,
-`test/item_move_test.exs`) and the
+`test/soul_stone_test.exs`, `test/shop_test.exs`, `test/buy_back_test.exs`, `test/rename_right_test.exs`,
+`test/item_use_test.exs`, `test/item_move_test.exs`) and the
 replay tests stay for what other connections see and for the bytes on the wire.
 
 ## Adding a flow
