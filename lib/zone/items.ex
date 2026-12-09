@@ -294,17 +294,19 @@ defmodule Zone.Items do
     do: %{instance | lot: lot, attr: %{attr | lot: lot}}
 
   @doc """
-  One taken from the lot of the instance in its cell: the new item state and the new content of the cell, `:empty`
-  when the lot was 1. A flow calls it after its `Persistence` operation succeeded.
+  One piece less of the instance in its cell: the new item state and the new content of the cell (`:empty` after the
+  last piece). The lot of a `Proto.Packets.ItemAttr.Lot` attribute goes down with it. A flow calls it after its
+  `Persistence` operation succeeded.
   """
   @spec take_one(t(), Instance.t()) :: {t(), :empty | Instance.t()}
-  def take_one(%__MODULE__{cells: cells} = items, %Instance{lot: 1} = i),
-    do: {%{items | cells: Map.delete(cells, {i.box, i.slot})}, :empty}
+  def take_one(%__MODULE__{cells: cells} = items, %Instance{box: box, slot: slot, lot: 1}),
+    do: {%{items | cells: Map.delete(cells, {box, slot})}, :empty}
 
-  def take_one(%__MODULE__{cells: cells} = items, %Instance{lot: lot, attr: attr} = i) when lot > 1 do
+  def take_one(%__MODULE__{cells: cells} = items, %Instance{box: box, slot: slot, lot: lot, attr: attr} = instance)
+      when lot > 1 do
     attr = if is_struct(attr, ItemAttr.Lot), do: %{attr | lot: lot - 1}, else: attr
-    left = %{i | lot: lot - 1, attr: attr}
-    {%{items | cells: Map.put(cells, {i.box, i.slot}, left)}, left}
+    taken = %{instance | lot: lot - 1, attr: attr}
+    {%{items | cells: Map.put(cells, {box, slot}, taken)}, taken}
   end
 
   @doc "The instances of a box, in slot order."
@@ -370,20 +372,6 @@ defmodule Zone.Items do
     if size >= @chunk_bytes or length(current) >= @chunk_records,
       do: chunks(rest, [], 0, [Enum.reverse(current) | acc]),
       else: chunks(rest, current, size, acc)
-  end
-
-  @doc """
-  One piece less of the instance in its cell: the new item state and the new content of the cell (`:empty` after
-  the last piece). The lot of a `Proto.Packets.ItemAttr.Lot` attribute goes down with it.
-  """
-  @spec take_one(t(), Instance.t()) :: {t(), :empty | Instance.t()}
-  def take_one(%__MODULE__{cells: cells} = items, %Instance{box: box, slot: slot, lot: 1}),
-    do: {%{items | cells: Map.delete(cells, {box, slot})}, :empty}
-
-  def take_one(%__MODULE__{cells: cells} = items, %Instance{box: box, slot: slot, lot: lot, attr: attr} = instance) do
-    attr = if is_struct(attr, ItemAttr.Lot), do: %{attr | lot: lot - 1}, else: attr
-    taken = %{instance | lot: lot - 1, attr: attr}
-    {%{items | cells: Map.put(cells, {box, slot}, taken)}, taken}
   end
 
   @doc "The location of a cell on the wire: `box <<< 10 ||| slot`."
