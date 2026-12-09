@@ -27,10 +27,11 @@ defmodule Zone.Player do
 
   HP and SP (placeholder until milestone 4, which brings the real maxima): `max_hp` and `max_sp` are the HP and SP
   stored when the character was loaded (`new/5`), kept across map changes; `0x1802` and the flags 0x10 / 0x11 of
-  `0x1035` send them. `character.hp` / `character.sp` are the current values, which `&sethp` / `&setsp` change
-  between 1 and the maximum (`Zone.MapInstance.action/3`) and the saves store. After a relog the stored, possibly
-  lowered HP is the maximum again. `hp_order` is the `hpchangeorder` of the last `0x240E`: 1 after every arrival
-  (the entry burst sends order 1), every later `0x240E` sends the next value (16 bits, wrapping) and stores it.
+  `0x1035` send them. `character.hp` / `character.sp` are the current values: `&sethp` / `&setsp` change them
+  between 1 and the maximum (`Zone.MapInstance.action/3`), and potions heal up to those maxima
+  (`Zone.MapInstance.heal/4`). Saves store the current values; after a relog the stored HP and SP are the maxima
+  again. `hp_order` is the `hpchangeorder` of the last `0x240E` (Z09 §2.4): 1 after every arrival (the entry burst
+  sends order 1), every later `0x240E` sends the next value (16 bits, wrapping) and stores it.
 
   `chat` is the state of the chat spam filter and the shout delay (`Zone.Chat`): empty at every entry into a map
   instance, never stored.
@@ -41,12 +42,6 @@ defmodule Zone.Player do
   `{0xFF, 0xFFFF}` after `0x1803`, an accepted move, a jump and a stance change; `{id, 0}` after an emote `0x2020`,
   `{id, frame}` after an emote stop `0x2022`.
 
-  HP and SP (`docs/technical/flows/item-use.md`): `max_hp` and `max_sp` are the maxima the map entry sends
-  (`0x1802`, the `0x1035` flags 0x10 and 0x11) and the ceiling of a heal (`Zone.MapInstance.heal/4`). Until milestone
-  4 computes real maxima they are the stored HP and SP of the character at its first map entry of the connection
-  chain (`new/5`); a map change carries them with the parked player, a new login takes the stored values again.
-  `hp_order` is the `hpchangeorder` of the last `0x240E` (Z09 §2.4): 1 after every arrival (the `0x240E` of the
-  map-entry burst sends order 1), one more for each `0x240E` of a heal, wrapping at 16 bits.
   """
 
   @enforce_keys [
@@ -78,8 +73,7 @@ defmodule Zone.Player do
                 sub_layer: 0,
                 mover: :none,
                 move: :none,
-                chat: %{ring: [], block_until: :none, probation_until: :none, next_shout: :none},
-                hp_order: 1
+                chat: %{ring: [], block_until: :none, probation_until: :none, next_shout: :none}
               ]
 
   @type t :: %__MODULE__{
@@ -108,10 +102,7 @@ defmodule Zone.Player do
           last_good: Zone.Grid.point(),
           mover: :none | Zone.Mover.t(),
           move: :none | Proto.Packets.ActSomeonemovewalkCmd.t() | Proto.Packets.ActSomeonemoverunCmd.t(),
-          chat: Zone.Chat.state(),
-          max_hp: non_neg_integer(),
-          max_sp: non_neg_integer(),
-          hp_order: 0..0xFFFF
+          chat: Zone.Chat.state()
         }
 
   @doc """
@@ -174,8 +165,7 @@ defmodule Zone.Player do
         sub_layer: fresh.sub_layer,
         mover: fresh.mover,
         move: fresh.move,
-        chat: fresh.chat,
-        hp_order: fresh.hp_order
+        chat: fresh.chat
     }
   end
 
