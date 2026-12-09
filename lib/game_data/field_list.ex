@@ -1,6 +1,6 @@
 defmodule GameData.FieldList do
   @moduledoc """
-  Schema of table `FieldList` of `World/Field.txt` (server data table): one row per map or sub-map range. The map name repeats (`Rou`), so the key is the row. `sub_from` / `sub_to` are `"-"` for a map without sub-map range. `chat` / `shout`: 1 = allowed on the map (Z02 §3). `machine` is the original's zone (machine) number of the map, the column named by `ServerInfo/_ServerGroup.txt` (shipped `Fiesta`): a map change between two maps of one machine number is a `0x1809` (Z01 §7.1). `can_item` / `can_stone`: 1 = items / soul stones may be used on the map (Z04 §13.2).
+  Schema of table `FieldList` of `World/Field.txt` (server data table): one row per map or sub-map range. The map name repeats (`Rou`), so the key is the row. `sub_from` / `sub_to` are `"-"` for a map without sub-map range. `chat` / `shout`: 1 = allowed on the map (Z02 §3). `machine` is the original's zone (machine) number of the map, the column named by `ServerInfo/_ServerGroup.txt` (shipped `Fiesta`): a map change between two maps of one machine number is a `0x1809` (Z01 §7.1). `can_item` / `can_stone`: 1 = items / soul stones may be used on the map (Z04 §13.2); `can_item` 0 refuses item use (`0x3016 {0x710}`, `Zone.ItemUse`).
   """
 
   @behaviour GameData.Schema

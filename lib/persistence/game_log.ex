@@ -16,6 +16,18 @@ defmodule Persistence.GameLog do
     :world_entered,
     :world_left,
     :item_created,
+    :world_lost,
+    :item_bought,
+    :item_sold,
+    :item_used,
+    :item_merged,
+    :item_lot_moved,
+    :item_split,
+    :gm_item_created,
+    :gm_cen_added,
+    :gm_item_destroyed,
+    :rename_right_granted,
+    :character_renamed,
     :soul_stones_bought,
     :soul_stone_used
   ]
@@ -26,6 +38,18 @@ defmodule Persistence.GameLog do
           | :world_entered
           | :world_left
           | :item_created
+          | :item_bought
+          | :item_sold
+          | :world_lost
+          | :item_used
+          | :item_merged
+          | :item_lot_moved
+          | :item_split
+          | :gm_item_created
+          | :gm_cen_added
+          | :gm_item_destroyed
+          | :rename_right_granted
+          | :character_renamed
           | :soul_stones_bought
           | :soul_stone_used
 

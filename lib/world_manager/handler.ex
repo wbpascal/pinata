@@ -11,8 +11,9 @@ defmodule WorldManager.Handler do
 
   `0x1407` deletes the character of a slot and answers `0x140C` or `0x140A` (flow: `docs/technical/flows/character-delete.md`).
 
-  `0x140F` renames the character of a slot and answers `0x1410` (`0xD0` or `0xD1`); `0xB409` always answers `0xB40C`
-  with `0x20C3`, no rename right (flow: `docs/technical/flows/character-rename.md`).
+  `0x140F` renames the character of a slot and answers `0x1410` (`0xD0` or `0xD1`); `0xB409` renames the character of
+  a slot by its rename right (a rename item gave it, `Zone.RenameItem`), clears the right and answers `0xB40C`
+  (`0x20C0`, or `0x20D1`, `0x20C3`, `0x20D3`, `0x20C5`; flow: `docs/technical/flows/character-rename.md`).
 
   `0x1001` enters the world with the character of a slot: it keeps a reservation (the map-login ticket, a
   `Cluster.Reservation`) for the Zone node that runs the character's stored map and answers `0x1003` with that node's
@@ -33,7 +34,8 @@ defmodule WorldManager.Handler do
   the target map and position and the player struct; the new Zone connection redeems it like a first entry (wrong
   node: `:wrong_node`, the reservation stays) and gets the struct in its entry (`Cluster.Reservation.entry/3`). While
   it is open the session has no Zone connection. It has no timer and ends with the session, with the next `0x1001` or
-  with `0x0C18 {1}`.
+  with `0x0C18 {1}`. A reservation of kind `:map_change` that ends unredeemed (also by a kick) ends the stay in the
+  world: the session writes the game log row `world_lost` (`ticket_dropped`; at the session's end in `terminate/1`).
 
   `0x200C` whispers to a character by name (flow: `docs/technical/flows/whisper.md`). Only a session whose character
   is in the world (its map-login ticket was redeemed, until its next accepted `0x1001`) can whisper or be whispered
@@ -154,9 +156,11 @@ defmodule WorldManager.Handler do
       when is_integer(user_no),
       do: {state, [{:perform, {:rename_character, state.world_no, user_no, slot, name}}]}
 
-  # A deferral until the item milestone grants rename rights; P02-B34 fixed: the slot of the request.
-  def handle_packet(%__MODULE__{step: :open} = state, %UserConnectionChangeCharIdReq{slot: slot, name: name}),
-    do: {state, [{:send, %UserConnectionChangeCharIdAck{error: 0x20C3, slot: slot, name: name}}]}
+  # The rename by the rename right (a rename item gave it, Zone.RenameItem). P02-B34 fixed: 0xB40C carries the slot
+  # of the request.
+  def handle_packet(%__MODULE__{step: :open, user_no: user_no} = state, %UserConnectionChangeCharIdReq{} = req)
+      when is_integer(user_no),
+      do: {state, [{:perform, {:rename_by_right, state.world_no, user_no, req.slot, req.name}}]}
 
   def handle_packet(%__MODULE__{step: :open} = state, %UserNormallogoutCmd{logout_type: 0}),
     do: {state, [{:close, :debug, "client logged out"}]}
@@ -170,7 +174,9 @@ defmodule WorldManager.Handler do
         %__MODULE__{step: :open, reservation: %Cluster.Reservation{}} = state,
         %UserNormallogoutCmd{logout_type: 1}
       ),
-      do: {%{state | reservation: :none}, [{:log, :info, "map-login ticket dropped: back to the character list"}]}
+      do:
+        {%{state | reservation: :none},
+         [{:log, :info, "map-login ticket dropped: back to the character list"}] ++ dropped(state)}
 
   # As the original's "PlayingCharNo" refusal: the session already has a character in the world.
   def handle_packet(%__MODULE__{step: :open, zone: zone} = state, %CharLoginReq{}) when is_pid(zone),
@@ -186,7 +192,7 @@ defmodule WorldManager.Handler do
     leave = if is_binary(state.character), do: [{:perform, {:leave_world, state.world_no, state.character}}], else: []
 
     {%{state | tutorial: :none, reservation: :none, character: :none, burst_sent?: false},
-     leave ++ [{:perform, {:select_character, state.world_no, user_no, slot}}]}
+     leave ++ dropped(state) ++ [{:perform, {:select_character, state.world_no, user_no, slot}}]}
   end
 
   def handle_packet(%__MODULE__{step: :open, tutorial: %{}} = state, %CharTutorialPopupAck{is_skip: 0}),
@@ -298,6 +304,30 @@ defmodule WorldManager.Handler do
       when reason in [:name, :not_found, :name_taken, :database],
       do: {state, [{:send, %AvatarRenameAck{slot: slot, name: name, error: 0xD1}}]}
 
+  def handle_info(state, {:renamed_by_right, slot, name, :ok}),
+    do:
+      {state,
+       [
+         {:log, :info, "character renamed with the rename right: account #{state.user_no}, slot #{slot}"},
+         {:send, %UserConnectionChangeCharIdAck{error: 0x20C0, slot: slot, name: name}}
+       ]}
+
+  def handle_info(state, {:renamed_by_right, slot, name, {:error, :name_taken}}),
+    do: refuse_rename_by_right(state, slot, name, 0x20D1, "name taken or unchanged")
+
+  def handle_info(state, {:renamed_by_right, slot, name, {:error, :no_right}}),
+    do: refuse_rename_by_right(state, slot, name, 0x20C3, "no rename right")
+
+  def handle_info(state, {:renamed_by_right, slot, name, {:error, :not_found}}),
+    do: refuse_rename_by_right(state, slot, name, 0x20C3, "no character in slot #{slot}")
+
+  def handle_info(state, {:renamed_by_right, slot, name, {:error, :name}}),
+    do: refuse_rename_by_right(state, slot, name, 0x20D3, "invalid name")
+
+  # No line of its own: Persistence wrote the error line of the database failure.
+  def handle_info(state, {:renamed_by_right, slot, name, {:error, :database}}),
+    do: {state, [{:send, %UserConnectionChangeCharIdAck{error: 0x20C5, slot: slot, name: name}}]}
+
   def handle_info(state, {:game_time, {hour, minute, second}}),
     do: {state, [{:send, %MiscGametimeAck{hour: hour, minute: minute, second: second}}]}
 
@@ -394,6 +424,7 @@ defmodule WorldManager.Handler do
        ]}
 
   def handle_info(state, :left_world), do: {state, []}
+  def handle_info(state, :world_lost), do: {state, []}
 
   def handle_info(state, {:whisper_failed, code, receiver}),
     do: {state, [{:send, %ActWhisperfailAck{error: code, receiver: receiver}}]}
@@ -443,7 +474,7 @@ defmodule WorldManager.Handler do
        {:log, :info, "kicked: character #{inspect(name)}"},
        {:send, %UserConnectcutCmd{error: code}},
        {:perform, {:leave_world, state.world_no, name}}
-     ] ++ zone}
+     ] ++ dropped(state) ++ zone}
   end
 
   def handle_info(state, {:cluster, {:kick, _code}}), do: {state, []}
@@ -495,6 +526,15 @@ defmodule WorldManager.Handler do
 
   def handle_call(state, {:reserve, _zone, _r}), do: {{:error, :no_session}, state, []}
 
+  # The session ends with an unredeemed map-change reservation: the stay in the world ends here.
+  @impl Net.Handler
+  def terminate(%__MODULE__{reservation: %Cluster.Reservation{kind: :map_change, character_id: id}, world_no: world_no}) do
+    _ = Persistence.record_world_lost(world_no, id, :ticket_dropped)
+    []
+  end
+
+  def terminate(_state), do: []
+
   @impl Net.Handler
   def perform({:create_token, user_no, user_name}),
     do: {:token_created, Cluster.Login.create_token(user_no, user_name)}
@@ -535,6 +575,15 @@ defmodule WorldManager.Handler do
 
   def perform({:delete_character, world_no, user_no, slot}),
     do: {:character_deleted, slot, Persistence.delete_character(world_no, user_no, slot)}
+
+  def perform({:rename_by_right, world_no, user_no, slot, name}) do
+    result =
+      if WorldManager.CharacterCreate.valid_name?(name, 16),
+        do: Persistence.rename_character_by_right(world_no, user_no, slot, name),
+        else: {:error, :name}
+
+    {:renamed_by_right, slot, name, result}
+  end
 
   def perform({:rename_character, world_no, user_no, slot, name}) do
     result =
@@ -583,6 +632,11 @@ defmodule WorldManager.Handler do
   def perform({:leave_world, world_no, name}) do
     :ok = Cluster.Sessions.leave_world(world_no, name)
     :left_world
+  end
+
+  def perform({:world_lost, world_no, id}) do
+    _ = Persistence.record_world_lost(world_no, id, :ticket_dropped)
+    :world_lost
   end
 
   def perform({:kick_zone, pid}) do
@@ -642,4 +696,18 @@ defmodule WorldManager.Handler do
   defp erase_code(:guild_master), do: 0xC7
   defp erase_code(:not_found), do: 0xC6
   defp erase_code(:database), do: 0xC6
+
+  defp refuse_rename_by_right(state, slot, name, code, reason),
+    do:
+      {state,
+       [
+         {:log, :debug, "rename with the rename right refused: " <> reason},
+         {:send, %UserConnectionChangeCharIdAck{error: code, slot: slot, name: name}}
+       ]}
+
+  # A map-change reservation that is dropped unredeemed ends the stay: the player is saved and off every map.
+  defp dropped(%__MODULE__{reservation: %Cluster.Reservation{kind: :map_change, character_id: id}, world_no: world_no}),
+    do: [{:perform, {:world_lost, world_no, id}}]
+
+  defp dropped(_state), do: []
 end

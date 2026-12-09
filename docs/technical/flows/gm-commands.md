@@ -4,9 +4,10 @@ A `0x2001` chat line that starts with `&` is a GM command (`Zone.Handler`, `Zone
 Zone connection (`Zone.Handler`) hands the line to the GM command flow module `Zone.GmCommand`
 ([`../flow-modules.md`](../flow-modules.md)): `Zone.GmCommand.packet/2` cuts it, returns its log line as an effect,
 parses it and looks the word up in the one command table; `Zone.GmCommand.perform/1` runs `&hide`, `&show`,
-`&dimension` on the map instance and `&kickout` through the WorldManager session of another character, and
-`Zone.GmCommand.result/2` sends the answer. `&linkto` is handed to the map change flow (`Zone.Link.linkto/3`,
-[`map-change.md`](map-change.md)). Source: `docs/pseudocode/zone/Z11-gm-commands.md` §1 and §3.1 (`so_ply_AdminCommand` @ FUN_00427a40,
+`&dimension`, `&sethp` and `&setsp` on the map instance, `&kickout` through the WorldManager session of another
+character and `&makeitem`, `&getmoney` and `&cleariv` through `Persistence`, and `Zone.GmCommand.result/2` sends
+the answer (and, for the item commands, replaces the item state `Zone.Handler.t().items`). `&linkto` is handed to the map change flow (`Zone.Link.linkto/3`,
+[`map-change.md`](map-change.md)). Source: `docs/pseudocode/zone/Z11-gm-commands.md` §1, §3.1, §4.3, §4.4 and §7.4 (`so_ply_AdminCommand` @ FUN_00427a40,
 `ListIter_AmpCmdArgument` @ FUN_00427550). User documentation: [`gm-commands.md`](../../user/gm-commands.md).
 
 ## The frame
@@ -49,8 +50,8 @@ sequenceDiagram
 5. `Zone.GmCommand.parse/1`: tokens split on spaces outside `"` quotes, `\` escapes the next byte, empty tokens
    dropped; the word cut at 20 bytes, at most 12 arguments, each cut at 32 bytes (Z11-B2 fixed: the original copies
    an argument of any length into its 32-byte buffer).
-6. `Zone.GmCommand.lookup/2`: exact, case-sensitive word; the level of the table (`&adminlevel` 1, `&hide`, `&show`,
-   `&linkto`, `&kickout` 10, `&dimension` 100) against the character's admin level. The table holds only the English
+6. `Zone.GmCommand.lookup/2`: exact, case-sensitive word; the level of the table (`&adminlevel`, `&cleariv` 1,
+   `&hide`, `&show`, `&linkto`, `&kickout` 10, `&dimension`, `&makeitem`, `&getmoney`, `&sethp`, `&setsp` 100) against the character's admin level. The table holds only the English
    word of each command: the Korean alias words of the original's table are unknown words (rule: module doc of
    `Zone.GmCommand`).
 
@@ -109,6 +110,99 @@ map instance reset the dimension and the sub-layer to 0 without a packet.
 P02-B27 (fixed by decision, issue 90): the original sends an appear and a delete of each object near a GM in another
 dimension for every step; the rebuild applies the sight rules once: the dimension exchange runs once per command,
 nothing runs per step.
+
+## `&sethp`, `&setsp` through the map instance
+
+```mermaid
+sequenceDiagram
+    participant C as GM client
+    participant Z as GM's Zone connection (Zone.GmCommand.perform/1)
+    participant M as Zone.MapInstance
+    C->>Z: 0x2001 "&sethp <n>"
+    Z->>M: action(handle, {:set_hp, number(n)})
+    Note over M: character.hp = max(1, min(n, max_hp)), hp_order + 1
+    M-)Z: 0x240E {hp, order}
+    Z->>C: 0x240E
+    C->>Z: 0x2001 "&setsp <n>"
+    Z->>M: action(handle, {:set_sp, number(n)})
+    Note over M: character.sp = max(1, min(n, max_sp))
+    M-)Z: 0x240F {sp}
+    Z->>C: 0x240F
+```
+
+Nothing goes to other players and no game log row is written. The maxima are `Zone.Player.max_hp` / `max_sp`: the
+HP and SP stored when the character was loaded, kept across map changes and sent in `0x1802` and the flags `0x10` /
+`0x11` of `0x1035` (placeholder until milestone 4). Never below 1: there is no death before milestone 4. The order
+of `0x240E` counts up from 1 (the entry burst) per player and is reset at every arrival. The saves store the new
+values (`Zone.Player.saved/1`). Z11 §4.4 (`ac_Sethp` FUN_0041c9d0, `ac_Setsp` FUN_0041cad0) infers no packet; the
+capture of scenario 21 shows `0x240E {1, order}` 20 ms after `&sethp 1` and `0x240F {1}` after `&setsp 1`
+(capture-validation §20.3). The capture wins.
+
+## `&makeitem`, `&getmoney`, `&cleariv` through Persistence
+
+The first item flows (rule: [`../flow-modules.md`](../flow-modules.md), "Item flows"). `packet/2` reads the item
+state `Zone.Handler.t().items` and builds the request; `perform/1` runs one `Persistence` operation, which writes
+the items or the cen and the game log rows in one transaction; `result/2` replaces the item state only after the
+operation succeeded.
+
+```mermaid
+sequenceDiagram
+    participant C as GM client
+    participant Z as GM's Zone connection (Zone.GmCommand)
+    participant P as Persistence (one transaction)
+    C->>Z: 0x2001 "&makeitem <InxName> [-l<n>]" / "&getmoney <n>" / "&cleariv"
+    Note over Z: packet/2: name, lot, class, free cell (Zone.Items) / amount 1 .. 2^32-1, room in the purse / instances of box 9
+    alt refused
+        Note over Z: one debug line, no answer, nothing written
+    else &makeitem
+        Z->>P: gm_create_item(owner, fresh item in slot s)
+        Note over P: insert into the free cell, game log gm_item_created
+        P-->>Z: {:ok, stored instance}
+        Note over Z: result/2: Zone.Items.put/2
+        Z->>C: 0x3001 {9/s, 9/s, item}
+    else &getmoney
+        Z->>P: gm_add_cen(owner, cen, amount)
+        Note over P: money = cen + amount where money = cen, game log gm_cen_added
+        P-->>Z: {:ok, new cen}
+        Note over Z: result/2: Zone.Items.put_cen/2
+        Z->>C: 0x1033 {cen}
+    else &cleariv
+        Z->>P: gm_clear_inventory(owner, instances)
+        Note over P: delete each instance (key, cell, lot) in key order, game log gm_item_destroyed each
+        P-->>Z: :ok
+        Note over Z: result/2: Zone.Items.delete/3 each
+        Z->>C: 0x3001 {9/s, 9/s, 0xFFFF} per instance, in slot order
+    end
+    alt {:error, :mismatch} or {:error, :database}
+        Note over P: rolled back
+        Z->>C: connection closed (error line "item operation failed: <command>, character <id>: <reason>")
+    end
+```
+
+Checks of `packet/2`, in order: `&makeitem` without a name; the name (`Zone.Items.id_of/1`, byte-exact `InxName`,
+the last of several rows) and the item (`GameData.item/1`); the lot of `-l` (only for a class with a lot,
+`1 .. min(max(MaxLot, 1), wire maximum)`); the class (`Zone.Items.fresh_gm/2`); a free cell among the 48 cells of the
+inventory (`Zone.Items.free_slot/1`; an `:unknown` or `:invalid` occupant keeps its cell). `&getmoney`: the amount is
+read like `number/1` without the 32-bit clamp, 1 to 4,294,967,295, and is cut to the room left below
+`Zone.Items.max_cen/0` (the largest `bigint`); a full purse is refused. `&cleariv`: the `Instance`s of box 9; an
+`:unknown` or `:invalid` occupant stays (one `debug` line with the count); an empty inventory touches no database.
+
+A mismatch means the stored state differs from the connection's item state (the row was changed behind its back);
+`Persistence` writes no line of its own for it, the connection closes with its `error` line and keeps its item
+state. A database failure has the `Persistence: the database failed in gm_…` line before it.
+
+The fresh attribute (`Zone.Items.fresh_gm/2`): the lot classes
+the default with the lot; weapons, armour, shields, boots and bracelets the default with `option_flag` 1 (identified,
+no options); amulets also the first upgrade option byte 1 (captured: `NormalEar117`); a bind item one empty portal
+`{0xFFFF, 10000, 10000}`; an amount item `MaxLot` as amount; skill scrolls, licences, coins and KQ items the
+default. Upgrade 0, no end time, no random option roll.
+
+Original-server bugs: Z11-B12 kept (an unknown name or a full inventory answers nothing); Z11-B31 fixed (the
+original reads the amount unsigned and adds up to 4,294,967,295 cen for a negative number; here below 1 is refused);
+Z11-B32 fixed (the original sends `0x300A` NC_ITEM_PICK_ACK after `0x1033`, so the client repeats "[item] has been
+obtained." for the last picked item; the replay of capture 38 defers that packet as `:absent`); Z11-B8 cannot occur
+(there is no key list to run out of); Z11-B43 holds (`Zone.Handler` matches `"&" <> _`, so an empty line is chat,
+never a command). Not checked against the original: whether `&makeitem` refuses a second bind item; Pinata does not.
 
 ## `&linkto` into the map change
 
@@ -193,10 +287,18 @@ answers "is not in game": the session left the character group.
 | `0x2428` NC_BAT_ABSTATERESET_CMD | Zone → GM and players in sight | `handle: u16`, `abstate: u32` (288) |
 | `0x1805` NC_MAP_LOGOUT_CMD | Zone → players in sight | `handle: u16` |
 | `0x0C17` NC_USER_CONNECTCUT_CMD | WorldManager → kicked client | `error: u16` (`0x068B`) |
+| `0x3001` NC_ITEM_CELLCHANGE_CMD | Zone → GM | `exchange: u16`, `location: u16` (both the cell, `9 <<< 10 ||| slot`), `item` (item ID and attribute, or `0xFFFF` for an emptied cell) |
+| `0x1033` NC_CHAR_CENCHANGE_CMD | Zone → GM | `cen: u64` (the new cen) |
+| `0x240E` NC_BAT_HPCHANGE_CMD | Zone → GM | `hp: u32`, `order: u16` |
+| `0x240F` NC_BAT_SPCHANGE_CMD | Zone → GM | `sp: u32` |
 
 ## Not built
 
 `AdminLvSet.shn` is not loaded: it changes only the levels of `&scrint`, `&templink` and `&oxblock`; it is loaded
 when the first of those is built (issue 93). The mini-house refusals of the original, `&linkto -` to the normal
 location (it answers "Invalid map name"), every other command word, the GM chat colour bit, the GM chat ban and the
-original's separate `AmpersandCommandLog` file.
+original's separate `AmpersandCommandLog` file. Of `&makeitem`: the options `-u`, `-s`, `-p`, `-e`, `-n` (ignored),
+random option rolls and amulet upgrade steps, the classes furniture, decoration, item chest, house skin, KQ step,
+riding, costume weapon and shield, action item, capsule, closed and open card, money and pet
+(`{:error, {:class_not_built, class}}`), inventory pages beyond the 48 cells (charged items, milestone 9). Real
+maximum HP / SP (milestone 4).

@@ -17,7 +17,10 @@ Files that are not listed here are not read yet, and changing them has no effect
 | `shn/ItemInfo.shn` | items: class, type, equipment slot, stack size, level, prices | add an item, change a price | [reference](../technical/tables.md#iteminfo) |
 | `shn/ItemInfoServer.shn` | the server half of every item; an item without a row here is unknown to the server | add an item | [reference](../technical/tables.md#iteminfoserver) |
 | `shn/BelongTypeInfo.shn` | what may be done with an item (drop, sell, store, trade, delete) | add an item | [reference](../technical/tables.md#belongtypeinfo) |
+| `shn/ItemMoney.shn` | goods the original sells for other items; the server refuses to sell them | put an item in a shop | [reference](../technical/tables.md#itemmoney) |
 | `shn/UseClassTypeInfo.shn` | which character classes may use an item | add an item | [reference](../technical/tables.md#useclasstypeinfo) |
+| `shn/ItemUseEffect.shn` | what using a consumable does: what a potion heals | change what a potion heals | [reference](../technical/tables.md#itemuseeffect) |
+| `shn/ActiveSkill.shn` | the active skills; this version reads only the cooldown (`DlyTime`) of the use skill of an item | change the potion cooldown | [reference](../technical/tables.md#activeskill) |
 | `shn/HairInfo.shn` | hair styles of character creation | | [reference](../technical/tables.md#hairinfo) |
 | `shn/HairColorInfo.shn` | hair colours of character creation | | [reference](../technical/tables.md#haircolorinfo) |
 | `shn/FaceInfo.shn` | faces of character creation | | [reference](../technical/tables.md#faceinfo) |
@@ -41,13 +44,36 @@ Files that are not listed here are not read yet, and changing them has no effect
 
 A node with the WorldManager part reads the character creation tables, `tables/TutorialCharacterData/DEFAULT_ITEM.csv`
 and the four item tables; a node with the Zone part reads the map tables, `MapInfo.shn`, the four item tables, the
-shop lists in `tables/NPCItemList` and the 27 class level tables `tables/World/Param<Class>Server.csv`.
+`ItemMoney.shn`, the shop lists in `tables/NPCItemList`, `shn/ItemUseEffect.shn`, `shn/ActiveSkill.shn` and the 27
+class level tables `tables/World/Param<Class>Server.csv`.
 
 ## Where the client must match
 
 The client has its own copy of 49 tables and sends a checksum of each when a character enters a map (the "Client data
-check", see [`operation.md`](operation.md)). `shn/ItemInfo.shn` is one of them. When you change such a table, ship
+check", see [`operation.md`](operation.md)). `shn/ItemInfo.shn`, `shn/ItemMoney.shn` and `shn/ActiveSkill.shn` are three of them. When you change such a table, ship
 the same file to every client: a client with another copy is refused when it enters a map.
+
+## Consumables
+
+An item in the inventory works when the client uses it (double click) if it is a potion: its `Type` in
+`shn/ItemInfo.shn` is 1 (a consumable), it has a row in `shn/ItemUseEffect.shn` (`ItemIndex` is its `InxName`), and
+the three effects of that row (`UseEffectA`, `UseEffectB`, `UseEffectC`) are only 0 (HP up by the value), 1 (SP up by
+the value), 7 (HP and SP up to full) and 6 (nothing). In the 2016 data these are 44 items, for example
+`BestLowHpPotion` to `BestHighHpPotion`, the SP potions, `BlackPotion`, and the `Q_HpPotion` and `Q_SpPotion` rows.
+Using one takes one piece of the stack and heals up to the character's maximum. Until character stats exist, the
+maximum is the HP and SP the character had when it logged in.
+
+- At full HP and SP the client says "The selected item does not have any effect when used." and nothing is taken.
+- A second potion before the cooldown ends says "Cannot use the item yet.": the cooldown is the `DlyTime` (ms) of
+  the `shn/ActiveSkill.shn` row named by the item's `ItemUseSkill` (`UsePotion`: 3 seconds). A map change and a new
+  login end it.
+- Every other consumable (skill scrolls, buff and cure potions, mounts, pets, chests, capsules, recall scrolls,
+  firecrackers and so on), and the seven potion rows whose item has `Type` 3 (`Q_KingChoco`, `Q_LChoco`, `Q_Fchoco`,
+  `Q_ShutianApple`, `Q_EasterEgg`, `Q_PumpkinPudding`, `Q_Turkey`), say "The selected item is not usable." and
+  nothing is taken.
+- Maps whose `CanItem` in `tables/World/Field/FieldList.csv` is 0 allow no item use.
+
+Each use writes a game log row `item_used` (see [`operation.md`](operation.md), "Game log").
 
 ## Common tasks
 
@@ -72,8 +98,10 @@ the same file to every client: a client with another copy is refused when it ent
 2. Ship the file to every client, as above.
 3. Start every node again.
 
-This version loads the prices; buying and selling at merchants come with the merchant work of this milestone, so a
-changed price has no effect in the game yet.
+`BuyPrice` × lot is what a merchant asks, `SellPrice` × lot what it pays (also for a later buy-back). A good is sold
+only for cen: with `BuyPrice` 0, with `BuyFame`, `BuyGToken` or `BuyGBCoin` other than 0, or with a row in
+`shn/ItemMoney.shn`, the purchase is refused. `SellPrice` 0 means the item cannot be sold. `BuyDemandLv` is the level
+a buyer needs, and `MaxLot` caps the lot of one purchase.
 
 ### Change the tutorial weapon
 
@@ -93,6 +121,19 @@ A character that skips the tutorial gets these items afterwards; characters that
 2. Start every node with the same data directory again.
 
 The client reads these values from the soul stone window and from map entry, so no client file changes.
+
+### Change what a potion heals
+
+1. Edit the item's row in `shn/ItemUseEffect.shn`: `UseValueA` (and B, C) is the HP or SP an effect 0 or 1 gives.
+   Keep the effects to 0, 1, 6 and 7, or the item stops working (see "Consumables").
+2. Start every node again. `ItemUseEffect.shn` is a server table; no client file changes.
+
+### Change the potion cooldown
+
+1. Change `DlyTime` (milliseconds) of the row `UsePotion` in `shn/ActiveSkill.shn`; another use skill of an item
+   (`ItemUseSkill` in `shn/ItemInfo.shn`) has its own row. When the name repeats, the last row counts.
+2. Ship the file to every client: it is one of the 49 checked tables.
+3. Start every node again.
 
 ### Put an item in a shop
 
@@ -114,5 +155,6 @@ The client reads these values from the soul stone window and from map entry, so 
 6. No client file changes, but the item must be in the client's `ItemInfo.shn` (see "Add an item").
 7. Start every node again.
 
-This version opens the shop window with the goods of the list; buying and selling come with a later change of this
-milestone.
+The window shows every good of the list, but a good is sold only when it has a cen price (see "Change a price") and
+a class the server can create: furniture, mounts, costume weapons and shields, pets, capsules and cards are not
+sold in this version.

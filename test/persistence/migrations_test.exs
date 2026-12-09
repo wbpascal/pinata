@@ -84,7 +84,7 @@ defmodule Persistence.MigrationsTest do
     for module <-
           [Migrations.CreateAccounts, Migrations.CreateCharacters] ++
             [Migrations.AddCharacterPlayTime, Migrations.AddCharacterAdminLevel, Migrations.CreateGameLog] ++
-            [Migrations.CreateItemInstances, Migrations.SoftDeleteCharacters] do
+            [Migrations.CreateItemInstances, Migrations.SoftDeleteCharacters, Migrations.AddCharacterRenameRight] do
       :code.purge(module)
       :code.delete(module)
     end
@@ -104,6 +104,11 @@ defmodule Persistence.MigrationsTest do
     unload_migrations()
     assert :ok = Application.start(:pinata)
     assert_copied(Persistence.Repo.active())
+    assert_rename_right(Persistence.Repo.active())
+
+    assert {:ok, [%{name: "Oldie", rename_right: false, rename_resets_relations: false}]} =
+             Persistence.list_characters(0, 7)
+
     assert_soft_delete(Persistence.Repo.active())
     more.()
     assert {:ok, %{name: "Oldie", login_map: "Rou", admin_level: 0}} = Persistence.load_character(0, 7, 1)
@@ -138,6 +143,7 @@ defmodule Persistence.MigrationsTest do
         unload_migrations()
         Ecto.Migrator.run(repo, migrations(), :up, all: true)
         assert_copied(repo)
+        assert_rename_right(repo)
         assert_soft_delete(repo)
         assert %{rows: [[0, 0]]} = repo.query!("SELECT hp_stones, sp_stones FROM characters WHERE id = 1")
       end)
@@ -162,6 +168,15 @@ defmodule Persistence.MigrationsTest do
     repo.query!(
       "INSERT INTO items (character_id, storage, slot, item_id, upgrade, lot) VALUES (1, 8, 12, 250, 3, 1), (1, 9, 0, 3500, 0, 7)"
     )
+  end
+
+  # The old character has no rename right after the upgrade (SQLite returns 0 for false).
+  defp assert_rename_right(repo) do
+    assert %{rows: [[right, resets]]} =
+             repo.query!("SELECT rename_right, rename_resets_relations FROM characters WHERE id = 1")
+
+    assert right in [false, 0]
+    assert resets in [false, 0]
   end
 
   # The old character is live; the unique indexes of slot and name are partial: a deleted duplicate is accepted,

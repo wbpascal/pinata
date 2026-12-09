@@ -30,7 +30,8 @@ defmodule Zone.NpcMenu do
   The open NPC is cleared by `0x200B`, by a map change (`Zone.Link`), and when the player is found farther than
   1,000 units from where it opened: checked on every move or stop packet while an NPC is asked or open (`watch/1`)
   and whenever the open NPC is read (the next click, `0x201D`, `open_in_range/2`). There is no timer. A later flow
-  passes `state.npc` in its request and calls `open_in_range/2` with the live player in its `perform/1`. A map instance
+  passes `state.npc` in its request and calls `open_in_range/2` with the live player in its `perform/1`; the first
+  is the shop (`Zone.ShopTrade`). A map instance
   found dead is `{:error, :map_lost}`, one that does not answer in 5 s `{:error, :map_timeout}`; the handler answers
   both.
 

@@ -5,7 +5,7 @@ defmodule Persistence.CharactersTest do
 
   import Ecto.Query
 
-  @keys ~w(id slot name level login_map race class gender hair hair_color face kq_map kq_x kq_y kq_date tutorial_state tutorial_step equipment)a
+  @keys ~w(id slot name level login_map race class gender hair hair_color face kq_map kq_x kq_y kq_date tutorial_state tutorial_step rename_right rename_resets_relations equipment)a
 
   setup do
     :ok = TestSessions.empty_accounts()
@@ -712,5 +712,166 @@ defmodule Persistence.CharactersTest do
     assert {:error, :unknown} = Persistence.set_admin_level(0, "Nobody", 1)
     assert {:error, :unknown} = Persistence.set_admin_level(1, "Boss", 1)
     assert level.() == 100
+  end
+
+  describe "the rename right" do
+    @log_fields ~w(type account_id character_id actor_account_id map item_key item_id count cen_delta cen_after other_character_id details)a
+
+    setup %{id: id} do
+      repo = Persistence.Repo.active()
+      repo.query!("DELETE FROM game_log")
+      Application.put_env(:pinata, :game_log_enabled, true)
+      c = Factory.character(id, %{slot: 1, name: "Old1"})
+      %{c: c, owner: %{world_id: 0, account_id: id, character_id: c.id}}
+    end
+
+    defp seed(c, slot, item_id, lot) do
+      :stored =
+        Factory.item_instance(%{owner: {:character, c.id}, box: 9, slot: slot, item_id: item_id, lot: lot, attr: nil})
+
+      Persistence.Repo.active().one!(
+        from(i in Persistence.ItemInstance, where: i.character_id == ^c.id and i.box == 9 and i.slot == ^slot)
+      )
+    end
+
+    defp item(row), do: %{key: row.id, slot: row.slot, item_id: row.item_id, lot: row.lot}
+
+    defp stored(c), do: Persistence.Repo.active().get!(Persistence.Character, c.id)
+
+    defp log_rows do
+      Persistence.Repo.active().all(from(g in Persistence.GameLog, order_by: g.id))
+      |> Enum.map(&Map.take(&1, @log_fields))
+    end
+
+    defp log_row(fields), do: Map.merge(Map.new(@log_fields, &{&1, nil}), fields)
+
+    test "grant_rename_right with lot 1 deletes the instance, sets the right and writes the row", ctx do
+      %{c: c, owner: owner, id: id} = ctx
+      row = seed(c, 3, 30_175, 1)
+
+      assert :ok = Persistence.grant_rename_right(owner, item(row), false)
+      assert Factory.item_instances({:character, c.id}) == []
+      assert %{rename_right: true, rename_resets_relations: false} = stored(c)
+
+      assert log_rows() == [
+               log_row(%{
+                 type: "rename_right_granted",
+                 account_id: id,
+                 character_id: c.id,
+                 item_key: row.id,
+                 item_id: 30_175,
+                 count: 1,
+                 details: %{"box" => 9, "slot" => 3, "lot_after" => 0, "resets_relations" => false}
+               })
+             ]
+    end
+
+    test "grant_rename_right of the premium item sets rename_resets_relations", %{c: c, owner: owner} do
+      row = seed(c, 0, 30_176, 1)
+      assert :ok = Persistence.grant_rename_right(owner, item(row), true)
+      assert %{rename_right: true, rename_resets_relations: true} = stored(c)
+      assert [%{type: "rename_right_granted", details: %{"resets_relations" => true}}] = log_rows()
+    end
+
+    test "grant_rename_right with lot 3 leaves lot 2", %{c: c, owner: owner} do
+      row = seed(c, 0, 30_175, 3)
+      assert :ok = Persistence.grant_rename_right(owner, item(row), false)
+      assert Factory.item_instances({:character, c.id}) == [{9, 0, 30_175, 2}]
+      assert [%{details: %{"lot_after" => 2}}] = log_rows()
+    end
+
+    test "grant_rename_right with the right already set changes nothing", %{c: c, owner: owner} do
+      row = seed(c, 0, 30_175, 1)
+
+      Persistence.Repo.active().update_all(from(x in Persistence.Character, where: x.id == ^c.id),
+        set: [rename_right: true]
+      )
+
+      assert {:error, :already_granted} = Persistence.grant_rename_right(owner, item(row), true)
+      assert Factory.item_instances({:character, c.id}) == [{9, 0, 30_175, 1}]
+      assert %{rename_resets_relations: false} = stored(c)
+      assert log_rows() == []
+    end
+
+    test "grant_rename_right with a stored instance that differs rolls back", %{c: c, owner: owner} do
+      row = seed(c, 0, 30_175, 1)
+
+      assert {:error, :mismatch} = Persistence.grant_rename_right(owner, %{item(row) | lot: 2}, false)
+      assert {:error, :mismatch} = Persistence.grant_rename_right(owner, %{item(row) | key: row.id + 100}, false)
+      assert %{rename_right: false} = stored(c)
+      assert Factory.item_instances({:character, c.id}) == [{9, 0, 30_175, 1}]
+      assert log_rows() == []
+    end
+
+    test "grant_rename_right of an unknown or deleted character is not_found", %{c: c, owner: owner} do
+      row = seed(c, 0, 30_175, 1)
+
+      assert {:error, :not_found} =
+               Persistence.grant_rename_right(%{owner | character_id: c.id + 100}, item(row), false)
+
+      assert :ok = Persistence.delete_character(0, owner.account_id, 1)
+      assert {:error, :not_found} = Persistence.grant_rename_right(owner, item(row), false)
+      assert Factory.item_instances({:character, c.id}) == [{9, 0, 30_175, 1}]
+    end
+
+    defp give_right(c, resets? \\ false) do
+      Persistence.Repo.active().update_all(from(x in Persistence.Character, where: x.id == ^c.id),
+        set: [rename_right: true, rename_resets_relations: resets?]
+      )
+    end
+
+    test "rename_character_by_right renames, clears the right and writes the row", %{c: c, id: id} do
+      give_right(c, true)
+      assert :ok = Persistence.rename_character_by_right(0, id, 1, "New1")
+
+      assert %{name: "New1", name_key: "new1", rename_right: false, rename_resets_relations: false} = stored(c)
+
+      assert log_rows() == [
+               log_row(%{
+                 type: "character_renamed",
+                 account_id: id,
+                 character_id: c.id,
+                 details: %{
+                   "slot" => 1,
+                   "old_name" => Base.encode16("Old1", case: :lower),
+                   "new_name" => Base.encode16("New1", case: :lower),
+                   "resets_relations" => true
+                 }
+               })
+             ]
+
+      assert {:error, :no_right} = Persistence.rename_character_by_right(0, id, 1, "New2")
+      assert %{name: "New1"} = stored(c)
+    end
+
+    test "rename_character_by_right refusals keep the right", %{c: c, id: id} do
+      assert {:error, :no_right} = Persistence.rename_character_by_right(0, id, 1, "New1")
+      give_right(c)
+      assert {:error, :not_found} = Persistence.rename_character_by_right(0, id, 4, "New1")
+      Factory.character(id, %{slot: 2, name: "Taken"})
+      assert {:error, :name_taken} = Persistence.rename_character_by_right(0, id, 1, "Taken")
+      assert {:error, :name_taken} = Persistence.rename_character_by_right(0, id, 1, "TAKEN")
+      assert {:error, :name_taken} = Persistence.rename_character_by_right(0, id, 1, "Old1")
+      assert %{name: "Old1", rename_right: true} = stored(c)
+      assert log_rows() == []
+    end
+
+    test "rename_character_by_right accepts the own name in another case and a deleted character's name", ctx do
+      %{c: c, id: id} = ctx
+      Factory.character(id, %{slot: 3, name: "Gone"})
+      assert :ok = Persistence.delete_character(0, id, 3)
+      give_right(c)
+      assert :ok = Persistence.rename_character_by_right(0, id, 1, "OLD1")
+      assert %{name: "OLD1"} = stored(c)
+      give_right(c)
+      assert :ok = Persistence.rename_character_by_right(0, id, 1, "Gone")
+      assert %{name: "Gone", rename_right: false} = stored(c)
+    end
+
+    test "list_characters returns the two columns", %{c: c, id: id} do
+      assert {:ok, [%{rename_right: false, rename_resets_relations: false}]} = Persistence.list_characters(0, id)
+      give_right(c, true)
+      assert {:ok, [%{rename_right: true, rename_resets_relations: true}]} = Persistence.list_characters(0, id)
+    end
   end
 end

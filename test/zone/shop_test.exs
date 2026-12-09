@@ -81,4 +81,40 @@ defmodule Zone.ShopTest do
              "shop list of BeraSkillHal: no item named ManaBurn13, left out"
            ]
   end
+
+  test "the goods of the 2016 shop lists by price" do
+    files = GameData.all(GameData.NpcItemList) |> Enum.map(& &1.file) |> Enum.uniq()
+
+    counts =
+      for file <- files, {:ok, goods} = Zone.Shop.goods(file), {_slot, id} <- goods do
+        {:ok, info} = GameData.fetch(GameData.ItemInfo, id)
+        Zone.Shop.price(info)
+      end
+      |> Enum.reject(&match?({:cen, _}, &1))
+      |> Enum.frequencies_by(fn {:refused, kind} -> kind end)
+
+    assert counts == %{item_money: 513, guild_token: 4, fame: 143, coin: 4, none: 69}
+    assert counts |> Map.delete(:none) |> Map.values() |> Enum.sum() == 664
+  end
+
+  test "price/1: the refusals in the order of the original, else the BuyPrice in cen" do
+    {:ok, mace} = GameData.fetch(GameData.ItemInfo, 751)
+    assert Zone.Shop.price(mace) == {:cen, 69}
+    assert Zone.Shop.price(%{mace | buy_g_token: 1, buy_fame: 1}) == {:refused, :guild_token}
+    assert Zone.Shop.price(%{mace | buy_fame: 1, buy_gb_coin: 1}) == {:refused, :fame}
+    assert Zone.Shop.price(%{mace | buy_gb_coin: 1, buy_price: 0}) == {:refused, :coin}
+    assert Zone.Shop.price(%{mace | buy_price: 0}) == {:refused, :none}
+
+    # a good paid with items that also has a BuyPrice
+    igloo = List.last(GameData.lookup(GameData.ItemInfo, :inx_name, "E_SkiIglooHouse"))
+    assert igloo.buy_price > 0
+    assert Zone.Shop.price(igloo) == {:refused, :item_money}
+    assert Zone.Shop.price(%{igloo | buy_g_token: 1}) == {:refused, :item_money}
+  end
+
+  test "sells?/2: the item is on the shop list of the merchant" do
+    assert Zone.Shop.sells?("RouSmithJames", 751)
+    refute Zone.Shop.sells?("RouSmithJames", 3500)
+    refute Zone.Shop.sells?("UrgSwaItemMct", 751)
+  end
 end

@@ -75,6 +75,8 @@ sequenceDiagram
 A later flow that needs an open NPC (buy, sell, storage) passes `state.npc` in its request and calls
 `Zone.NpcMenu.open_in_range/2` with the live player in its `perform/1`; it matches the role of the result. A flow
 that opens an NPC itself (the soul stone window) sets the open NPC with `Zone.NpcMenu.opened/4`.
+The shop uses this check ([`shop.md`](shop.md)); the soul stone window sets the open NPC with
+`Zone.NpcMenu.opened/4`.
 
 ## Roles
 

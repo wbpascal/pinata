@@ -50,7 +50,12 @@ defmodule Zone.GmCommandTest do
             {"&linkto", 10, :linkto},
             {"&kickout", 10, :kickout},
             {"&adminlevel", 1, :adminlevel},
-            {"&dimension", 100, :dimension}
+            {"&dimension", 100, :dimension},
+            {"&makeitem", 100, :makeitem},
+            {"&getmoney", 100, :getmoney},
+            {"&cleariv", 1, :cleariv},
+            {"&sethp", 100, :sethp},
+            {"&setsp", 100, :setsp}
           ] do
         assert GmCommand.lookup(word, level) == {:ok, handler}
         assert GmCommand.lookup(word, 255) == {:ok, handler}
