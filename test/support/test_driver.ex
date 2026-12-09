@@ -238,15 +238,16 @@ defmodule TestDriver do
 
   - `create:` a map of character attributes: `account/3` runs first and the result has the character id as `id`.
     Without it the account and the character must exist.
+  - `slot:` (default `0`): the slot of the character list that `0x1001` selects.
   - `wm_burst:` (default `false`): read the WorldManager connection up to `0x182A`, the last packet of its burst
     after `0x1803`. Otherwise that burst is still unread on `wm`.
   """
   @spec in_world(endpoints(), String.t(), String.t(), keyword()) :: t()
   def in_world(endpoints, account, character, opts \\ []) do
-    opts = Keyword.validate!(opts, create: nil, complete: true, sync: :heartbeat, wm_burst: false)
+    opts = Keyword.validate!(opts, create: nil, complete: true, sync: :heartbeat, wm_burst: false, slot: 0)
     created = if opts[:create], do: %{id: account(account, character, opts[:create]).id}, else: %{}
     {wm, wm_handle} = world_login(endpoints, account)
-    {body, wm} = char_login(wm, 0)
+    {body, wm} = char_login(wm, opts[:slot])
     assert <<0x03, 0x10, _ip::binary-16, port::little-16>> = body
     wm = TestClient.option_pushes!(wm)
     entry = map_entry({~c"127.0.0.1", port}, wm_handle, character, Keyword.take(opts, [:complete, :sync]))

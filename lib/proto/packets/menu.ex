@@ -98,3 +98,19 @@ defmodule Proto.Packets.MenuShopopentableItemCmd do
   # official: itemlist
   field :items, {:records, :item_num, 3}
 end
+
+defmodule Proto.Packets.MenuOpenstorageCmd do
+  @moduledoc """
+  0x3C08 NC_MENU_OPENSTORAGE_CMD, server to client: one page of the account storage, sent four times (page 0 to 3)
+  when the player opens it. `cen` is the storage balance, `pages` is always 0x10, `open_type` 0 is an NPC. `items`
+  is the `count` item records (`Zone.Items.record/1`) followed by one byte 0: the original leaves it unwritten
+  (P02-B17).
+  """
+  use Proto.Packet, opcode: 0x3C08
+  field :cen, :u64
+  field :pages, :u8
+  field :page, :u8
+  field :open_type, :u8
+  field :count, :u8
+  field :items, :rest
+end

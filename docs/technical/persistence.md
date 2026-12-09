@@ -13,6 +13,7 @@ The `Persistence` boundary is the only code that names a repo, a schema or a que
 | `Persistence.Migrations` | private: start-up migration step |
 | `Persistence.Account` | private: schema and name rules |
 | `Persistence.Character`, `Persistence.ItemInstance`, `Persistence.Skill`, `Persistence.Shortcut` | private: schemas of `characters`, `item_instances`, `character_skills` and `character_shortcuts` |
+| `Persistence.AccountStorage` | private: schema of `account_storages`, the cen of the account storage |
 | `Persistence.ItemOperation` | private: `run/4`, the one helper that runs the statements of an item operation ("Item operations" below) |
 | `Persistence.GameLog` | private: schema of `game_log`, the writer `write/4` and the switch `game_log.enabled` |
 | `Persistence.Password` | private: PBKDF2 hashing |
@@ -125,13 +126,22 @@ Order rule: every `:cen` stands before every instance statement, in strictly asc
 
 The item moves of the inventory (`Zone.ItemMove`, [`flows/item-move.md`](flows/item-move.md)) are five operations. Each takes the owner (`world_id`, `account_id`, `character_id`) and the instances as the connection holds them (`held_item`: key, box, slot, lot; every statement is guarded by these), is one `repo.transact` around one `ItemOperation.run/4`, and returns `{:error, :mismatch}` (not logged here; the connection closes with an `error` line) when a stored instance differs from the held one or a target cell is taken, `{:error, :database}` on a database failure.
 
-- `move_item(owner, item, {box, slot})`: one `:change` of box and slot. No game log row. `:ok`.
-- `exchange_items(owner, a, b)`: three `:change` statements under the unique index of the cell: the lower key to slot -1 of its own box, the higher key to the cell of the lower one, the lower key from slot -1 to the cell of the higher one. The keys travel with the instances. No game log row. `:ok`.
+- `move_item(owner, item, {box, slot})`: one `:change` of character, box and slot; the cell may be in box 6, where the instance has no character. A move inside one box writes no game log row; a move between boxes writes one `item_moved` (`item_key`, `item_id` and `count` the lot of the moved instance, `details` `{"from_box": b, "from_slot": s, "box": b, "slot": s}`). The `held_item` carries `item_id` for that row. `:ok`.
+- `exchange_items(owner, a, b)`: three `:change` statements under the unique index of the cell: the lower key to slot -1 of its own box, the higher key to the cell of the lower one, the lower key from slot -1 to the cell of the higher one. The keys travel with the instances; an instance that crosses into box 6 loses its `character_id`, one that crosses out gets the owner's. Inside one box no game log row; between a box of the character and box 6 two `item_moved` rows in key order, each with its own from and to cell. `:ok`.
 - `merge_items(owner, source, target, item_id)`: a `:delete` of the source and a `:change` of the target's lot to the sum, the lower key first. Game log row `item_merged` (`item_key` the source, `count` its lot, `details` `{"into_key": target}`). `:ok`.
 - `move_item_lot(owner, source, target, item_id, lot)`, `0 < lot < source lot`: two `:change` statements of the lots, the lower key first. Game log row `item_lot_moved` (`item_key` the source, `count` the moved lot, `details` `{"into_key": target}`). `:ok`.
-- `split_item(owner, source, {box, slot}, item_id, lot)`, `0 < lot < source lot`: a `:change` of the source's lot, then a `:create` of the new instance (upgrade 0, no end time, no attributes). Game log row `item_split` (`item_key` the new key, `count` the lot, `details` `{"from_key": source, "box": b, "slot": s}`). `{:ok, new_key}`.
+- `split_item(owner, source, {box, slot}, item_id, lot)`, `0 < lot < source lot`: a `:change` of the source's lot, then a `:create` of the new instance (upgrade 0, no end time, no attributes; no character when the box is 6). Game log row `item_split` (`item_key` the new key, `count` the lot, `details` `{"from_key": source, "box": b, "slot": s}`). `{:ok, new_key}`.
 
-All rows carry `account_id` and `character_id`; `map` stays null.
+All rows carry `account_id` and `character_id` (the acting character, also for an instance of box 6); `map` stays null. `merge_items/4` and `move_item_lot/5` take either box for each side; a stored instance of box 6 is guarded with a null `character_id`.
+
+## The account_storages table
+
+The cen of the account storage: `world_id` (integer, 0 to 255), `account_id` (references `accounts`, delete cascade) and `cen` (bigint, default 0, at least 0); no primary key, a unique index `(world_id, account_id)` under Ecto's default name. One row per world and account, created by the first deposit (`move_storage_cen/3`); no row means cen 0. The items of the storage are rows of `item_instances` with box 6 and no character (above). The migration `20261211000000_create_account_storages` (version 0.3.0) creates the table; it has `down/0`, which drops it. A character's cen stays in `characters.money`.
+
+Two operations:
+
+- `load_account_storage(world_id, account_id)` returns `{:ok, %{cen, instances}}` or `{:error, :database}`: one transaction that reads the cen (0 without a row) and the instances of box 6 of the account in the world, in slot order. It writes nothing. `Zone.Storage` calls it when a player opens the storage.
+- `move_storage_cen(owner, :deposit | :withdraw, %{amount, cen, storage_cen})` returns `:ok` or `{:error, :mismatch | :database}`: one transaction of the insert of the row when it is missing (`on_conflict: :nothing` on `(world_id, account_id)`), an `update_all` of the live character's `money` guarded on the expected `cen`, an `update_all` of `account_storages` guarded on the expected `storage_cen`, each with the count 1, and the game log row `storage_cen_deposited` or `storage_cen_withdrawn` (`account_id`, `character_id`, `cen_delta` the character's change, `cen_after` its cen after, `details` `{"storage_cen_after": n}`). A guard that matches no row is `:mismatch` and the transaction writes nothing.
 
 ## The character_skills and character_shortcuts tables
 
@@ -148,6 +158,7 @@ All rows carry `account_id` and `character_id`; `map` stays null.
 The switch: `Persistence.Supervisor.start_link/1` calls `Persistence.GameLog.configure/1` with `game_log.enabled` at every start (application environment `:game_log_enabled`); `write/4` then writes nothing. Without a start (release commands) the log is on.
 
 The event types are a closed set in `Persistence.GameLog` (`@types`), stored as text: `character_created` (`create_character/1`), `character_deleted` (`delete_character/3`), `world_entered` (`load_character/3`), `world_left` (`save_character/4` with `{:leave, minutes}`), `world_lost` (`record_world_lost/3`), `item_created` (`create_character/1`, one per starting item; `skip_tutorial/4`, one per tutorial item), `item_bought` (`buy_item/1`), `item_sold` (`sell_item/1`), `item_used` (`use_item/1`, one per use), `item_merged` (`merge_items/4`), `item_lot_moved` (`move_item_lot/5`), `item_split` (`split_item/5`), `gm_item_created` (`gm_create_item/2`), `gm_cen_added` (`gm_add_cen/3`), `gm_item_destroyed` (`gm_clear_inventory/2`, one per item), `rename_right_granted` (`grant_rename_right/3`), `character_renamed` (`rename_character_by_right/4`), `soul_stones_bought` (`buy_soul_stones/3`) and `soul_stone_used` (`use_soul_stone/3`). The three GM types carry the GM's account in `actor_account_id`. A new type is added to `@types` and to the type `type()` by the issue that logs it, with its row in `operation.md`. Rule: one test per operation asserts its whole row (`test/persistence/game_log_test.exs`), one that the operation writes none with the log off, and one that a failing insert rolls the action back.
+Account storage events are `item_moved` (`move_item/3` and `exchange_items/3` between a box of the character and box 6), `storage_cen_deposited` and `storage_cen_withdrawn` (`move_storage_cen/3`).
 Ground-item events are `item_dropped` (`drop_item/3`), `item_drop_returned` (`return_dropped_item/3`) and `item_destroyed` (`destroy_item/3`). A vanished ground item has no separate event; the `item_dropped` row is its last event.
 
 ## Create

@@ -169,3 +169,47 @@ defmodule Proto.Packets.ItemSplitAck do
   use Proto.Packet, opcode: 0x300E
   field :error, :u16
 end
+
+defmodule Proto.Packets.ItemDepositReq do
+  @moduledoc """
+  0x301C NC_ITEM_DEPOSIT_REQ, client to server: deposit `cen` into the account storage. The server clamps the amount
+  to what the character has and to the room of the storage (`Zone.Storage`).
+  """
+  use Proto.Packet, opcode: 0x301C
+  field :cen, :u64
+end
+
+defmodule Proto.Packets.ItemDepositAck do
+  @moduledoc """
+  0x301D NC_ITEM_DEPOSIT_ACK, server to client: the answer to `0x301C`. `cen` is the balance of the account storage,
+  `error` the code: `0xF80` done, `0xF82` the storage is not open or the NPC is out of range, `0xF83` nothing to
+  move, `0xF88` database failure. Z04-B8 fixed: a refusal has the full layout (the original sends a short packet).
+  """
+  use Proto.Packet, opcode: 0x301D
+  field :cen, :u64
+  field :error, :u16
+end
+
+defmodule Proto.Packets.ItemWithdrawReq do
+  @moduledoc "0x301E NC_ITEM_WITHDRAW_REQ, client to server: withdraw `cen` from the account storage."
+  use Proto.Packet, opcode: 0x301E
+  field :cen, :u64
+end
+
+defmodule Proto.Packets.ItemWithdrawAck do
+  @moduledoc """
+  0x301F NC_ITEM_WITHDRAW_ACK, server to client: the answer to `0x301E`; the layout and the codes of
+  `Proto.Packets.ItemDepositAck`. Z04-B8 fixed: a refusal has the full layout.
+  """
+  use Proto.Packet, opcode: 0x301F
+  field :cen, :u64
+  field :error, :u16
+end
+
+defmodule Proto.Packets.ItemAccountStorageCloseCmd do
+  @moduledoc """
+  0x304D NC_ITEM_ACCOUNTSTORAGECLOSE_CMD, client to server, without fields: the client sends it with `0x200B` at
+  every close. The server accepts it and does nothing: the open NPC is the state of the storage.
+  """
+  use Proto.Packet, opcode: 0x304D
+end

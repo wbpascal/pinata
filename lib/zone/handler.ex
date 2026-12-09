@@ -84,7 +84,8 @@ defmodule Zone.Handler do
   `Zone.ShopTrade`, flow: `docs/technical/flows/shop.md`), the rename item (`0xB410`; `Zone.RenameItem`, flow:
   `docs/technical/flows/character-rename.md`), item moves (`0x300B`, `0x300D`; `Zone.ItemMove`, flow:
   `docs/technical/flows/item-move.md`) and item use (`0x3015`, `0x3019`; `Zone.ItemUse`, flow:
-  `docs/technical/flows/item-use.md`) live in their flow modules. A purchase the database cannot write answers
+  `docs/technical/flows/item-use.md`) and the account storage (the click on a `StoreManager`, `0x301C`, `0x301E`;
+  `Zone.Storage`, flow: `docs/technical/flows/storage.md`) live in their flow modules. A purchase the database cannot write answers
   `0x3004 {0x206}` and the connection stays open. The handler dispatches
   by step and packet type to `packet/2` of the flow, runs a `{:perform, {tag, request}}` through `perform/1` of the
   flow and hands the tagged result to its `result/2`; it names no request and no result of a flow. A
@@ -113,13 +114,16 @@ defmodule Zone.Handler do
   alias Proto.Packets.CharLogoutcancelCmd
   alias Proto.Packets.CharLogoutreadyCmd
   alias Proto.Packets.ItemBuyReq
+  alias Proto.Packets.ItemAccountStorageCloseCmd
   alias Proto.Packets.ItemChargedinvenopenReq
+  alias Proto.Packets.ItemDepositReq
   alias Proto.Packets.ItemRelocReq
   alias Proto.Packets.ItemDropReq
   alias Proto.Packets.ItemRewardinvenopenReq
   alias Proto.Packets.ItemSellReq
   alias Proto.Packets.ItemSplitReq
   alias Proto.Packets.ItemUseabortCmd
+  alias Proto.Packets.ItemWithdrawReq
   alias Proto.Packets.ItemUseReq
   alias Proto.Packets.MapLogincompleteCmd
   alias Proto.Packets.MapLoginfailAck
@@ -151,7 +155,9 @@ defmodule Zone.Handler do
     :drop,
     :soul_stone,
     :shop,
-    :item_use
+    :item_use,
+    :item_move,
+    :storage
   ]
 
   @enforce_keys [:checksums]
@@ -373,6 +379,18 @@ defmodule Zone.Handler do
       when step in [:loading, :in_world],
       do: Zone.ItemMove.packet(state, packet)
 
+  # The account storage (Zone.Storage): deposit and withdraw of cen.
+  def handle_packet(
+        %__MODULE__{step: :in_world, presence: %Zone.Presence{}, items: %Zone.Items{}} = state,
+        %module{} = packet
+      )
+      when module in [ItemDepositReq, ItemWithdrawReq],
+      do: Zone.Storage.packet(state, packet)
+
+  # accepted without effect: the client sends it with 0x200B at every close; the open NPC is the state (issue 166)
+  def handle_packet(%__MODULE__{step: step} = state, %ItemAccountStorageCloseCmd{}) when step in [:loading, :in_world],
+    do: {state, []}
+
   def handle_packet(state, _packet), do: {state, []}
 
   @impl Net.Handler
@@ -449,6 +467,7 @@ defmodule Zone.Handler do
   def handle_info(state, {:rename_item, result}), do: Zone.RenameItem.result(state, result)
   def handle_info(state, {:item_use, result}), do: Zone.ItemUse.result(state, result)
   def handle_info(state, {:item_move, result}), do: Zone.ItemMove.result(state, result)
+  def handle_info(state, {:storage, result}), do: Zone.Storage.result(state, result)
   def handle_info(state, {:drop, result}), do: Zone.Drop.result(state, result)
 
   def handle_info(state, {:server_parameters, %{level: level, delay_s: delay}}),
@@ -568,6 +587,7 @@ defmodule Zone.Handler do
   def perform({:rename_item, request}), do: {:rename_item, Zone.RenameItem.perform(request)}
   def perform({:item_use, request}), do: {:item_use, Zone.ItemUse.perform(request)}
   def perform({:item_move, request}), do: {:item_move, Zone.ItemMove.perform(request)}
+  def perform({:storage, request}), do: {:storage, Zone.Storage.perform(request)}
   def perform({:drop, request}), do: {:drop, Zone.Drop.perform(request)}
 
   def perform({:inform, p, handle}), do: {:informed, Zone.Presence.inform(p, handle)}

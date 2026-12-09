@@ -4,12 +4,13 @@ defmodule Factory do
   yet).
 
   An item instance is a row of `item_instances` with its stored attribute (`Proto.Packets.ItemAttr.to_stored/1`).
-  An instance of the account storage (owner `{:account, id}`) is stored in world 0. The cen of the account storage
-  has no table yet (issue 200).
+  An instance of the account storage (owner `{:account, id}`) is stored in world 0 unless the seed says
+  `world_id`. The cen of the account storage is a row of `account_storages` (`put_storage_cen/3`, `storage_cen/2`).
   """
 
   import Ecto.Query
 
+  alias Persistence.AccountStorage
   alias Persistence.Character
   alias Persistence.ItemInstance
   alias Proto.Packets.ItemAttr
@@ -73,14 +74,17 @@ defmodule Factory do
   @doc """
   Inserts an item instance from a seed (`Replay.Items.seed/0`): the seed's lot and the stored form of its attribute
   bytes (the class's default for `attr: nil`). A character's instance takes the character's world and account; an
-  instance of the account storage is stored in world 0 without a character.
+  instance of the account storage is stored in the seed's `world_id` (default 0) without a character.
 
   `clock` converts the wire end time (server-local) to the stored UTC `expires_at`: the server's `Clock` by default;
   a replay setup passes `TestClock`, the clock of every replay (UTC+1, as the captures were recorded), so that the
   stored `expires_at` does not depend on the time zone of the host.
   """
   @spec item_instance(Replay.Items.seed(), module()) :: :stored
-  def item_instance(%{owner: owner, box: box, slot: slot, item_id: item_id, lot: lot, attr: attr}, clock \\ Clock) do
+  def item_instance(
+        %{owner: owner, box: box, slot: slot, item_id: item_id, lot: lot, attr: attr} = seed,
+        clock \\ Clock
+      ) do
     repo = Persistence.Repo.active()
     stored = stored(item_id, attr)
 
@@ -91,7 +95,7 @@ defmodule Factory do
           %{world_id: character.world_id, account_id: character.account_id, character_id: id}
 
         {:account, id} ->
-          %{world_id: 0, account_id: id, character_id: nil}
+          %{world_id: Map.get(seed, :world_id, 0), account_id: id, character_id: nil}
       end
 
     _ =
@@ -181,6 +185,29 @@ defmodule Factory do
 
   defp owner_query({:account, id}),
     do: from(i in ItemInstance, where: i.account_id == ^id and i.world_id == 0 and is_nil(i.character_id))
+
+  @doc "Sets the cen of the account storage of an account (inserts the row, or replaces it)."
+  @spec put_storage_cen(pos_integer(), non_neg_integer(), non_neg_integer()) :: :ok
+  def put_storage_cen(account_id, cen, world_id \\ 0) do
+    repo = Persistence.Repo.active()
+    row = %{world_id: world_id, account_id: account_id, cen: cen}
+
+    {1, _} =
+      repo.insert_all(AccountStorage, [row],
+        on_conflict: [set: [cen: cen]],
+        conflict_target: [:world_id, :account_id]
+      )
+
+    :ok
+  end
+
+  @doc "The cen of the account storage of an account; 0 without a row."
+  @spec storage_cen(pos_integer(), non_neg_integer()) :: non_neg_integer()
+  def storage_cen(account_id, world_id \\ 0) do
+    Persistence.Repo.active().one(
+      from s in AccountStorage, where: s.world_id == ^world_id and s.account_id == ^account_id, select: s.cen
+    ) || 0
+  end
 
   @doc "The cen of a character."
   @spec cen(pos_integer()) :: non_neg_integer()

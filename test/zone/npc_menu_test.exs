@@ -242,9 +242,11 @@ defmodule Zone.NpcMenuTest do
 
   test "roles that are not built answer nothing to 0x201D; QuestNpc without a line", %{map: map} = t do
     {p, state} = in_world!(t, @raina)
+    # the storage keeper is built (Zone.Storage); a row of a role that is not built takes its place
+    change_row(map, "RouStoreRaina", role: "ClientMenu")
 
     for {mob_name, {x, y}, line} <- [
-          {"RouStoreRaina", @raina, "role StoreManager - is not built"},
+          {"RouStoreRaina", @raina, "role ClientMenu - is not built"},
           {"Gate_Town", @town, nil}
         ] do
       move(map, p.handle, x, y)

@@ -32,7 +32,10 @@ defmodule Persistence.GameLog do
     :soul_stone_used,
     :item_dropped,
     :item_drop_returned,
-    :item_destroyed
+    :item_destroyed,
+    :item_moved,
+    :storage_cen_deposited,
+    :storage_cen_withdrawn
   ]
 
   @type type ::
@@ -58,6 +61,9 @@ defmodule Persistence.GameLog do
           | :character_renamed
           | :soul_stones_bought
           | :soul_stone_used
+          | :item_moved
+          | :storage_cen_deposited
+          | :storage_cen_withdrawn
 
   @type fields :: %{
           optional(:account_id) => pos_integer(),

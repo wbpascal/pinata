@@ -165,20 +165,26 @@ defmodule Replay.Items do
   end
 
   @doc """
-  Compares the database with `expected`: `[cen: [{character_id, amount}], items: [{owner, [{box, slot, item_id,
-  lot}]}]]` (both keys optional). Waits until no session is left first (a Zone connection saves while it ends).
+  Compares the database with `expected`: `[cen: [{character_id, amount}], storage_cen: [{account_id, amount}],
+  items: [{owner, [{box, slot, item_id, lot}]}]]` (every key optional; `storage_cen` is the cen of the account
+  storage, 0 without a row). Waits until no session is left first (a Zone connection saves while it ends).
   The items of a listed owner are compared as a complete set, so a row too many fails too; a non-stackable item has
   lot 1. Fails the test with one line per difference.
   """
   @spec assert_database(keyword()) :: :ok
   def assert_database(expected) do
-    expected = Keyword.validate!(expected, cen: [], items: [])
+    expected = Keyword.validate!(expected, cen: [], storage_cen: [], items: [])
     :ok = TestSessions.wait_none()
 
     cen =
       for {id, amount} <- expected[:cen],
           (got = Factory.cen(id)) != amount,
           do: "cen of character #{id}: expected #{amount}, got #{got}"
+
+    storage =
+      for {id, amount} <- expected[:storage_cen],
+          (got = Factory.storage_cen(id)) != amount,
+          do: "storage cen of account #{id}: expected #{amount}, got #{got}"
 
     items =
       Enum.flat_map(expected[:items], fn {owner, cells} ->
@@ -189,7 +195,7 @@ defmodule Replay.Items do
           for cell <- got -- want, do: "#{inspect(owner)} unexpected: #{inspect(cell)}"
       end)
 
-    case cen ++ items do
+    case cen ++ storage ++ items do
       [] -> :ok
       lines -> ExUnit.Assertions.flunk(Enum.join(["database differs:" | lines], "\n"))
     end

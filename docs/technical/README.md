@@ -36,9 +36,9 @@ merchant trade, soul stones, item use, inventory moves and item renaming
 [`flows/gm-commands.md`](flows/gm-commands.md), [`flows/npc-menu.md`](flows/npc-menu.md),
 [`flows/shop.md`](flows/shop.md), [`flows/soul-stones.md`](flows/soul-stones.md),
 [`flows/character-rename.md`](flows/character-rename.md), [`flows/item-use.md`](flows/item-use.md),
-[`flows/item-move.md`](flows/item-move.md)). Map instances relay player actions and update sight; WorldManager handles
+[`flows/item-move.md`](flows/item-move.md), [`flows/storage.md`](flows/storage.md)). Map instances relay player actions and update sight; WorldManager handles
 whispers ([`flows/whisper.md`](flows/whisper.md)). `Persistence` owns
-`accounts`, `characters`, `item_instances`, `character_skills`, `character_shortcuts` and `game_log`; the other
+`accounts`, `characters`, `item_instances`, `account_storages`, `character_skills`, `character_shortcuts` and `game_log`; the other
 libraries are almost empty.
 
 Ground-item drop and destroy use `Zone.Drop` and the map-instance state described in

@@ -141,9 +141,14 @@ defmodule Replay.ItemsTest do
       assert Factory.item_instances({:account, admin}) == [{6, 0, 750, 1}]
       assert Factory.item_attr({:character, 2}, 9, 4) == <<7>>
       assert Factory.cen(2) == 0
+      assert Factory.storage_cen(admin) == 0
+      assert Factory.put_storage_cen(admin, 1000) == :ok
+      assert Factory.put_storage_cen(admin, 1500) == :ok
+      assert Factory.storage_cen(admin) == 1500
+      assert Factory.storage_cen(admin, 7) == 0
     end
 
-    test "assert_database/1 passes on the exact lists and names every difference" do
+    test "assert_database/1 passes on the exact lists and names every difference", %{admin: admin} do
       assert Items.assert_database(cen: [{2, 0}], items: [{{:character, 2}, Enum.reverse(@rows)}]) == :ok
       assert Items.assert_database([]) == :ok
 
@@ -162,6 +167,11 @@ defmodule Replay.ItemsTest do
                "{:character, 2} unexpected: {9, 4, 3500, 7}"
 
       assert message.(cen: [{2, 5}]) =~ "cen of character 2: expected 5, got 0"
+
+      assert Items.assert_database(storage_cen: [{admin, 0}]) == :ok
+      :ok = Factory.put_storage_cen(admin, 40)
+      assert Items.assert_database(storage_cen: [{admin, 40}]) == :ok
+      assert message.(storage_cen: [{admin, 0}]) =~ "storage cen of account #{admin}: expected 0, got 40"
     end
   end
 
@@ -171,6 +181,7 @@ defmodule Replay.ItemsTest do
 
       Items.assert_database(
         cen: [{5, 99_378}, {8, 0}],
+        storage_cen: [{admin_id(), 0}],
         items: [
           {{:character, 5},
            [{8, 12, 751, 1}, {9, 0, 46_003, 1}, {9, 1, 3001, 1}, {9, 3, 38_043, 1}, {12, 0, 31_000, 1}]},
@@ -225,6 +236,7 @@ defmodule Replay.ItemsTest do
 
       Items.assert_database(
         cen: [{2, 99_999_634_524}],
+        storage_cen: [{admin_id(), 0}],
         items: [{{:character, 2}, items}, {{:character, 5}, [{8, 12, 751, 1}]}]
       )
 
@@ -244,6 +256,7 @@ defmodule Replay.ItemsTest do
 
       Items.assert_database(
         cen: [{11, 1000}],
+        storage_cen: [{admin_id(), 0}],
         items: [
           {{:character, 11}, [{9, 0, 46_003, 1}, {12, 0, 31_000, 1}]},
           {{:character, 7}, [{8, 12, 57_363, 1}]},
@@ -259,6 +272,7 @@ defmodule Replay.ItemsTest do
 
       Items.assert_database(
         cen: [{17, 1000}, {18, 0}],
+        storage_cen: [{admin_id(), 0}],
         items: [
           {{:character, 17}, [{9, 0, 3203, 50}, {9, 1, 3203, 40}, {9, 3, 3501, 10}, {12, 0, 31_000, 1}]},
           {{:character, 18}, [{9, 0, 46_003, 1}, {12, 0, 31_000, 1}]},
@@ -273,6 +287,7 @@ defmodule Replay.ItemsTest do
 
       Items.assert_database(
         cen: [{5, 99_440}],
+        storage_cen: [{admin_id(), 0}],
         items: [
           {{:character, 5},
            [

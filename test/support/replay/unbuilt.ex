@@ -14,20 +14,6 @@ defmodule Replay.Unbuilt.ItemSellItemInsertCmd do
   field :attr, {:bytes, 101}
 end
 
-defmodule Replay.Unbuilt.MenuOpenstorageCmd do
-  @moduledoc """
-  Stand-in for 0x3C08 NC_MENU_OPENSTORAGE_CMD (issue 200): the head of a storage page; the items and the stray byte
-  follow.
-  """
-  use Proto.Packet, opcode: 0x3C08
-
-  field :cen, :u64
-  field :pages, :u8
-  field :page, :u8
-  field :open_type, :u8
-  field :count, :u8
-end
-
 defmodule Replay.Unbuilt do
   @moduledoc """
   Stand-in packet modules for packets the harness masks or maps before their issue defines them in `lib/proto/`.
@@ -37,9 +23,8 @@ defmodule Replay.Unbuilt do
 
   alias Replay.Unbuilt.ItemPickReq
   alias Replay.Unbuilt.ItemSellItemInsertCmd
-  alias Replay.Unbuilt.MenuOpenstorageCmd
 
   @doc "All stand-in modules."
   @spec all() :: [module()]
-  def all, do: [ItemPickReq, ItemSellItemInsertCmd, MenuOpenstorageCmd]
+  def all, do: [ItemPickReq, ItemSellItemInsertCmd]
 end

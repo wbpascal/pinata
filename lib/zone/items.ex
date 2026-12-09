@@ -10,7 +10,7 @@ defmodule Zone.Items.Instance do
 
   @type t :: %__MODULE__{
           key: pos_integer(),
-          box: 8 | 9,
+          box: 6 | 8 | 9,
           slot: 0..1023,
           item_id: 0..0xFFFF,
           lot: pos_integer(),
@@ -39,6 +39,10 @@ defmodule Zone.Items do
   The last two stay in the database, are not sent, are in no equipment look and keep their cell occupied; the
   connection writes one `warning` line per kind and login with the count (`skipped/1`).
 
+  While the open NPC is a storage keeper the state also holds the account storage (`open_storage/2`): the instances of
+  box 6 as cells of the same kinds, and its cen (`storage_cen`, `:closed` otherwise). `close_storage/1` drops both;
+  `Zone.NpcMenu.closed/1` calls it wherever the open NPC is cleared. `storage_packets/1` builds the four `0x3C08`.
+
   The stored end time (`expires_at`, UTC) is converted to the server-local wall-clock time of the wire
   (`Clock.local_time/1`) once, when the instance is loaded.
 
@@ -56,6 +60,7 @@ defmodule Zone.Items do
   alias Proto.Packets.ItemAttr
   alias Proto.Packets.ItemCellchangeCmd
   alias Proto.Packets.ItemEquipchangeCmd
+  alias Proto.Packets.MenuOpenstorageCmd
   alias Zone.Items.Instance
 
   # the 48-cell inventory (capture-validation §19.7); extra inventory pages are not built
@@ -68,18 +73,24 @@ defmodule Zone.Items do
   # the classes with options: a fresh instance is identified, without options (option flag 1, as captured)
   @identified [:weapon, :armor, :shield, :boot, :amulet, :bracelet]
 
+  # the account storage: 72 usable cells, four pages of 36 are sent (the premium sizes are not built)
+  @storage_size 72
+  @storage_pages 4
+  @page_size 36
+
   @enforce_keys [:owner, :cen, :hp_stones, :sp_stones, :cells]
-  defstruct @enforce_keys
+  defstruct @enforce_keys ++ [storage_cen: :closed]
 
   @type owner :: %{world_id: non_neg_integer(), account_id: pos_integer(), character_id: pos_integer()}
-  @type cell :: {box :: 8 | 9, slot :: integer()}
+  @type cell :: {box :: 6 | 8 | 9, slot :: integer()}
   @type occupant :: Instance.t() | :unknown | :invalid
   @type t :: %__MODULE__{
           owner: owner(),
           cen: non_neg_integer(),
           hp_stones: non_neg_integer(),
           sp_stones: non_neg_integer(),
-          cells: %{optional(cell()) => occupant()}
+          cells: %{optional(cell()) => occupant()},
+          storage_cen: :closed | non_neg_integer()
         }
 
   # 0x1047: a packet is closed once its records reach this many bytes (the record that crosses the mark is still in
@@ -269,7 +280,7 @@ defmodule Zone.Items do
     do: NaiveDateTime.from_erl!(Clock.local_time(DateTime.to_unix(expires_at)))
 
   @doc "The instance of a cell; `{:error, :empty}` for an empty cell, `:unknown` and `:invalid` for a skipped instance."
-  @spec fetch(t(), 8 | 9, integer()) :: {:ok, Instance.t()} | {:error, :empty | :unknown | :invalid}
+  @spec fetch(t(), 6 | 8 | 9, integer()) :: {:ok, Instance.t()} | {:error, :empty | :unknown | :invalid}
   def fetch(%__MODULE__{cells: cells}, box, slot) do
     case cells do
       %{{^box, ^slot} => %Instance{} = instance} -> {:ok, instance}
@@ -285,14 +296,14 @@ defmodule Zone.Items do
     do: %{items | cells: Map.put(cells, {box, slot}, instance)}
 
   @doc "The item state without an occupant in the cell."
-  @spec delete(t(), 8 | 9, integer()) :: t()
+  @spec delete(t(), 6 | 8 | 9, integer()) :: t()
   def delete(%__MODULE__{cells: cells} = items, box, slot), do: %{items | cells: Map.delete(cells, {box, slot})}
 
   @doc """
   The lowest slot in `0..size - 1` of the box without an occupant; `:error` when every one is occupied. An unknown or
   unreadable instance occupies its cell.
   """
-  @spec first_empty(t(), 8 | 9, pos_integer()) :: {:ok, non_neg_integer()} | :error
+  @spec first_empty(t(), 6 | 8 | 9, pos_integer()) :: {:ok, non_neg_integer()} | :error
   def first_empty(%__MODULE__{cells: cells}, box, size) do
     case Enum.find(0..(size - 1)//1, &(not Map.has_key?(cells, {box, &1}))) do
       nil -> :error
@@ -326,7 +337,7 @@ defmodule Zone.Items do
   end
 
   @doc "The instances of a box, in slot order."
-  @spec instances(t(), 8 | 9) :: [Instance.t()]
+  @spec instances(t(), 6 | 8 | 9) :: [Instance.t()]
   def instances(%__MODULE__{cells: cells}, box) do
     for({{^box, _slot}, %Instance{} = instance} <- cells, do: instance) |> Enum.sort_by(& &1.slot)
   end
@@ -410,11 +421,67 @@ defmodule Zone.Items do
     end
   end
 
-  @doc "The counts of the skipped instances over both boxes: unknown items and unreadable instances."
+  @doc "The counts of the skipped instances over all boxes: unknown items and unreadable instances."
   @spec skipped(t()) :: %{unknown: non_neg_integer(), invalid: non_neg_integer()}
-  def skipped(%__MODULE__{cells: cells}) do
-    occupants = Map.values(cells)
-    %{unknown: Enum.count(occupants, &(&1 == :unknown)), invalid: Enum.count(occupants, &(&1 == :invalid))}
+  def skipped(%__MODULE__{cells: cells}), do: count_skipped(Map.values(cells))
+
+  @doc "The counts of the skipped instances of one box."
+  @spec skipped(t(), 6 | 8 | 9) :: %{unknown: non_neg_integer(), invalid: non_neg_integer()}
+  def skipped(%__MODULE__{cells: cells}, box), do: count_skipped(for({{^box, _slot}, o} <- cells, do: o))
+
+  defp count_skipped(occupants),
+    do: %{unknown: Enum.count(occupants, &(&1 == :unknown)), invalid: Enum.count(occupants, &(&1 == :invalid))}
+
+  @doc """
+  The item state with the account storage open: the cells of box 6 are replaced by the loaded instances (an
+  occupant per row, checked as at login) and the storage cen is set.
+  """
+  @spec open_storage(t(), Persistence.account_storage()) :: t()
+  def open_storage(%__MODULE__{} = items, %{cen: cen, instances: rows}) do
+    items = close_storage(items)
+    cells = Enum.reduce(rows, items.cells, &Map.put(&2, {&1.box, &1.slot}, occupant(&1)))
+    %{items | cells: cells, storage_cen: cen}
+  end
+
+  @doc "The item state without the account storage: no cell of box 6, `storage_cen` `:closed`."
+  @spec close_storage(t()) :: t()
+  def close_storage(%__MODULE__{cells: cells} = items) do
+    %{items | cells: Map.reject(cells, fn {{box, _slot}, _occupant} -> box == 6 end), storage_cen: :closed}
+  end
+
+  @doc "Sets the cen of the open account storage."
+  @spec put_storage_cen(t(), non_neg_integer()) :: t()
+  def put_storage_cen(%__MODULE__{} = items, cen) when is_integer(cen) and cen >= 0, do: %{items | storage_cen: cen}
+
+  @doc "The usable cells of the account storage (box 6): slots 0 to 71."
+  @spec storage_size() :: 72
+  def storage_size, do: @storage_size
+
+  @doc "The pages of the account storage that `storage_packets/1` sends."
+  @spec storage_pages() :: 4
+  def storage_pages, do: @storage_pages
+
+  @doc """
+  The four `0x3C08` of an opened account storage, in page order 0 to 3: page `p` holds the instances of box 6 in the
+  slots `p * 36 .. p * 36 + 35`, in slot order. The records are those of `0x1047`; one byte 0 follows them (P02-B17).
+  An unknown or unreadable instance is not sent.
+  """
+  @spec storage_packets(t()) :: [MenuOpenstorageCmd.t()]
+  def storage_packets(%__MODULE__{storage_cen: cen} = items) when is_integer(cen) do
+    instances = instances(items, 6)
+
+    for page <- 0..(@storage_pages - 1) do
+      records = Enum.filter(instances, &(div(&1.slot, @page_size) == page))
+
+      %MenuOpenstorageCmd{
+        cen: cen,
+        pages: 0x10,
+        page: page,
+        open_type: 0,
+        count: length(records),
+        items: IO.iodata_to_binary(Enum.map(records, &record/1)) <> <<0>>
+      }
+    end
   end
 
   @doc "The equipment look: the worn instances (box 8) of known items."
@@ -500,7 +567,7 @@ defmodule Zone.Items do
   end
 
   @doc "The location of a cell on the wire: `box <<< 10 ||| slot`."
-  @spec location(8 | 9, 0..1023) :: 0..0xFFFF
+  @spec location(6 | 8 | 9, 0..1023) :: 0..0xFFFF
   def location(box, slot), do: box <<< 10 ||| slot
 
   @doc "`0x3001`: the new content of `cell` (an instance or `:empty`); `other` is the other cell of the change."

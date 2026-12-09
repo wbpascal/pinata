@@ -175,15 +175,6 @@ defmodule Replay.HarnessTest do
       do: {state, [{:send, %Reply{code: 1, token: 0, handle: state.base}}]}
   end
 
-  # what the rebuild will send for the item packets the global masks cover
-  defmodule Storage do
-    @moduledoc false
-    use Proto.Packet, opcode: 0x3C08
-
-    field :head, {:bytes, 12}
-    field :stray, :u8
-  end
-
   defmodule ItemPackets do
     @moduledoc false
     @behaviour Net.Handler
@@ -199,7 +190,12 @@ defmodule Replay.HarnessTest do
       do: {state, [{:send, %Replay.Unbuilt.ItemSellItemInsertCmd{handle: 0, item_id: 3000, attr: <<1, 0::800>>}}]}
 
     def handle_packet(state, %MiscSeedAck{seed: 22}),
-      do: {state, [{:send, %Storage{head: <<0::64, 0x10, 2, 0, 0>>, stray: 0}}]}
+      do:
+        {state,
+         [
+           {:send,
+            %Proto.Packets.MenuOpenstorageCmd{cen: 0, pages: 0x10, page: 2, open_type: 0, count: 0, items: <<0>>}}
+         ]}
   end
 
   # a ground item with the handle 10600, dropped by 9001
