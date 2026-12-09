@@ -150,15 +150,15 @@ defmodule EquipTest do
     players =
       {a, b}
       |> step(<<0x0F, 0x30, 1>>, [4683, 4684, 4685], [brief_body(4687, h, 12)])
-      |> step_next(<<0x0F, 0x30, 3>>, [4697, 4698, 4699], [brief_body(4701, h, 10)])
-      |> step_next(<<0x12, 0x30, 10, 1>>, [4705, 4706, 4707], [brief_body(4709, h, 10)])
-      |> step_next(<<0x0F, 0x30, 1>>, [4715, 4716, 4717], [brief_body(4719, h, 10)])
+      |> step(<<0x0F, 0x30, 3>>, [4697, 4698, 4699], [brief_body(4701, h, 10)])
+      |> step(<<0x12, 0x30, 10, 1>>, [4705, 4706, 4707], [brief_body(4709, h, 10)])
+      |> step(<<0x0F, 0x30, 1>>, [4715, 4716, 4717], [brief_body(4719, h, 10)])
 
     assert cells(c) == [{8, 10, @shield, 1}, {8, 12, @sword, 1}, {9, 0, 3500, 1}, {9, 2, @axe, 1}]
 
     # the two-hander takes the shield and the sword off: 0x1C04 for the shield, then 0x1C05
     players =
-      step_next(
+      step(
         players,
         <<0x0F, 0x30, 2>>,
         [4738, 4739, 4740, 4741, 4742],
@@ -167,13 +167,11 @@ defmodule EquipTest do
 
     assert cells(c) == [{8, 12, @axe, 1}, {9, 0, 3500, 1}, {9, 1, @shield, 1}, {9, 2, @sword, 1}]
 
-    {a, b} = step_next(players, <<0x12, 0x30, 12, 3>>, [4767, 4768, 4769], [brief_body(4771, h, 12)])
+    {a, b} = step(players, <<0x12, 0x30, 12, 3>>, [4767, 4768, 4769], [brief_body(4771, h, 12)])
     assert cells(c) == [{9, 0, 3500, 1}, {9, 1, @shield, 1}, {9, 2, @sword, 1}, {9, 3, @axe, 1}]
 
     leave!([a, b])
   end
-
-  defp step_next({a, b}, request, a_lines, b_expected), do: step({a, b}, request, a_lines, b_expected)
 
   test "a newcomer sees the look of the wearer in 0x1C07" do
     {_c, a, b} = two!()

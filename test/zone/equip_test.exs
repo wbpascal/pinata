@@ -152,6 +152,10 @@ defmodule Zone.EquipTest do
     assert {:ok, {%{class: :bytelot}, %{iset_index: 0}}} = GameData.item(@potion)
     assert {:ok, {%{class: :cosweapon, weapon_type: 1, two_hand: 0}, _}} = GameData.item(@skin_sword)
     assert {:ok, {%{class: :cosweapon, weapon_type: 18, two_hand: 1}, _}} = GameData.item(@skin_claw)
+    # its UseClass row allows the classes 21 to 25, its DemandLv is 1
+    assert {:ok, {%{demand_lv: 1} = claw, _}} = GameData.item(@skin_claw)
+    assert {:ok, claw_classes} = GameData.follow(claw, :use_class)
+    assert GameData.UseClassTypeInfo.allows?(claw_classes, 21)
     assert {:ok, {%{class: :cosshield}, %{iset_index: 32}}} = GameData.item(@skin_shield)
     assert {:ok, {%{class: :armor, bt_inx: 9, demand_lv: 110, use_class: 6}, _}} = GameData.item(@belonged)
     assert GameData.item(@no_row) == :error
@@ -371,6 +375,8 @@ defmodule Zone.EquipTest do
      %{class: 2, level: 40}, {:equip, 0}, "11308e02", "no free inventory slot for a piece that must come off"},
     {"a shield with a two-handed skin weapon in 13", [{9, 0, @shield, 1}, {8, 13, @skin_claw, 1}], %{}, {:equip, 0},
      "11309302", "the weapon skin or the two-handed weapon does not fit"},
+    {"a two-handed skin weapon into 13 with a shield worn", [{9, 0, @skin_claw, 1}, {8, 10, @shield, 1}], %{class: 21},
+     {:equip, 0}, "11309302", "the weapon skin or the two-handed weapon does not fit"},
     {"a skin shield with a two-hander in 12", [{9, 0, @skin_shield, 1}, {8, 12, @axe, 1}], %{class: 2, level: 40},
      {:equip, 0}, "11309302", "the weapon skin or the two-handed weapon does not fit"},
     {"a two-hander into 12 with a skin shield worn", [{9, 0, @axe, 1}, {8, 29, @skin_shield, 1}],
@@ -487,6 +493,17 @@ defmodule Zone.EquipTest do
       assert run.sent == []
       assert log =~ "[debug] Zone: equip dropped: not on the map, peer flow-test"
       assert stored(p) == [{9, 0, @sword, 1}]
+    end
+
+    test "a map instance lost after the write closes; the change is stored", t do
+      {p, state} = in_world!(t, [{8, 12, @sword, 1}])
+      dead = %{p | map: dead_pid()}
+
+      {run, log} = unequip(%{state | presence: dead}, 12, 0)
+      assert run.closed?
+      assert [_] = Regex.scan(~r/\[warning\] Zone: connection closed: map instance lost, peer flow-test/, log)
+      assert stored(p) == [{9, 0, @sword, 1}]
+      assert game_log() == ["item_moved"]
     end
 
     test "a dead map instance closes with one line; nothing is written", t do

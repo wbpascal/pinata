@@ -47,7 +47,15 @@ defmodule Persistence.EquipmentChangeTest do
     repo().all(
       from(g in GameLog,
         order_by: g.id,
-        select: %{type: g.type, item_key: g.item_key, item_id: g.item_id, count: g.count, details: g.details}
+        select: %{
+          account_id: g.account_id,
+          character_id: g.character_id,
+          type: g.type,
+          item_key: g.item_key,
+          item_id: g.item_id,
+          count: g.count,
+          details: g.details
+        }
       )
     )
   end
@@ -69,7 +77,15 @@ defmodule Persistence.EquipmentChangeTest do
     assert attributes(sword.key) == bound
 
     assert log_rows() == [
-             %{type: "item_moved", item_key: sword.key, item_id: 250, count: 1, details: details({9, 1}, {8, 12})}
+             %{
+               account_id: owner.account_id,
+               character_id: c.id,
+               type: "item_moved",
+               item_key: sword.key,
+               item_id: 250,
+               count: 1,
+               details: details({9, 1}, {8, 12})
+             }
            ]
   end
 
@@ -104,6 +120,8 @@ defmodule Persistence.EquipmentChangeTest do
                Enum.sort_by(
                  [
                    %{
+                     account_id: owner.account_id,
+                     character_id: c.id,
                      type: "item_moved",
                      item_key: sword.key,
                      item_id: 250,
@@ -111,6 +129,8 @@ defmodule Persistence.EquipmentChangeTest do
                      details: details({9, 1}, {8, 12})
                    },
                    %{
+                     account_id: owner.account_id,
+                     character_id: c.id,
                      type: "item_moved",
                      item_key: axe.key,
                      item_id: 352,
@@ -144,7 +164,15 @@ defmodule Persistence.EquipmentChangeTest do
     assert cells(c) == [{9, 5, 200, 1}]
 
     assert log_rows() == [
-             %{type: "item_moved", item_key: shield.key, item_id: 200, count: 1, details: details({8, 10}, {9, 5})}
+             %{
+               account_id: owner.account_id,
+               character_id: c.id,
+               type: "item_moved",
+               item_key: shield.key,
+               item_id: 200,
+               count: 1,
+               details: details({8, 10}, {9, 5})
+             }
            ]
   end
 

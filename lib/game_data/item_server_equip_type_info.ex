@@ -120,10 +120,11 @@ defmodule GameData.ItemServerEquipTypeInfo do
   def slots, do: Enum.map(@slot_fields, &elem(&1, 0))
 
   @doc """
-  The value of the row for an equipment slot: 1 when the item goes into the slot, 2 when it also covers it, 0 when it
-  does not touch it and for a slot without a column.
+  The value of the row's column for an equipment slot: 1 when the item goes into the slot, 2 when it also covers it, 0
+  when it does not touch it and for a slot without a column. The loader does not range-check the column; `Zone.Equip`
+  treats any other value like 0.
   """
-  @spec mark(t(), integer()) :: 0..2
+  @spec mark(t(), integer()) :: integer()
   for {slot, field} <- @slot_fields do
     def mark(%__MODULE__{} = row, unquote(slot)), do: Map.fetch!(row, unquote(field))
   end
