@@ -71,8 +71,8 @@ The handler names no request and no result of a flow.
   `Zone.Drop`: `items` and `menu`, which it shares with `Zone.Link` (one server menu per connection: an item menu is
   `{:item, kind, instance, opened_at}`, a gate menu the 3-tuple of `Zone.Link`); `Zone.SoulStone`: `stone_timers` and
   `items` after a successful write (it sets `npc` only through `Zone.NpcMenu.opened/4` and
-  `Zone.NpcMenu.result/2`); `Zone.ShopTrade`, `Zone.ItemMove` and `Zone.RenameItem`: `items`; `Zone.BuyBack`: `buy_back` and `items` after
-  a successful write; `Zone.ItemUse`: `items`, `cooldowns`).
+  `Zone.NpcMenu.result/2`); `Zone.ShopTrade`, `Zone.ItemMove` and `Zone.RenameItem`: `items`; `Zone.BuyBack`:
+  `buy_back` and `items` after a successful write; `Zone.ItemUse`: `items`, `cooldowns`).
 - One flow hands over to another only by returning the other's effect (`&linkto`: `Zone.GmCommand.packet/2` returns
   `Zone.Link.linkto/3`; the click on a Gate NPC: `Zone.NpcMenu.result/2` returns the result of `Zone.Link.click/3`,
   a pure function; the click on a soul stone merchant: `Zone.NpcMenu.result/2` returns the result of
