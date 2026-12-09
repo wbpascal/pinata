@@ -89,6 +89,11 @@ defmodule Zone.MapInstance do
   removed. An overdue item is handled on the first tick after a player enters (the map ticks only with players).
   Ground items stay when their dropper leaves and die with the map instance; the dropped inventory item is
   game-logged, but the ground-item state itself is not persisted.
+  Equipment (flow: `docs/technical/flows/equipment.md`): `equipment/4` sets the equipment look of a player after an
+  equip or unequip and pushes one brief per changed slot to the players in sight that are shown it; the player
+  itself gets none (its connection sent its own packets). A player that enters sight later gets the look in its
+  appear packet.
+
   Items (flow: `docs/technical/flows/item-use.md`): `heal/4` raises the HP and SP of a player after an item use, up
   to `max_hp` / `max_sp` of `Zone.Player`, and returns its `0x240E` / `0x240F`. The map instance holds no item
   instance; the connection does (`Zone.Items`).
@@ -360,6 +365,17 @@ defmodule Zone.MapInstance do
   def heal(pid, handle, hp, sp) when is_integer(hp) and hp >= 0 and is_integer(sp) and sp >= 0,
     do: call(pid, {:heal, handle, hp, sp})
 
+  @doc """
+  Sets the equipment look of the player of the handle (any mode) after an equip or unequip (`Zone.Equip`) and sends
+  the briefs of the changed slots (`Zone.Equipment.change_briefs/2`) to the players in sight that are shown the
+  player (mailbox: `{:cluster, {:packets, briefs}}`); the player itself gets none, and a player in mode 0 reaches
+  nobody. An empty list of changes sets the look and sends nothing. `{:error, :not_entered}` for an unknown handle.
+  """
+  @spec equipment(pid(), 8000..9499, Persistence.Equipment.t(), [Zone.Equipment.change()]) ::
+          :ok | {:error, :not_entered}
+  def equipment(pid, handle, %Persistence.Equipment{} = look, changes) when is_list(changes),
+    do: call(pid, {:equipment, handle, look, changes})
+
   # 5 s as GenServer.call/2; tests shorten it (as :auto_save_ms of Zone.Handler)
   defp call(pid, request), do: GenServer.call(pid, request, Application.get_env(:pinata, :map_call_ms, 5_000))
 
@@ -566,6 +582,24 @@ defmodule Zone.MapInstance do
             if new_sp != c.sp, do: [%BatSpchangeCmd{sp: new_sp}], else: []
 
         {:reply, {:ok, packets}, put_in(state.players[handle], player)}
+
+      %{} ->
+        {:reply, {:error, :not_entered}, state}
+    end
+  end
+
+  def handle_call({:equipment, handle, look, changes}, _from, state) do
+    case state.players do
+      %{^handle => %Zone.Player{} = player} ->
+        player = %{player | equipment: look}
+        state = put_in(state.players[handle], player)
+
+        case Zone.Equipment.change_briefs(handle, changes) do
+          [] -> :ok
+          briefs -> broadcast(state, player, briefs)
+        end
+
+        {:reply, :ok, state}
 
       %{} ->
         {:reply, {:error, :not_entered}, state}

@@ -84,7 +84,8 @@ defmodule Zone.Handler do
   `Zone.ShopTrade`, flow: `docs/technical/flows/shop.md`), the rename item (`0xB410`; `Zone.RenameItem`, flow:
   `docs/technical/flows/character-rename.md`), item moves (`0x300B`, `0x300D`; `Zone.ItemMove`, flow:
   `docs/technical/flows/item-move.md`) and item use (`0x3015`, `0x3019`; `Zone.ItemUse`, flow:
-  `docs/technical/flows/item-use.md`) live in their flow modules. A purchase the database cannot write answers
+  `docs/technical/flows/item-use.md`) and equipment (`0x300F`, `0x3010`, `0x3012`; `Zone.Equip`, flow:
+  `docs/technical/flows/equipment.md`) live in their flow modules. A purchase the database cannot write answers
   `0x3004 {0x206}` and the connection stays open. The handler dispatches
   by step and packet type to `packet/2` of the flow, runs a `{:perform, {tag, request}}` through `perform/1` of the
   flow and hands the tagged result to its `result/2`; it names no request and no result of a flow. A
@@ -116,6 +117,9 @@ defmodule Zone.Handler do
   alias Proto.Packets.ItemChargedinvenopenReq
   alias Proto.Packets.ItemRelocReq
   alias Proto.Packets.ItemDropReq
+  alias Proto.Packets.ItemEquipReq
+  alias Proto.Packets.ItemRingequipReq
+  alias Proto.Packets.ItemUnequipReq
   alias Proto.Packets.ItemRewardinvenopenReq
   alias Proto.Packets.ItemSellReq
   alias Proto.Packets.ItemSplitReq
@@ -151,7 +155,8 @@ defmodule Zone.Handler do
     :drop,
     :soul_stone,
     :shop,
-    :item_use
+    :item_use,
+    :equip
   ]
 
   @enforce_keys [:checksums]
@@ -373,6 +378,18 @@ defmodule Zone.Handler do
       when step in [:loading, :in_world],
       do: Zone.ItemMove.packet(state, packet)
 
+  # The equipment flow (Zone.Equip): equip, ring equip and unequip; refused while loading.
+  def handle_packet(%__MODULE__{step: :loading, items: %Zone.Items{}} = state, %module{} = packet)
+      when module in [ItemEquipReq, ItemRingequipReq, ItemUnequipReq],
+      do: Zone.Equip.packet(state, packet)
+
+  def handle_packet(
+        %__MODULE__{step: :in_world, presence: %Zone.Presence{}, items: %Zone.Items{}} = state,
+        %module{} = packet
+      )
+      when module in [ItemEquipReq, ItemRingequipReq, ItemUnequipReq],
+      do: Zone.Equip.packet(state, packet)
+
   def handle_packet(state, _packet), do: {state, []}
 
   @impl Net.Handler
@@ -450,6 +467,7 @@ defmodule Zone.Handler do
   def handle_info(state, {:item_use, result}), do: Zone.ItemUse.result(state, result)
   def handle_info(state, {:item_move, result}), do: Zone.ItemMove.result(state, result)
   def handle_info(state, {:drop, result}), do: Zone.Drop.result(state, result)
+  def handle_info(state, {:equip, result}), do: Zone.Equip.result(state, result)
 
   def handle_info(state, {:server_parameters, %{level: level, delay_s: delay}}),
     do: {state, [{:send, %MiscServerparameterAck{shout_level: level, shout_delay: delay}}]}
@@ -569,6 +587,7 @@ defmodule Zone.Handler do
   def perform({:item_use, request}), do: {:item_use, Zone.ItemUse.perform(request)}
   def perform({:item_move, request}), do: {:item_move, Zone.ItemMove.perform(request)}
   def perform({:drop, request}), do: {:drop, Zone.Drop.perform(request)}
+  def perform({:equip, request}), do: {:equip, Zone.Equip.perform(request)}
 
   def perform({:inform, p, handle}), do: {:informed, Zone.Presence.inform(p, handle)}
   def perform({:move, p, kind, from, to}), do: {:moved, Zone.Presence.move(p, kind, from, to)}

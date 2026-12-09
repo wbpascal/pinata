@@ -236,6 +236,7 @@ A ground item that vanishes (after the item's `Vanish` time) leaves no row of it
 | `item_merged` | a player drops a stack onto a stack of the same item in the inventory and the two become one | `account_id`, `character_id`, `item_key` (the stack that is gone), `item_id`, `count` (its lot), `details` `{"into_key": k}` (the stack that holds it now) |
 | `item_lot_moved` | a player drops a stack onto a stack of the same item that cannot take it all, and part of it fills the other up to the item's limit | `account_id`, `character_id`, `item_key` (the stack it came from), `item_id`, `count` (the moved lot), `details` `{"into_key": k}` |
 | `item_split` | a player splits a stack in the inventory | `account_id`, `character_id`, `item_key` (the new stack), `item_id`, `count` (its lot), `details` `{"from_key": k, "box": b, "slot": s}` |
+| `item_moved` | a player wears or takes off an item: one row per item that changes between the inventory and the equipment (an equip into an empty slot one row, a replaced piece two, a two-handed weapon that takes weapon and shield off three) | `account_id`, `character_id`, `item_key`, `item_id`, `count` (the lot), `details` `{"from_box": b, "from_slot": s, "to_box": b, "to_slot": s}` (box 9 is the inventory, box 8 the equipment); becoming bound writes no row |
 
 A move to an empty cell or an exchange of two cells inside the inventory writes no row: the item keys stay the same.
 

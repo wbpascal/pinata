@@ -43,7 +43,7 @@ defmodule Zone.Presence do
 
   Every function runs in the connection process (`Zone.Handler.perform/1`, which also runs `perform/1` of the flow
   modules `Zone.Link`, `Zone.GmCommand`, `Zone.NpcMenu`, `Zone.Drop`, `Zone.SoulStone`, `Zone.ShopTrade`,
-  `Zone.RenameItem`, `Zone.ItemUse` and `Zone.ItemMove`, and `Zone.Handler.terminate/1`).
+  `Zone.RenameItem`, `Zone.ItemUse`, `Zone.ItemMove` and `Zone.Equip`, and `Zone.Handler.terminate/1`).
   """
 
   @enforce_keys [:map, :handle, :world_no, :character_id, :name, :admin_level, :entered_at]
@@ -158,6 +158,16 @@ defmodule Zone.Presence do
   def heal(%__MODULE__{} = p, hp, sp) do
     case guarded(fn -> Zone.MapInstance.heal(p.map, p.handle, hp, sp) end) do
       {:ok, {:ok, packets}} -> {:ok, packets}
+      {:ok, {:error, :not_entered}} -> {:error, :not_on_map}
+      {:error, reason} = unanswered when reason in [:map_lost, :map_timeout] -> unanswered
+    end
+  end
+
+  @doc "The new equipment look after an equip or unequip (`Zone.MapInstance.equipment/4`); the caller gets no packet."
+  @spec equip(t(), Persistence.Equipment.t(), [Zone.Equipment.change()]) :: :ok | {:error, :not_on_map | unanswered()}
+  def equip(%__MODULE__{} = p, %Persistence.Equipment{} = look, changes) when is_list(changes) do
+    case guarded(fn -> Zone.MapInstance.equipment(p.map, p.handle, look, changes) end) do
+      {:ok, :ok} -> :ok
       {:ok, {:error, :not_entered}} -> {:error, :not_on_map}
       {:error, reason} = unanswered when reason in [:map_lost, :map_timeout] -> unanswered
     end

@@ -23,6 +23,7 @@ defmodule Persistence.GameLog do
     :item_merged,
     :item_lot_moved,
     :item_split,
+    :item_moved,
     :gm_item_created,
     :gm_cen_added,
     :gm_item_destroyed,
@@ -51,6 +52,7 @@ defmodule Persistence.GameLog do
           | :item_merged
           | :item_lot_moved
           | :item_split
+          | :item_moved
           | :gm_item_created
           | :gm_cen_added
           | :gm_item_destroyed

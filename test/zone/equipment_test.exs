@@ -53,4 +53,18 @@ defmodule Zone.EquipmentTest do
       assert is_list(Zone.Equipment.brief(8000, item, class))
     end
   end
+
+  test "change_briefs/2: one brief per changed slot, in order (capture §31.6, handle 0x1F47)" do
+    assert Zone.Equipment.class(2000) == :amulet
+
+    changes = [{10, :empty}, {12, %{item_id: 352, upgrade: 0}}]
+
+    assert Enum.map(Zone.Equipment.change_briefs(0x1F47, changes), &hex/1) ==
+             ["041c471f0a", "051c471f6001000cffffff"]
+
+    assert Enum.map(Zone.Equipment.change_briefs(0x1F47, [{10, %{item_id: 200, upgrade: 0}}]), &hex/1) ==
+             ["031c471fc800000a"]
+
+    assert Zone.Equipment.change_briefs(0x1F47, [{15, %{item_id: 2000, upgrade: 0}}]) == []
+  end
 end
