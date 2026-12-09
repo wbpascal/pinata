@@ -134,8 +134,8 @@ This flow calls the map instance before `Persistence`; `Zone.Drop` calls `Persis
 ## Testing a flow
 
 A flow is tested through its own module, without sockets (`test/zone/link_test.exs`,
-`test/zone/gm_command_flow_test.exs`, `test/zone/npc_menu_test.exs`, `test/zone/drop_test.exs`, `test/zone/pick_up_test.exs`,
-`test/zone/shop_trade_test.exs`,
+`test/zone/gm_command_flow_test.exs`, `test/zone/npc_menu_test.exs`, `test/zone/drop_test.exs`,
+`test/zone/pick_up_test.exs`, `test/zone/shop_trade_test.exs`,
 `test/zone/soul_stone_test.exs`, `test/zone/rename_item_test.exs`, `test/zone/item_use_test.exs`,
 `test/zone/item_move_test.exs`). The test process is
 the connection: it enters a character into a map instance of world 200 (`Zone.Presence.enter/3`,

@@ -35,8 +35,8 @@ defmodule Zone.Presence do
   `Zone.MapInstance.discard/3`, which is behind the enter in the target's mailbox and takes the late player out again.
 
   Delivery: `Zone.MapInstance` names the mode of each operation in its spec. In reply mode
-  (`t:Zone.MapInstance.in_reply/0`: `login_complete/1`, `inform/2`, `chat/3`, `drop/3`, `pick_up/3`, `heal/3`) the packets for the
-  caller come in the reply. In mailbox mode (`t:Zone.MapInstance.in_mailbox/0`: `move/4`, `stop/2`, `action/2`) the
+  (`t:Zone.MapInstance.in_reply/0`: `login_complete/1`, `inform/2`, `chat/3`, `drop/3`,
+  `pick_up/3`, `heal/3`) the packets for the caller come in the reply. In mailbox mode (`t:Zone.MapInstance.in_mailbox/0`: `move/4`, `stop/2`, `action/2`) the
   map instance sent
   them to the connection before it replied; the one drain of this module takes them from the mailbox right after the
   call, so they are sent before the connection reads its next frame. Both return `{:ok, packets}`.

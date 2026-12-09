@@ -47,8 +47,8 @@ A character has an inventory: items can be moved, split, stacked, sorted, worn, 
 - One migration creates the table `item_instances`, copies every row of the table `items` into it (each item gets its item key) and drops `items`; nothing is lost. SQLite: nothing to do. PostgreSQL: run `bin/pinata eval "Persistence.Release.migrate()"` before the nodes start (#183).
 - One migration adds the column `deleted_at` to the table `characters` and makes its two unique indexes partial. SQLite: nothing to do. PostgreSQL: run `bin/pinata eval "Persistence.Release.migrate()"` before the nodes start. Characters deleted from now on stay in the database until the administrator removes them (`docs/user/operation.md`, "Deleted characters") (#184).
 - A node with the WorldManager part reads `tables/TutorialCharacterData/DEFAULT_ITEM.csv` at start-up and does not start without it. The data import writes the file; import the data directory again only if it is missing (`GameData.Release.import_data`, from a source checkout `mix pinata.import_data`) (#185).
-- One migration adds the columns `rename_right` and `rename_resets_relations` to the table `characters`. SQLite: nothing to do. PostgreSQL: run `bin/pinata eval "Persistence.Release.migrate()"` before the nodes start (#195).
 - A node with the Zone part reads `shn/KQItem.shn` at start-up. The data import copies the file; import the data directory again only if it is missing (#192).
+- One migration adds the columns `rename_right` and `rename_resets_relations` to the table `characters`. SQLite: nothing to do. PostgreSQL: run `bin/pinata eval "Persistence.Release.migrate()"` before the nodes start (#195).
 - A node with the Zone part reads `shn/ItemMoney.shn` at start-up. The file is one of the client tables that the data import copies; import the data directory again only if it is missing (#197).
 
 ## 0.2.0 – Enter the world (2026-11-27)

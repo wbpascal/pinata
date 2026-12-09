@@ -2,7 +2,8 @@
 
 How a player drops an item of the inventory onto the map, how the map instance keeps it as a ground item until it
 vanishes, how another player (or the dropper) picks it up, and how an item that may not be dropped is destroyed
-(`Zone.Handler`, `Zone.Flow`, `Zone.Drop`, `Zone.PickUp`, `Zone.Items`, `Zone.Presence`, `Zone.MapInstance`, `Zone.GroundItem`, `Zone.Sight`, `Zone.Placement`, `Persistence`).
+(`Zone.Handler`, `Zone.Flow`, `Zone.Drop`, `Zone.PickUp`, `Zone.Items`, `Zone.Presence`, `Zone.MapInstance`,
+`Zone.GroundItem`, `Zone.Sight`, `Zone.Placement`, `Persistence`).
 Z04 §3.1 and §3.3, Z05 §3, Z09 §5.7 and §11; `capture-validation.md` §19, §30.4, §31.3 to §31.5.
 
 `Zone.Drop` is the flow module ([`../flow-modules.md`](../flow-modules.md), tag `:drop`), the first item flow:
@@ -202,8 +203,8 @@ writes nothing.
 | `error` | `Zone: connection closed: item pick-up failed: character <id>, item key <key>: the stored item differs` / `… database failure` | the insert of a picked-up item failed; the item is lost, its `item_dropped` row names it |
 | `error` | `Zone: connection closed: item destroy failed: character <id>, item key <key>: <reason>` | the destroy found the row different or the database failed |
 
-A successful drop, destroy or pick-up writes no server log line: the game log has the row. A map instance found dead after
-the delete closes the connection with `map instance lost`, one that does not answer with `map instance did not
+A successful drop, destroy or pick-up writes no server log line: the game log has the row. A map instance found dead
+after the delete closes the connection with `map instance lost`, one that does not answer with `map instance did not
 answer` (`Zone.Handler`); there is no put-back then: a dead instance lost the item with its `item_dropped` row, a
 slow one still creates the ground item.
 

@@ -79,8 +79,8 @@ defmodule Zone.Handler do
   `&getmoney` and `&cleariv` are the first item flows and change `items`) and the NPC menu with the open NPC (the click
   `0x200A`, the answer `0x201D`, the end of trade `0x200B` in the world, and the range check of the open NPC on every
   move and stop; `Zone.NpcMenu`, flow: `docs/technical/flows/npc-menu.md`), drop and destroy (`0x3007`, `0x3C02`;
-  `Zone.Drop`, flow: `docs/technical/flows/ground-items.md`), pick-up (`0x3009`; `Zone.PickUp`, same flow page), soul stones (`0x5001` / `0x5002`, `0x5007` / `0x5009`;
-  `Zone.SoulStone`, flow: `docs/technical/flows/soul-stones.md`), the shop (`0x3003`, `0x3006`;
+  `Zone.Drop`, flow: `docs/technical/flows/ground-items.md`), pick-up (`0x3009`; `Zone.PickUp`, same flow page), soul stones (`0x5001` /
+  `0x5002`, `0x5007` / `0x5009`; `Zone.SoulStone`, flow: `docs/technical/flows/soul-stones.md`), the shop (`0x3003`, `0x3006`;
   `Zone.ShopTrade`, flow: `docs/technical/flows/shop.md`), the rename item (`0xB410`; `Zone.RenameItem`, flow:
   `docs/technical/flows/character-rename.md`), item moves (`0x300B`, `0x300D`; `Zone.ItemMove`, flow:
   `docs/technical/flows/item-move.md`) and item use (`0x3015`, `0x3019`; `Zone.ItemUse`, flow:
