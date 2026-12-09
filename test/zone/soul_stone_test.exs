@@ -426,6 +426,43 @@ defmodule Zone.SoulStoneTest do
     assert log_rows() == []
   end
 
+  # The gap of issue 237: the write is committed, then the map instance fails at the heal (TestMapFailure).
+  test "the map instance does not answer the heal after the write: the stone stays spent, one warning line",
+       %{map: map} = t do
+    {p, state} = in_world!(t, @julia, Map.merge(@cleric, %{hp_stones: 3}))
+    set_points(map, p.handle, 1, 1)
+    Application.put_env(:pinata, :map_call_ms, 300)
+    on_exit(fn -> Application.delete_env(:pinata, :map_call_ms) end)
+    on_exit(fn -> if Process.alive?(map), do: :sys.resume(map) end)
+    silent = %{p | map: TestMapFailure.start(map, :silent)}
+
+    {%{sent: [], closed?: true}, log} = packet(%{state | presence: silent}, %SoulstoneHpUseReq{})
+    :ok = :sys.resume(map)
+
+    assert [_] = Regex.scan(~r/\[warning\] Zone: connection closed: map instance did not answer, peer flow-test/, log)
+    assert [_] = Regex.scan(~r/peer flow-test/, log)
+    assert %{hp_stones: 2} = stored(p.character_id)
+    assert log_rows() == ["soul_stone_used"]
+    # the heal stayed in the mailbox of the map instance: it happens when the map instance runs again
+    assert %{character: %{hp: 444}} = live(map, p.handle)
+    flush()
+  end
+
+  test "the map instance dies at the heal after the write: the stone stays spent, one warning line",
+       %{map: map} = t do
+    {p, state} = in_world!(t, @julia, Map.merge(@cleric, %{hp_stones: 3}))
+    set_points(map, p.handle, 1, 1)
+    dying = %{p | map: TestMapFailure.start(map, :dies)}
+
+    {%{sent: [], closed?: true}, log} = packet(%{state | presence: dying}, %SoulstoneHpUseReq{})
+
+    assert [_] = Regex.scan(~r/\[warning\] Zone: connection closed: map instance lost, peer flow-test/, log)
+    assert [_] = Regex.scan(~r/peer flow-test/, log)
+    assert %{hp_stones: 2} = stored(p.character_id)
+    assert log_rows() == ["soul_stone_used"]
+    assert %{character: %{hp: 1}} = live(map, p.handle)
+  end
+
   test "pure steps: a dropped queued use, a timer outside the world", t do
     {_p, state} = in_world!(t, @julia, @cleric)
     queued = %{state | stone_timers: %{hp: %{ready_at: 7000, queue_from: 5000, queued?: true}, sp: :none}}

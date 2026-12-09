@@ -70,7 +70,7 @@ In the two-client captures (scenarios 14, 21, 45, 52, 53) the connections are nu
 
 ## Test code layout
 
-`test/support/` holds test-only code: `TestClock`, `TestClient`, `TestDriver`, `TestFlow` (runs the effects of a Zone flow module without a socket, [`flow-modules.md`](flow-modules.md)), `TestPorts`, `Replay` and the `Replay.*` modules, and the load run (`Load`, `Load.Player`, `Load.Placement` and the script `load.exs` of `mix pinata.load`, see [`load-run.md`](load-run.md)). `test/test_helper.exs` loads it. It is not part of the application, so the `boundary` compiler and Dialyzer do not see it.
+`test/support/` holds test-only code: `TestClock`, `TestClient`, `TestDriver`, `TestFlow` (runs the effects of a Zone flow module without a socket, [`flow-modules.md`](flow-modules.md)), `TestMapFailure` (a stand-in for a map instance that fails at the heal after the write of an item use or a soul stone use), `TestPorts`, `Replay` and the `Replay.*` modules, and the load run (`Load`, `Load.Player`, `Load.Placement` and the script `load.exs` of `mix pinata.load`, see [`load-run.md`](load-run.md)). `test/test_helper.exs` loads it. It is not part of the application, so the `boundary` compiler and Dialyzer do not see it.
 
 The telemetry tests are in `test/pinata/`: `figures_test.exs` (buckets, percentiles, merge, the printed text), `figures_peers_test.exs` (`Pinata.Figures.collect/0` over the three peer nodes) and `otel_test.exs`. `otel_test.exs` restarts the OpenTelemetry applications of the test VM and changes its `OTEL_TRACES_EXPORTER`, `OTEL_METRIC_READERS` and `OTEL_EXPORTER_OTLP_ENDPOINT` variables, so it is `async: false`; it restores both when it ends.
 
