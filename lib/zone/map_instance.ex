@@ -33,10 +33,10 @@ defmodule Zone.MapInstance do
   good position (`0x2013` to the players in sight, `0x204A` to the player). Packets for the requesting player go to
   its connection like all others, so their order holds.
 
-  Delivery: each operation that answers its caller with packets names its mode in its spec. Reply mode
-  (`t:in_reply/0`: `login_complete/2`, `inform/3`, `chat/4`, `drop/4`,
-  `pick_up/4`, `heal/4`): the caller's packets come in the reply, and the connection sends them when it handles the reply, ahead of packets pushed earlier that still wait in
-  its mailbox.
+  Delivery: each operation that answers its caller with packets names its mode in its spec. Reply mode (`t:in_reply/0`:
+  `login_complete/2`, `inform/3`, `chat/4`, `drop/4`, `pick_up/4`, `heal/4`): the caller's packets come in the reply,
+  and the connection sends them when it handles the reply, ahead of packets pushed earlier that still wait in its
+  mailbox.
   Mailbox mode (`t:in_mailbox/0`: `move/5`, `stop/3`, `action/3`): the caller's packets are pushed to its connection
   before the reply, behind every packet pushed earlier, so their order with the packets of ticks holds. Both modes
   stay: merging them would change which packets can overtake which. Every other operation sends its caller no answer

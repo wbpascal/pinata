@@ -79,21 +79,19 @@ defmodule Zone.Handler do
   `&getmoney` and `&cleariv` are the first item flows and change `items`) and the NPC menu with the open NPC (the click
   `0x200A`, the answer `0x201D`, the end of trade `0x200B` in the world, and the range check of the open NPC on every
   move and stop; `Zone.NpcMenu`, flow: `docs/technical/flows/npc-menu.md`), drop and destroy (`0x3007`, `0x3C02`;
-  `Zone.Drop`, flow: `docs/technical/flows/ground-items.md`), pick-up (`0x3009`; `Zone.PickUp`, same flow page), soul stones (`0x5001` /
-  `0x5002`, `0x5007` / `0x5009`; `Zone.SoulStone`, flow: `docs/technical/flows/soul-stones.md`), the shop (`0x3003`, `0x3006`;
-  `Zone.ShopTrade`, flow: `docs/technical/flows/shop.md`), the rename item (`0xB410`; `Zone.RenameItem`, flow:
-  `docs/technical/flows/character-rename.md`), item moves (`0x300B`, `0x300D`; `Zone.ItemMove`, flow:
-  `docs/technical/flows/item-move.md`) and item use (`0x3015`, `0x3019`; `Zone.ItemUse`, flow:
-  `docs/technical/flows/item-use.md`) live in their flow modules. A purchase the database cannot write answers
-  `0x3004 {0x206}` and the connection stays open. The handler dispatches
-  by step and packet type to `packet/2` of the flow, runs a `{:perform, {tag, request}}` through `perform/1` of the
-  flow and hands the tagged result to its `result/2`; it names no request and no result of a flow. A
-  `{:error, :map_lost}` of any flow closes the connection with `map instance lost`, a `{:error, :map_timeout}` with
-  `map instance did not answer` (then `terminate/1` leaves and saves). A `{:error, {:removal_timeout, outcome}}` of a
-  map change writes the line of the leave the connection saved itself, then closes with `map instance did not answer`;
-  `terminate/1` then has nothing to leave. A kick of this connection's
-  character (`{:cluster, :kicked}` from the session) closes the connection; `terminate/1` saves the player.
-  """
+  `Zone.Drop`, flow: `docs/technical/flows/ground-items.md`), pick-up (`0x3009`; `Zone.PickUp`, same flow page), soul
+  stones (`0x5001` / `0x5002`, `0x5007` / `0x5009`; `Zone.SoulStone`, flow: `docs/technical/flows/soul-stones.md`), the
+  shop (`0x3003`, `0x3006`; `Zone.ShopTrade`, flow: `docs/technical/flows/shop.md`), the rename item (`0xB410`;
+  `Zone.RenameItem`, flow: `docs/technical/flows/character-rename.md`), item moves (`0x300B`, `0x300D`; `Zone.ItemMove`,
+  flow: `docs/technical/flows/item-move.md`) and item use (`0x3015`, `0x3019`; `Zone.ItemUse`, flow:
+  `docs/technical/flows/item-use.md`) live in their flow modules. A purchase the database cannot write answers `0x3004
+  {0x206}` and the connection stays open. The handler dispatches by step and packet type to `packet/2` of the flow, runs
+  a `{:perform, {tag, request}}` through `perform/1` of the flow and hands the tagged result to its `result/2`; it names
+  no request and no result of a flow. A `{:error, :map_lost}` of any flow closes the connection with `map instance
+  lost`, a `{:error, :map_timeout}` with `map instance did not answer` (then `terminate/1` leaves and saves). A
+  `{:error, {:removal_timeout, outcome}}` of a map change writes the line of the leave the connection saved itself, then
+  closes with `map instance did not answer`; `terminate/1` then has nothing to leave. A kick of this connection's
+  character (`{:cluster, :kicked}` from the session) closes the connection; `terminate/1` saves the player. """
 
   @behaviour Net.Handler
 
