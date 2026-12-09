@@ -27,7 +27,9 @@ defmodule Persistence.GameLog do
     :gm_cen_added,
     :gm_item_destroyed,
     :rename_right_granted,
-    :character_renamed
+    :character_renamed,
+    :soul_stones_bought,
+    :soul_stone_used
   ]
 
   @type type ::
@@ -48,6 +50,8 @@ defmodule Persistence.GameLog do
           | :gm_item_destroyed
           | :rename_right_granted
           | :character_renamed
+          | :soul_stones_bought
+          | :soul_stone_used
 
   @type fields :: %{
           optional(:account_id) => pos_integer(),

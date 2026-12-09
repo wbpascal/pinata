@@ -41,7 +41,7 @@ defmodule Proto.Packets.CharTutorialPopupAck do
 end
 
 defmodule Proto.Packets.CharCenchangeCmd do
-  @moduledoc "0x1033 NC_CHAR_CENCHANGE_CMD, server to client: the new cen of the character."
+  @moduledoc "0x1033 NC_CHAR_CENCHANGE_CMD, server to client: the character's cen after a change (capture-validation §29.5)."
   use Proto.Packet, opcode: 0x1033
   # official: cen
   field :cen, :u64

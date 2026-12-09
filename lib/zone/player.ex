@@ -28,10 +28,10 @@ defmodule Zone.Player do
   HP and SP (placeholder until milestone 4, which brings the real maxima): `max_hp` and `max_sp` are the HP and SP
   stored when the character was loaded (`new/5`), kept across map changes; `0x1802` and the flags 0x10 / 0x11 of
   `0x1035` send them. `character.hp` / `character.sp` are the current values: `&sethp` / `&setsp` change them
-  between 1 and the maximum (`Zone.MapInstance.action/3`), and potions heal up to those maxima
-  (`Zone.MapInstance.heal/4`). Saves store the current values; after a relog the stored HP and SP are the maxima
-  again. `hp_order` is the `hpchangeorder` of the last `0x240E` (Z09 §2.4): 1 after every arrival (the entry burst
-  sends order 1), every later `0x240E` sends the next value (16 bits, wrapping) and stores it.
+  between 1 and the maximum (`Zone.MapInstance.action/3`), and potions and soul stones heal up to those maxima
+  (`Zone.MapInstance.heal/4`, `Zone.SoulStone`). Saves store the current values; after a relog the stored HP and SP
+  are the maxima again. `hp_order` is the `hpchangeorder` of the last `0x240E` (Z09 §2.4): 1 after every arrival
+  (the entry burst sends order 1), every later `0x240E` sends the next value (16 bits, wrapping) and stores it.
 
   `chat` is the state of the chat spam filter and the shout delay (`Zone.Chat`): empty at every entry into a map
   instance, never stored.

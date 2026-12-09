@@ -520,6 +520,83 @@ defmodule Persistence.GameLogTest do
     end
   end
 
+  defp stones(character_id) do
+    repo().one!(
+      from(c in Persistence.Character, where: c.id == ^character_id, select: {c.money, c.hp_stones, c.sp_stones})
+    )
+  end
+
+  describe "soul stones" do
+    test "buy_soul_stones/3 writes soul_stones_bought for HP and SP", %{id: id} do
+      c = Factory.character(id, %{money: 1000, hp_stones: 15, sp_stones: 9})
+      assert :ok = Persistence.buy_soul_stones(owner(id, c), :hp, %{number: 4, price: 320, cen: 1000, stones: 15})
+      assert :ok = Persistence.buy_soul_stones(owner(id, c), :sp, %{number: 2, price: 84, cen: 680, stones: 9})
+      assert stones(c.id) == {596, 19, 11}
+
+      assert take(rows()) == [
+               row(%{
+                 type: "soul_stones_bought",
+                 account_id: id,
+                 character_id: c.id,
+                 count: 4,
+                 cen_delta: -320,
+                 cen_after: 680,
+                 details: %{"kind" => "hp", "stones_after" => 19}
+               }),
+               row(%{
+                 type: "soul_stones_bought",
+                 account_id: id,
+                 character_id: c.id,
+                 count: 2,
+                 cen_delta: -84,
+                 cen_after: 596,
+                 details: %{"kind" => "sp", "stones_after" => 11}
+               })
+             ]
+    end
+
+    test "use_soul_stone/3 writes soul_stone_used", %{id: id} do
+      c = Factory.character(id, %{hp_stones: 15, sp_stones: 9})
+      assert :ok = Persistence.use_soul_stone(owner(id, c), :hp, 15)
+      assert :ok = Persistence.use_soul_stone(owner(id, c), :sp, 9)
+      assert stones(c.id) == {0, 14, 8}
+
+      assert take(rows()) == [
+               row(%{
+                 type: "soul_stone_used",
+                 account_id: id,
+                 character_id: c.id,
+                 count: 1,
+                 details: %{"kind" => "hp", "stones_after" => 14}
+               }),
+               row(%{
+                 type: "soul_stone_used",
+                 account_id: id,
+                 character_id: c.id,
+                 count: 1,
+                 details: %{"kind" => "sp", "stones_after" => 8}
+               })
+             ]
+    end
+
+    test "a wrong expected cen or count and a deleted character are :mismatch and change nothing", %{id: id} do
+      c = Factory.character(id, %{money: 1000, hp_stones: 15, sp_stones: 9})
+      o = owner(id, c)
+      assert {:error, :mismatch} = Persistence.buy_soul_stones(o, :hp, %{number: 1, price: 80, cen: 999, stones: 15})
+      assert {:error, :mismatch} = Persistence.buy_soul_stones(o, :hp, %{number: 1, price: 80, cen: 1000, stones: 14})
+      assert {:error, :mismatch} = Persistence.use_soul_stone(o, :sp, 8)
+      assert {:error, :mismatch} = Persistence.use_soul_stone(%{o | account_id: id + 1}, :sp, 9)
+      assert stones(c.id) == {1000, 15, 9}
+
+      assert :ok = Persistence.delete_character(0, id, c.slot)
+      repo().query!("DELETE FROM game_log")
+      assert {:error, :mismatch} = Persistence.buy_soul_stones(o, :hp, %{number: 1, price: 80, cen: 1000, stones: 15})
+      assert {:error, :mismatch} = Persistence.use_soul_stone(o, :hp, 15)
+      assert stones(c.id) == {1000, 15, 9}
+      assert rows() == []
+    end
+  end
+
   describe "switched off" do
     test "every operation succeeds and writes no row", %{id: id} do
       log_off()
@@ -529,14 +606,19 @@ defmodule Persistence.GameLogTest do
       assert :ok = Persistence.delete_character(0, id, 2)
       Factory.character(id, %{slot: 4, name: "Tut", tutorial_state: 0})
       assert {:ok, []} = Persistence.skip_tutorial(0, id, 4, [%{box: 8, slot: 12, item_id: 1750, lot: 1}])
+      s = Factory.character(id, %{slot: 5, name: "Stones", money: 100, hp_stones: 1})
+      assert :ok = Persistence.buy_soul_stones(owner(id, s), :hp, %{number: 1, price: 80, cen: 100, stones: 1})
+      assert :ok = Persistence.use_soul_stone(owner(id, s), :hp, 2)
+      assert stones(s.id) == {20, 1, 0}
+
       c = Factory.character(id, %{slot: 1, name: "Shop", money: 1000})
       assert {:ok, key} = Persistence.buy_item(purchase(owner(id, c), {1000, 931}, 751, 1, new_cell(0)))
       assert :ok = Persistence.sell_item(sale(owner(id, c), {931, 946}, 751, 1, %{key: key, slot: 0, lot: 1}))
       assert Factory.cen(c.id) == 946
 
-      r = Factory.character(id, %{slot: 5, name: "Ren"})
+      r = Factory.character(id, %{slot: 0, name: "Ren"})
       assert :ok = Persistence.grant_rename_right(owner(r), rename_item(r, 1), false)
-      assert :ok = Persistence.rename_character_by_right(0, id, 5, "Renamed")
+      assert :ok = Persistence.rename_character_by_right(0, id, 0, "Renamed")
       assert %{name: "Renamed", rename_right: false} = repo().get!(Persistence.Character, r.id)
 
       {_key, used} = potion(Factory.character(id, %{slot: 2, name: "Potion"}), 2)
@@ -681,6 +763,26 @@ defmodule Persistence.GameLogTest do
       assert_failed(log, "save_character")
       stored = repo().get!(Persistence.Character, c.id)
       assert {stored.login_map, stored.play_minutes, stored.logout_at} == {"RouN", 0, nil}
+    end
+
+    test "buy_soul_stones/3", %{id: id} do
+      c = Factory.character(id, %{money: 1000, hp_stones: 15})
+      table_off()
+      purchase = %{number: 1, price: 80, cen: 1000, stones: 15}
+
+      log =
+        TestLog.capture(fn -> assert {:error, :database} = Persistence.buy_soul_stones(owner(id, c), :hp, purchase) end)
+
+      assert_failed(log, "buy_soul_stones")
+      assert stones(c.id) == {1000, 15, 0}
+    end
+
+    test "use_soul_stone/3", %{id: id} do
+      c = Factory.character(id, %{sp_stones: 9})
+      table_off()
+      log = TestLog.capture(fn -> assert {:error, :database} = Persistence.use_soul_stone(owner(id, c), :sp, 9) end)
+      assert_failed(log, "use_soul_stone")
+      assert stones(c.id) == {0, 0, 9}
     end
 
     test "buy_item/1", %{id: id} do

@@ -106,8 +106,6 @@ defmodule Persistence do
           login_y: non_neg_integer(),
           hp: non_neg_integer(),
           sp: non_neg_integer(),
-          hp_stones: non_neg_integer(),
-          sp_stones: non_neg_integer(),
           race: non_neg_integer(),
           class: non_neg_integer(),
           gender: 0..1,
@@ -127,10 +125,15 @@ defmodule Persistence do
           expires_at: DateTime.t() | nil,
           attributes: %{optional(String.t()) => term()}
         }
-  @type loaded_items :: %{cen: non_neg_integer(), instances: [item_instance()]}
+  @type loaded_items :: %{
+          cen: non_neg_integer(),
+          hp_stones: non_neg_integer(),
+          sp_stones: non_neg_integer(),
+          instances: [item_instance()]
+        }
 
   @loaded_keys [:id, :slot, :name, :level, :exp, :login_map, :login_x, :login_y, :hp, :sp] ++
-                 [:hp_stones, :sp_stones, :race, :class, :gender, :hair, :hair_color, :face, :admin_level]
+                 [:race, :class, :gender, :hair, :hair_color, :face, :admin_level]
 
   @doc "The characters of an account in a world, ordered by slot, each with its equipment (`Persistence.Equipment`)."
   @spec list_characters(non_neg_integer(), pos_integer()) :: {:ok, [character()]} | {:error, :database}
@@ -189,8 +192,8 @@ defmodule Persistence do
   end
 
   @doc """
-  The item instances of inventory (box 9) and equipment (box 8) of a character, in box and slot order, and its cen,
-  read by the Zone at every map login (ADR 0015). It writes nothing.
+  The item instances of inventory (box 9) and equipment (box 8) of a character, in box and slot order, its cen and
+  its HP and SP soul stone counters, read by the Zone at every map login (ADR 0015). It writes nothing.
   """
   @spec load_items(non_neg_integer(), pos_integer(), pos_integer()) ::
           {:ok, loaded_items()} | {:error, :not_found | :database}
@@ -198,17 +201,20 @@ defmodule Persistence do
     repo = Repo.active()
 
     transact(repo, "load_items", fn ->
-      money =
+      row =
         repo.one(
           from(c in Character.live(),
             where: c.world_id == ^world_id and c.account_id == ^account_id and c.id == ^character_id,
-            select: c.money
+            select: {c.money, c.hp_stones, c.sp_stones}
           )
         )
 
-      case money do
-        nil -> {:error, :not_found}
-        cen -> {:ok, %{cen: cen, instances: instances(repo, character_id)}}
+      case row do
+        nil ->
+          {:error, :not_found}
+
+        {cen, hp_stones, sp_stones} ->
+          {:ok, %{cen: cen, hp_stones: hp_stones, sp_stones: sp_stones, instances: instances(repo, character_id)}}
       end
     end)
   end
@@ -641,6 +647,97 @@ defmodule Persistence do
       {:error, :database} ->
         {:error, :database}
     end
+  end
+
+  @type stone_kind :: :hp | :sp
+
+  @type stone_owner :: %{world_id: non_neg_integer(), account_id: pos_integer(), character_id: pos_integer()}
+
+  @type stone_purchase :: %{
+          number: pos_integer(),
+          price: non_neg_integer(),
+          cen: non_neg_integer(),
+          stones: non_neg_integer()
+        }
+
+  @doc """
+  Buys `number` HP or SP soul stones for the whole `price`, in one transaction: one update of the live character,
+  guarded on the expected stored cen (`cen`) and soul stone count (`stones`), that takes the price and adds the
+  stones, and the game log row `soul_stones_bought`. A guard that matches no row (the stored values differ, or the
+  character is gone) is `{:error, :mismatch}` and writes nothing.
+  """
+  @spec buy_soul_stones(stone_owner(), stone_kind(), stone_purchase()) :: :ok | {:error, :mismatch | :database}
+  def buy_soul_stones(owner, kind, %{number: number, price: price, cen: cen, stones: stones})
+      when kind in [:hp, :sp] and number > 0 and price >= 0 and cen >= price do
+    repo = Repo.active()
+    now = DateTime.from_unix!(Clock.system_time(:second))
+    column = stone_column(kind)
+
+    result =
+      transact(repo, "buy_soul_stones", fn ->
+        query =
+          from(c in stone_query(owner, column, stones), where: c.money == ^cen)
+
+        logged = %{
+          account_id: owner.account_id,
+          character_id: owner.character_id,
+          count: number,
+          cen_delta: -price,
+          cen_after: cen - price,
+          details: %{"kind" => Atom.to_string(kind), "stones_after" => stones + number}
+        }
+
+        query
+        |> repo.update_all(set: [{:money, cen - price}, {column, stones + number}])
+        |> stones_written(repo, :soul_stones_bought, now, logged)
+      end)
+
+    with {:ok, :done} <- result, do: :ok
+  end
+
+  @doc """
+  Spends one HP or SP soul stone, in one transaction: one update of the live character, guarded on the expected
+  stored count `stones`, that sets it to `stones - 1`, and the game log row `soul_stone_used`. A guard that matches
+  no row is `{:error, :mismatch}` and writes nothing.
+  """
+  @spec use_soul_stone(stone_owner(), stone_kind(), pos_integer()) :: :ok | {:error, :mismatch | :database}
+  def use_soul_stone(owner, kind, stones) when kind in [:hp, :sp] and is_integer(stones) and stones > 0 do
+    repo = Repo.active()
+    now = DateTime.from_unix!(Clock.system_time(:second))
+    column = stone_column(kind)
+
+    result =
+      transact(repo, "use_soul_stone", fn ->
+        logged = %{
+          account_id: owner.account_id,
+          character_id: owner.character_id,
+          count: 1,
+          details: %{"kind" => Atom.to_string(kind), "stones_after" => stones - 1}
+        }
+
+        stone_query(owner, column, stones)
+        |> repo.update_all(set: [{column, stones - 1}])
+        |> stones_written(repo, :soul_stone_used, now, logged)
+      end)
+
+    with {:ok, :done} <- result, do: :ok
+  end
+
+  # one guarded row: the game log row, then done; none: the stored values differ or the character is gone
+  defp stones_written({1, _}, repo, type, now, logged),
+    do: with(:ok <- GameLog.write(repo, type, now, logged), do: {:ok, :done})
+
+  defp stones_written({0, _}, _repo, _type, _now, _logged), do: {:error, :mismatch}
+
+  defp stone_column(:hp), do: :hp_stones
+  defp stone_column(:sp), do: :sp_stones
+
+  defp stone_query(owner, column, stones) do
+    from(c in Character.live(),
+      where:
+        c.id == ^owner.character_id and c.world_id == ^owner.world_id and c.account_id == ^owner.account_id and
+          field(c, ^column) == ^stones
+    )
   end
 
   @type cen_change :: %{expected: non_neg_integer(), new: non_neg_integer()}

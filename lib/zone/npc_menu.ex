@@ -22,9 +22,10 @@ defmodule Zone.NpcMenu do
   | `Merchant` `Weapon` with a shop list | the open NPC, `0x3C09` |
   | `Merchant` `Skill` with a shop list | the open NPC, `0x3C0A` |
   | a merchant of these kinds without a shop list | nothing; `debug` line |
+  | `Merchant` `SoulStone` | the soul stone window `0x3C05`, the open NPC (`Zone.SoulStone.click/3`) |
   | `Gate` | the gate menu `0x3C01` (`Zone.Link.click/3`) |
   | `QuestNpc`, `Guard` | nothing |
-  | every other row (`Merchant SoulStone`, issue 199; `StoreManager`, issue 200; `Merchant Guild`, `NPCMenu …`, `ClientMenu`, `IDGate`, `ModeIDGate`, `RandomGate`) | nothing; `debug` line |
+  | every other row (`StoreManager`, issue 200; `Merchant Guild`, `NPCMenu …`, `ClientMenu`, `IDGate`, `ModeIDGate`, `RandomGate`) | nothing; `debug` line |
 
   The open NPC is cleared by `0x200B`, by a map change (`Zone.Link`), and when the player is found farther than
   1,000 units from where it opened: checked on every move or stop packet while an NPC is asked or open (`watch/1`)
@@ -35,14 +36,16 @@ defmodule Zone.NpcMenu do
   both.
 
   P02-B31 fixed: a click while an NPC is open and in range is ignored (the same NPC, another NPC, an unknown handle);
-  nothing is sent and the open NPC stays (capture-validation §20.2). The original switched to the second NPC without
+  nothing is sent and the open NPC stays (capture-validation §20.2); this holds for the soul stone window too. The original switched to the second NPC without
   telling the client, and every buy-back was then refused without a message.
 
   The `debug` lines: `NPC click dropped: NPC <mob name> is open`, `NPC click dropped: role <role> <argument> is not
   built`, `merchant <mob name> on map <map> has no shop list`, `NPC menu answer dropped: no NPC menu is open`,
   `NPC menu answer dropped: too far from where the menu opened`, `open NPC closed: out of range`.
 
-  Absent until their issues: `0x305B` at shop open (198), `0x3C05` (199), storage `0x3C08` (200), the quest dialog
+  A flow that opens an NPC itself (the soul stone window) sets the open NPC with `opened/4`.
+
+  Absent until their issues: `0x305B` at shop open (198), storage `0x3C08` (200), the quest dialog
   `0x4401` (milestone 5), script menus `0x2073`.
   """
 
@@ -54,7 +57,7 @@ defmodule Zone.NpcMenu do
   alias Proto.Packets.ActNpcmenuopenReq
   alias Proto.Packets.BriefinfoRegenmobCmd
 
-  @type role :: {:merchant, Zone.Shop.kind()}
+  @type role :: {:merchant, Zone.Shop.kind()} | :soul_stone
   @type open :: %{handle: 0..0xFFFF, mob_name: binary(), role: role(), at: Zone.Grid.point()}
   @type t :: {:asked, Zone.Npc.t(), at :: Zone.Grid.point()} | {:open, open()}
   @type request ::
@@ -199,6 +202,11 @@ defmodule Zone.NpcMenu do
 
   def open_in_range(_none_or_asked, %Zone.Player{}), do: :error
 
+  @doc "The state with `npc` as the open NPC of `role`, opened with the player at `point`."
+  @spec opened(Zone.Handler.t(), Zone.Npc.t(), role(), Zone.Grid.point()) :: Zone.Handler.t()
+  def opened(%Zone.Handler{} = state, %Zone.Npc{row: row} = npc, role, point),
+    do: %{state | npc: {:open, %{handle: npc.handle, mob_name: row.mob_name, role: role, at: point}}}
+
   # The role of the NPC row; it replaces whatever NPC was asked or open.
   defp role(state, %Zone.Npc{row: row} = npc, point) do
     state = %{state | npc: :none}
@@ -212,8 +220,7 @@ defmodule Zone.NpcMenu do
   defp merchant(state, %Zone.Npc{row: row} = npc, kind, point) do
     case Zone.Shop.goods(row.mob_name) do
       {:ok, goods} ->
-        open = %{handle: npc.handle, mob_name: row.mob_name, role: {:merchant, kind}, at: point}
-        {%{state | npc: {:open, open}}, [{:send, Zone.Shop.window(kind, npc.handle, goods)}]}
+        {opened(state, npc, {:merchant, kind}, point), [{:send, Zone.Shop.window(kind, npc.handle, goods)}]}
 
       :error ->
         {state, [{:log, :debug, "merchant #{row.mob_name} on map #{row.map} has no shop list"}]}
@@ -223,6 +230,9 @@ defmodule Zone.NpcMenu do
   # role and argument are text of a data table, not a closed set: the last clause is a catch-all on purpose
   defp other(state, %Zone.Npc{row: %{role: "Gate"}} = npc, point), do: Zone.Link.click(state, npc, point)
   defp other(state, %Zone.Npc{row: %{role: role}}, _point) when role in ["QuestNpc", "Guard"], do: {state, []}
+
+  defp other(state, %Zone.Npc{row: %{role: "Merchant", role_arg: "SoulStone"}} = npc, point),
+    do: Zone.SoulStone.click(state, npc, point)
 
   defp other(state, %Zone.Npc{row: row}, _point),
     do: {state, [{:log, :debug, "NPC click dropped: role #{row.role} #{row.role_arg} is not built"}]}

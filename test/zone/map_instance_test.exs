@@ -37,8 +37,6 @@ defmodule Zone.MapInstanceTest do
       login_y: 0,
       hp: 1,
       sp: 1,
-      hp_stones: 0,
-      sp_stones: 0,
       race: 0,
       class: 1,
       gender: 0,
@@ -841,6 +839,41 @@ defmodule Zone.MapInstanceTest do
       assert [%{emoticon_id: 0xFF, emoticon_frame: 0xFFFF}] = seen
 
       assert %{emoticon: {0xFF, 0xFFFF}} = at(pid, second)
+    end
+
+    test "a soul stone heals up to the max: the HP / SP change to the user, 0x500B / 0x500C to the players in sight",
+         %{pid: pid, radius: radius} do
+      alias Proto.Packets.BatHpchangeCmd
+      alias Proto.Packets.BatSpchangeCmd
+      alias Proto.Packets.SoulstoneHpSomeoneuseCmd
+      alias Proto.Packets.SoulstoneSpSomeoneuseCmd
+
+      wounded = %{player(conn(:me)) | x: 1400, y: 1003, last_good: {1400, 1003}, max_hp: 633, max_sp: 738}
+      {:ok, %{handle: me}} = Zone.MapInstance.enter(pid, wounded)
+      {:ok, _} = Zone.MapInstance.login_complete(pid, me)
+      _observer = stub_at!(pid, :obs, {1400, 1203})
+      assert radius < 2900
+      _far = stub_at!(pid, :far, {3100, 3100})
+      clock(5000)
+      _ = got(pid, :me) ++ got(pid, :obs) ++ got(pid, :far)
+
+      assert :ok = Zone.MapInstance.action(pid, me, {:soul_stone, :hp, 443})
+      assert got(pid, :me) == [%BatHpchangeCmd{hp: 444, order: 2}]
+      assert got(pid, :obs) == [%SoulstoneHpSomeoneuseCmd{player: me}]
+      assert got(pid, :far) == []
+
+      # clamped at the max; the counter goes on
+      assert :ok = Zone.MapInstance.action(pid, me, {:soul_stone, :hp, 443})
+      assert got(pid, :me) == [%BatHpchangeCmd{hp: 633, order: 3}]
+      assert got(pid, :obs) == [%SoulstoneHpSomeoneuseCmd{player: me}]
+
+      assert :ok = Zone.MapInstance.action(pid, me, {:soul_stone, :sp, 590})
+      assert got(pid, :me) == [%BatSpchangeCmd{sp: 591}]
+      assert got(pid, :obs) == [%SoulstoneSpSomeoneuseCmd{player: me}]
+      assert got(pid, :far) == []
+
+      assert %{hp_order: 3, emoticon: {0xFF, 0xFFFF}} = healed = at(pid, me)
+      assert %{hp: 633, sp: 591} = Zone.Player.saved(healed)
     end
 
     test "actions of an unknown handle and a mode-0 player", %{pid: pid} do

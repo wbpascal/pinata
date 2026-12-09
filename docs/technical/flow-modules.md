@@ -1,20 +1,21 @@
 # Flow modules of the Zone connection
 
 The rule for every request of the client on the Zone connection that is more than one packet in and one packet out:
-map changes, GM commands, NPC menus, inventory moves, item use, rename items and merchant trade are built; other item
-flows of milestone 3 come next.
+map changes, GM commands, NPC menus, soul stones, merchant trade, inventory moves, item use and item renaming are
+built; other item flows of milestone 3 come next.
 
 ## What a flow is
 
 A flow is one request of the client on the Zone connection, from its packet to its answer: the check of the packet,
 the effect on the map instance, the cluster or the database, and the answer packets and log lines. Each flow lives in
-one module of the `Zone` part. Seven are built:
+one module of the `Zone` part. Eight are built:
 
 | Flow | Module | Tag | Diagram |
 |---|---|---|---|
 | map change: gate menu, server menu answer, town portal, `&linkto` | `Zone.Link` | `:map_change` | [`flows/map-change.md`](flows/map-change.md) |
 | GM commands: the frame, `&adminlevel`, `&hide`, `&show`, `&dimension`, `&kickout`, `&sethp`, `&setsp`; the item flows `&makeitem`, `&getmoney`, `&cleariv` | `Zone.GmCommand` | `:gm` | [`flows/gm-commands.md`](flows/gm-commands.md) |
 | NPC menu and the open NPC: click `0x200A`, answer `0x201D`, end of trade `0x200B`, the shop windows | `Zone.NpcMenu` | `:npc` | [`flows/npc-menu.md`](flows/npc-menu.md) |
+| soul stones: window `0x3C05`, purchase `0x5001` / `0x5002`, use `0x5007` / `0x5009`, the queue timer | `Zone.SoulStone` | `:soul_stone` | [`flows/soul-stones.md`](flows/soul-stones.md) |
 | shop: buy `0x3003`, sell `0x3006` | `Zone.ShopTrade` | `:shop` | [`flows/shop.md`](flows/shop.md) |
 | rename item: `0xB410` gives the rename right | `Zone.RenameItem` | `:rename_item` | [`flows/character-rename.md`](flows/character-rename.md) |
 | item use: `0x3015`, the abort `0x3019`, the potions and their cooldown | `Zone.ItemUse` | `:item_use` | [`flows/item-use.md`](flows/item-use.md) |
@@ -64,11 +65,14 @@ The handler names no request and no result of a flow.
   else. A flow does not call `Logger`; `Net.Connection` adds the part and the peer address.
 - A log line that goes with an answer comes before the send, so a reader of the answer finds the line written.
 - A flow changes only the state fields it owns, and its moduledoc names them (`Zone.Link`: `step`, `presence`,
-  `menu`, `npc` (cleared on every map change); `Zone.GmCommand`: none; `Zone.NpcMenu`: `npc`; `Zone.ShopTrade`,
-  `Zone.ItemMove` and `Zone.RenameItem`: `items`; `Zone.ItemUse`: `items`, `cooldowns`).
+  `menu`, `npc` (cleared on every map change); `Zone.GmCommand`: none; `Zone.NpcMenu`: `npc`; `Zone.SoulStone`:
+  `stone_timers`, and `items` after a successful write; it sets `npc` only through `Zone.NpcMenu.opened/4` and
+  `Zone.NpcMenu.result/2`; `Zone.ShopTrade`, `Zone.ItemMove` and `Zone.RenameItem`: `items`; `Zone.ItemUse`:
+  `items`, `cooldowns`).
 - One flow hands over to another only by returning the other's effect (`&linkto`: `Zone.GmCommand.packet/2` returns
   `Zone.Link.linkto/3`; the click on a Gate NPC: `Zone.NpcMenu.result/2` returns the result of `Zone.Link.click/3`,
-  a pure function), never by calling its `perform/1`.
+  a pure function; the click on a soul stone merchant: `Zone.NpcMenu.result/2` returns the result of
+  `Zone.SoulStone.click/3`), never by calling its `perform/1`.
 - No catch-all clause on the flow's own `result()`: it is a closed set of our own values.
 - `packet/2` covers every state the handler's dispatch clause lets through.
 - A refactoring of a flow keeps the packets a connection receives and their order; transcripts, masks, deferrals and
@@ -87,7 +91,9 @@ item flow follows the rule above with these additions:
   transaction.
 - `result/2` changes the item state and sends the packets (`Zone.Items.cell_change/3` for `0x3001`,
   `Zone.Items.equip_change/3` for `0x3002`) only on `:ok`. A count of 0 (the stored state differs from the item
-  state) or a database failure closes the connection with one `error` line.
+  state) or a database failure closes the connection with one `error` line. The one exception is a purchase
+  (Z05 §2.4): a database failure answers `0x3004 {0x206}` with one `error` line and the connection stays open; a
+  mismatch still closes.
 
 GM commands (`&makeitem`, `&getmoney` and `&cleariv`, `Zone.GmCommand`,
 [`flows/gm-commands.md`](flows/gm-commands.md)), inventory moves `0x300B` and `0x300D` (`Zone.ItemMove`,
@@ -107,12 +113,15 @@ purchase database failure answers `0x3004 {0x206}` and keeps the connection open
 `Zone.Items` provides the shared item state, cell lookup, packet builders and item helpers: `fresh/2` for merchant
 attributes, `fresh_gm/2`, `free_slot/1`, `first_empty/1` and `first_empty/3`, `belong/2`, `fetch/3`, `put/2`,
 `put_stored/2`, `delete/3`, `take_one/2`, `with_lot/2` and `put_cen/2`. The inventory has 48 cells.
+The soul stone flow (`Zone.SoulStone`) also writes cen and the two soul stone counters in the item state, without
+changing an item instance.
 
 ## Testing a flow
 
 A flow is tested through its own module, without sockets (`test/zone/link_test.exs`,
 `test/zone/gm_command_flow_test.exs`, `test/zone/npc_menu_test.exs`, `test/zone/shop_trade_test.exs`,
-`test/zone/rename_item_test.exs`, `test/zone/item_use_test.exs`, `test/zone/item_move_test.exs`). The test process is
+`test/zone/soul_stone_test.exs`, `test/zone/rename_item_test.exs`, `test/zone/item_use_test.exs`,
+`test/zone/item_move_test.exs`). The test process is
 the connection: it enters a character into a map instance of world 200 (`Zone.Presence.enter/3`,
 `Zone.Presence.login_complete/1`) and builds the `%Zone.Handler{}` state. Item flows that read only item state need no
 map instance; the rename-item and item-move tests build state from `Zone.Items.load/3` alone.
@@ -124,7 +133,8 @@ lines (level, part, text). Every refusal gets its packets and its line, every ou
 asserted on its own (`result/2` with a hand-built result).
 
 The socket tests (`test/map_change_test.exs`, `test/gm_command_test.exs`, `test/npc_menu_test.exs`,
-`test/shop_test.exs`, `test/rename_right_test.exs`, `test/item_use_test.exs`, `test/item_move_test.exs`) and the
+`test/soul_stone_test.exs`, `test/shop_test.exs`, `test/rename_right_test.exs`, `test/item_use_test.exs`,
+`test/item_move_test.exs`) and the
 replay tests stay for what other connections see and for the bytes on the wire.
 
 ## Adding a flow

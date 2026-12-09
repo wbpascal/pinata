@@ -30,8 +30,6 @@ defmodule Zone.SightTest do
       login_y: y,
       hp: 1,
       sp: 1,
-      hp_stones: 0,
-      sp_stones: 0,
       race: 0,
       class: 1,
       gender: 0,

@@ -29,6 +29,7 @@ defmodule Zone do
       GameData.LinkTable,
       GameData.NpcItemList,
       GameData.ChrCommon,
+      GameData.ClassParam,
       GameData.ItemInfo,
       GameData.ItemInfoServer,
       GameData.BelongTypeInfo,

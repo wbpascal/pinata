@@ -125,8 +125,6 @@ defmodule Zone.ChatTest do
       login_y: 9844,
       hp: 1,
       sp: 1,
-      hp_stones: 0,
-      sp_stones: 0,
       race: 0,
       class: 1,
       gender: 0,

@@ -18,7 +18,8 @@ defmodule GameData.Schema do
   extra fields `:file` and `:table` (the names on disk), which are not in `columns` and may be in `indexes`. The row
   key is `{file, table, k}`, where `k` is the value of the `key` field, or the 1-based row number of that file for
   `key: :row`. Rows are in the order of the sorted folder entries, then as written. In a folder source a `:string`
-  cell `-` is the empty cell and loads as `nil`.
+  cell `-` is the empty cell and loads as `nil`. With `files` a `:csv_folder` source reads only `<path>/<name>.csv`
+  for each name, in list order, each as file `name` and table `""`; a missing one is `<file>: file not found`.
   """
 
   @type column_type :: :integer | :string | {:enum, %{integer() => atom()}}
@@ -26,6 +27,8 @@ defmodule GameData.Schema do
   @type target :: module() | {module(), atom()}
 
   @type t :: %{
+          # only these files of a :csv_folder source (names without .csv), in this order
+          optional(:files) => [String.t()],
           # path relative to the data directory
           source: {:shn | :csv | :csv_folder, String.t()},
           # a field name, or :row = the 1-based data row number (of the file, for a folder source)

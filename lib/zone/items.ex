@@ -23,7 +23,8 @@ end
 defmodule Zone.Items do
   @moduledoc """
   The item state of a Zone connection (ADR 0015): the item instances of the character's inventory (box 9) and
-  equipment (box 8) and its cen. The connection reads them from the database at every map login (`load/3`,
+  equipment (box 8), its cen and its two soul stone counters (`hp_stones`, `sp_stones`). The counters are written
+  only by `Persistence.buy_soul_stones/3` and `Persistence.use_soul_stone/3` (`Zone.SoulStone`). The connection reads them from the database at every map login (`load/3`,
   `Persistence.load_items/3`) and holds them in its handler state (`Zone.Handler.t().items`); neither the periodic
   save nor the hand-over of a map change carries them. The map instance holds only the equipment look
   (`equipment/1`, in `Zone.Player`).
@@ -68,13 +69,19 @@ defmodule Zone.Items do
   # the classes with options: a fresh instance is identified, without options (option flag 1, as captured)
   @identified [:weapon, :armor, :shield, :boot, :amulet, :bracelet]
 
-  @enforce_keys [:owner, :cen, :cells]
+  @enforce_keys [:owner, :cen, :hp_stones, :sp_stones, :cells]
   defstruct @enforce_keys
 
   @type owner :: %{world_id: non_neg_integer(), account_id: pos_integer(), character_id: pos_integer()}
   @type cell :: {box :: 8 | 9, slot :: integer()}
   @type occupant :: Instance.t() | :unknown | :invalid
-  @type t :: %__MODULE__{owner: owner(), cen: non_neg_integer(), cells: %{optional(cell()) => occupant()}}
+  @type t :: %__MODULE__{
+          owner: owner(),
+          cen: non_neg_integer(),
+          hp_stones: non_neg_integer(),
+          sp_stones: non_neg_integer(),
+          cells: %{optional(cell()) => occupant()}
+        }
 
   # 0x1047: a packet is closed once its records reach this many bytes (the record that crosses the mark is still in
   # it) or it holds 255 records (the count is one byte), as the original (Z12 §6.7).
@@ -98,7 +105,7 @@ defmodule Zone.Items do
           attributes: %{optional(String.t()) => term()}
         }
 
-  @doc "Reads the item instances and the cen of a character (`Persistence.load_items/3`) into an item state."
+  @doc "Reads the item instances, the cen and soul stone counters of a character (`Persistence.load_items/3`) into an item state."
   @spec load(non_neg_integer(), pos_integer(), pos_integer()) :: {:ok, t()} | {:error, :not_found | :database}
   def load(world_id, account_id, character_id) do
     with {:ok, loaded} <- Persistence.load_items(world_id, account_id, character_id) do
@@ -106,10 +113,19 @@ defmodule Zone.Items do
     end
   end
 
-  @doc "The item state of the loaded instances and cen: one cell per instance, its occupant checked against the game data."
+  @doc """
+  The item state of the loaded instances, cen and soul stone counters: one cell per instance, its occupant checked
+  against the game data.
+  """
   @spec new(owner(), Persistence.loaded_items()) :: t()
-  def new(owner, %{cen: cen, instances: rows}) do
-    %__MODULE__{owner: owner, cen: cen, cells: Map.new(rows, &{{&1.box, &1.slot}, occupant(&1)})}
+  def new(owner, %{cen: cen, hp_stones: hp_stones, sp_stones: sp_stones, instances: rows}) do
+    %__MODULE__{
+      owner: owner,
+      cen: cen,
+      hp_stones: hp_stones,
+      sp_stones: sp_stones,
+      cells: Map.new(rows, &{{&1.box, &1.slot}, occupant(&1)})
+    }
   end
 
   defp occupant(row) do

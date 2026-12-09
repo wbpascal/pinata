@@ -36,6 +36,7 @@ Files that are not listed here are not read yet, and changing them has no effect
 | `tables/World/NPC/LinkTable.csv` | destinations of gates | | [reference](../technical/tables.md#linktable) |
 | `tables/NPCItemList` | the shop list of each merchant: one file or folder per merchant, named after its `MobName` | put an item in a shop | [reference](../technical/tables.md#npcitemlist) |
 | `tables/World/ChrCommon/Common.csv` | move speeds, shout level and delay | | [reference](../technical/tables.md#chrcommon) |
+| `tables/World` (the 27 files `Param<Class>Server.csv`) | per class and level: heal, stock limit and price of the HP and SP soul stones | change a soul stone price | [reference](../technical/tables.md#classparam) |
 | `shn/MobInfo.shn` | how an NPC is shown | | [reference](../technical/tables.md#mobinfo) |
 | `shn/TownPortal.shn` | destinations of the town portal | | [reference](../technical/tables.md#townportal) |
 | `shn/SpamerPenalty.shn` | penalties of the chat spam filter | | [reference](../technical/tables.md#spamerpenalty) |
@@ -43,7 +44,8 @@ Files that are not listed here are not read yet, and changing them has no effect
 
 A node with the WorldManager part reads the character creation tables, `tables/TutorialCharacterData/DEFAULT_ITEM.csv`
 and the four item tables; a node with the Zone part reads the map tables, `MapInfo.shn`, the four item tables, the
-`ItemMoney.shn`, the shop lists in `tables/NPCItemList`, `shn/ItemUseEffect.shn` and `shn/ActiveSkill.shn`.
+`ItemMoney.shn`, the shop lists in `tables/NPCItemList`, `shn/ItemUseEffect.shn`, `shn/ActiveSkill.shn` and the 27
+class level tables `tables/World/Param<Class>Server.csv`.
 
 ## Where the client must match
 
@@ -109,6 +111,16 @@ a buyer needs, and `MaxLot` caps the lot of one purchase.
 2. Start every node again.
 
 A character that skips the tutorial gets these items afterwards; characters that already skipped it keep what they have.
+
+### Change a soul stone price, heal or limit
+
+1. Edit the row of the level in `tables/World/Param<Class>Server.csv` of the character class (for example
+   `ParamClericServer.csv`): `PriceHPStone` (price of one HP soul stone in cen), `SoulHP` (HP one stone heals),
+   `MAXSoulHP` (how many HP stones a character may hold), and `PriceSPStone`, `SoulSP`, `MAXSoulSP` for the SP
+   stones.
+2. Start every node with the same data directory again.
+
+The client reads these values from the soul stone window and from map entry, so no client file changes.
 
 ### Change what a potion heals
 

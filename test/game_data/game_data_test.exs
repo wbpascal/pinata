@@ -100,7 +100,7 @@ defmodule GameDataTest do
 
   test "the tables of the Zone part load without warnings" do
     assert {:ok, tables, []} = GameData.Loader.parse(@dir, Zone.game_data(), true)
-    assert map_size(tables) == 18
+    assert map_size(tables) == 19
     assert {:ok, %{sight: 1600}} = GameData.fetch(GameData.MapInfo, "RouN")
 
     counts = %{
@@ -109,6 +109,7 @@ defmodule GameDataTest do
       GameData.LinkTable => 236,
       GameData.NpcItemList => 1985,
       GameData.ChrCommon => 15,
+      GameData.ClassParam => 4050,
       GameData.MobInfo => 2842,
       GameData.TownPortal => 8,
       GameData.SpamerPenalty => 10,
@@ -193,6 +194,48 @@ defmodule GameDataTest do
     assert {:ok, %{fig: 0, sav: 0}} = GameData.fetch(GameData.UseClassTypeInfo, 0)
 
     assert GameData.lookup(GameData.ItemInfo, :inx_name, "Q_Pickaxe") |> Enum.map(& &1.id) == [3178, 3228]
+  end
+
+  test "class level table: soul stone columns" do
+    assert {:ok,
+            %GameData.ClassParam{
+              soul_hp: 443,
+              max_soul_hp: 100,
+              price_hp_stone: 55,
+              soul_sp: 590,
+              max_soul_sp: 114,
+              price_sp_stone: 37
+            }} = GameData.ClassParam.fetch(6, 33)
+
+    assert {:ok,
+            %GameData.ClassParam{
+              file: "ParamFighterServer",
+              soul_hp: 784,
+              max_soul_hp: 170,
+              price_hp_stone: 80,
+              soul_sp: 439,
+              max_soul_sp: 84,
+              price_sp_stone: 42
+            }} = GameData.ClassParam.fetch(1, 40)
+
+    assert {:ok,
+            %GameData.ClassParam{
+              soul_hp: 36,
+              max_soul_hp: 15,
+              price_hp_stone: 3,
+              soul_sp: 8,
+              max_soul_sp: 7,
+              price_sp_stone: 1
+            }} = GameData.ClassParam.fetch(1, 1)
+
+    assert GameData.ClassParam.fetch(0, 1) == :error
+    assert GameData.ClassParam.fetch(28, 1) == :error
+    assert GameData.ClassParam.fetch(1, 151) == :error
+  end
+
+  test "map flags for items and soul stones" do
+    assert [%{can_item: 0, can_stone: 1}] = GameData.lookup(GameData.FieldList, :map_id_client, "EldPri")
+    assert [%{can_item: 1, can_stone: 1}] = GameData.lookup(GameData.FieldList, :map_id_client, "RouN")
   end
 
   test "plain field maps" do

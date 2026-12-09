@@ -49,7 +49,7 @@ The failed entry of the new connection of a map change does the same.
 
 | Step | Packets | Kind | Milestone |
 |---|---|---|---|
-| `base` | `0x1038`: the stored character, the cen of the item state, map, position, direction 90, `admin_level`; fame, stat distribution, power and guard stones, LP, PK values, prison minutes and flags are 0 | real | 2 |
+| `base` | `0x1038`: the stored character, the cen and the HP and SP soul stone counters of the item state, map, position, direction 90, `admin_level`; fame, stat distribution, power and guard stones, LP, PK values, prison minutes and flags are 0 | real | 2 |
 | `shape` | `0x1039` | real | 2 |
 | `quest_doing` | `0x103A {id, need_clear 1, 0}` | empty | 5 |
 | `quest_done` | `0x103B {id, 0, 12, 0, 0}` | empty | 5 |
@@ -65,7 +65,7 @@ The failed entry of the new connection of a map change does the same.
 | `party` | `0x1048 {0xFFFF, 0xFFFF}` | empty | 6 |
 | `coins` | `0x10DE {0, 1 000 000}` (a character that never used coins) | empty | 11 |
 | `quest_reset_time` | `0x441E` four zeros | empty | 5 |
-| `map_login_ack` | `0x1802 {handle, parameter block, x, y}`; the parameter block (`Placeholders.parameters/1`) has `Zone.Player.max_hp` / `max_sp` (HP and SP stored when the character entered its first map, kept across map changes) as maxima and 0 elsewhere | real, parameter block empty | 2, parameters 4 |
+| `map_login_ack` | `0x1802 {handle, parameter block, x, y}`; the parameter block (`Placeholders.parameters/1`) has `Zone.Player.max_hp` / `max_sp` (HP and SP stored when the character entered its first map, kept across map changes), the soul stone maxima `MAXSoulHP` / `MAXSoulSP` of the class level table (`GameData.ClassParam`, 0 without a row; [`soul-stones.md`](soul-stones.md)) and 0 elsewhere | real, parameter block partly empty | 2, soul stone maxima 3, parameters 4 |
 
 ## Second burst: `Zone.MapEntry.login_complete/2`
 

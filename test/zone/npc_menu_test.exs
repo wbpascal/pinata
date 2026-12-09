@@ -11,6 +11,7 @@ defmodule Zone.NpcMenuTest do
   alias Proto.Packets.ActStopReq
   alias Proto.Packets.MapLinksameCmd
   alias Proto.Packets.MenuServermenuReq
+  alias Proto.Packets.MenuShopopensoulstoneCmd
   alias Proto.Packets.MenuShopopentableItemCmd
   alias Proto.Packets.MenuShopopentableSkillCmd
   alias Proto.Packets.MenuShopopentableWeaponCmd
@@ -244,7 +245,6 @@ defmodule Zone.NpcMenuTest do
 
     for {mob_name, {x, y}, line} <- [
           {"RouStoreRaina", @raina, "role StoreManager - is not built"},
-          {"RouSoulMctJulia", @julia, "role Merchant SoulStone is not built"},
           {"Gate_Town", @town, nil}
         ] do
       move(map, p.handle, x, y)
@@ -252,6 +252,26 @@ defmodule Zone.NpcMenuTest do
       {%{sent: [], state: %{npc: :none}}, log} = answer(asked, 1)
       if line, do: assert(log =~ "[debug] Zone: NPC click dropped: " <> line), else: refute(log =~ "NPC click dropped")
     end
+  end
+
+  test "Julia opens the soul stone window of the character's row and becomes the open NPC", %{map: map} = t do
+    {p, state} = in_world!(t, @julia)
+    at = position(map, p.handle)
+    julia = npc(map, "RouSoulMctJulia")
+    {:ok, row} = GameData.ClassParam.fetch(1, 1)
+
+    {%{sent: [%ActNpcmenuopenReq{}], state: asked}, _log} = click(state, julia)
+    {%{sent: [window], state: opened}, _log} = answer(asked, 1)
+    assert window == Zone.SoulStone.window(row)
+
+    assert %MenuShopopensoulstoneCmd{hp_recover: 36, hp_max: 15, hp_price: 3, sp_recover: 8, sp_max: 7, sp_price: 1} =
+             window
+
+    assert {:open, %{role: :soul_stone, mob_name: "RouSoulMctJulia", at: ^at}} = opened.npc
+
+    # P02-B31 holds for the soul stone window: a click on another NPC while Julia is open is ignored
+    {%{sent: [], state: ^opened}, log} = click(opened, npc(map, "RouSmithJames"))
+    assert log =~ "[debug] Zone: NPC click dropped: NPC RouSoulMctJulia is open, peer flow-test"
   end
 
   test "the Anvil (NPCMenu 0, NPCMenu RandomOption) answers nothing", %{map: map} = t do
