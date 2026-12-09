@@ -53,6 +53,8 @@ defmodule Zone.GroundItemTest do
     items =
       Zone.Items.new(%{world_id: 0, account_id: 1, character_id: 1}, %{
         cen: 0,
+        hp_stones: 0,
+        sp_stones: 0,
         instances: [
           %{key: 7, box: 9, slot: 4, item_id: 0, lot: 1, upgrade: 0, expires_at: nil, attributes: %{}}
         ]

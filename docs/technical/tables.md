@@ -339,7 +339,7 @@ Source: `tables/TutorialCharacterData/DEFAULT_ITEM.csv` (CSV file). Module: `Gam
 
 ## FieldList
 
-Schema of table `FieldList` of `World/Field.txt` (server data table): one row per map or sub-map range. The map name repeats (`Rou`), so the key is the row. `sub_from` / `sub_to` are `"-"` for a map without sub-map range. `chat` / `shout`: 1 = allowed on the map (Z02 §3). `machine` is the original's zone (machine) number of the map, the column named by `ServerInfo/_ServerGroup.txt` (shipped `Fiesta`): a map change between two maps of one machine number is a `0x1809` (Z01 §7.1). `can_item`: 1 = item use and drops are allowed on the map (`Zone.ItemUse`, `Zone.Drop`); `can_stone`: 1 = soul stones are allowed (Z04 §3.1, §13.2).
+Schema of table `FieldList` of `World/Field.txt` (server data table): one row per map or sub-map range. The map name repeats (`Rou`), so the key is the row. `sub_from` / `sub_to` are `"-"` for a map without sub-map range. `chat` / `shout`: 1 = allowed on the map (Z02 §3). `machine` is the original's zone (machine) number of the map, the column named by `ServerInfo/_ServerGroup.txt` (shipped `Fiesta`): a map change between two maps of one machine number is a `0x1809` (Z01 §7.1). `can_item` is 1 when item use and drops are allowed on the map; `can_stone` is 1 when soul stones are allowed (Z04 §3.1, §13.2).
 
 Source: `tables/World/Field/FieldList.csv` (CSV file). Module: `GameData.FieldList`. Key: the row number. Indexes: `map_id_client`.
 
