@@ -97,15 +97,6 @@ defmodule Persistence.GameLogTest do
 
   defp log_off, do: Application.put_env(:pinata, :game_log_enabled, false)
 
-  defp owner(id, c), do: %{world_id: 0, account_id: id, character_id: c.id}
-
-  defp seed(c, slot, item_id, lot) do
-    :stored =
-      Factory.item_instance(%{owner: {:character, c.id}, box: 9, slot: slot, item_id: item_id, lot: lot, attr: nil})
-
-    repo().one!(from(i in ItemInstance, where: i.character_id == ^c.id and i.slot == ^slot, select: i.id))
-  end
-
   defp purchase(owner, {expected, new}, item_id, lot, target),
     do: %{
       owner: owner,
