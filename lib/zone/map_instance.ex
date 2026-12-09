@@ -34,8 +34,9 @@ defmodule Zone.MapInstance do
   its connection like all others, so their order holds.
 
   Delivery: each operation that answers its caller with packets names its mode in its spec. Reply mode
-  (`t:in_reply/0`: `login_complete/2`, `inform/3`, `chat/4`, `drop/4`): the caller's packets come in the reply, and the
-  connection sends them when it handles the reply, ahead of packets pushed earlier that still wait in its mailbox.
+  (`t:in_reply/0`: `login_complete/2`, `inform/3`, `chat/4`, `drop/4`, `heal/4`): the caller's packets come in the
+  reply, and the connection sends them when it handles the reply, ahead of packets pushed earlier that still wait in
+  its mailbox.
   Mailbox mode (`t:in_mailbox/0`: `move/5`, `stop/3`, `action/3`): the caller's packets are pushed to its connection
   before the reply, behind every packet pushed earlier, so their order with the packets of ticks holds. Both modes
   stay: merging them would change which packets can overtake which. Every other operation sends its caller no answer
@@ -68,6 +69,13 @@ defmodule Zone.MapInstance do
   `0x1805` to the players in sight under the old number, to the GM the `0x1C0E` of what it no longer sees and the
   appears of what it sees only now, the GM's appear to the players that see it under the new number). After `:show`
   nothing announces the GM. `relocate/3` and every entry reset both.
+  Soul stones (`docs/technical/flows/soul-stones.md`): `action/3` with `{:soul_stone, kind, heal}` heals the player
+  up to its maxima (`Zone.Player`: `max_hp`, `max_sp`) and stores the new HP or SP and, for HP, the next change
+  counter `hp_order`; the players in sight get `0x500B` / `0x500C` with the user's handle, the user only `0x240E` /
+  `0x240F`, in mailbox mode. The emote state is not touched. The connection has spent the stone before the action
+  (`Zone.SoulStone`). `{:set_hp, n}` and `{:set_sp, n}` (`&sethp`,
+  `&setsp`) set the current HP / SP of the GM between 1 and its maximum (`Zone.Player.max_hp` / `max_sp`) and send
+  `0x240E` / `0x240F` to the GM only.
   `free_spot/1` draws a free point of the map for `&linkto` without argument.
 
   Ground items (`Zone.GroundItem`, flow: `docs/technical/flows/ground-items.md`): `drop/4` puts an item instance of a
@@ -79,8 +87,11 @@ defmodule Zone.MapInstance do
   walks the ground items in ascending handle order: when the pick-up right ends (`right_until`) the right becomes
   `:all` and `0x1C0A` goes out again to every viewer; at `vanish_at` `0x1805` goes to every viewer and the item is
   removed. An overdue item is handled on the first tick after a player enters (the map ticks only with players).
-  Ground items stay when their dropper leaves, die with the map instance and are not handed over; nothing about them
-  is written anywhere.
+  Ground items stay when their dropper leaves and die with the map instance; the dropped inventory item is
+  game-logged, but the ground-item state itself is not persisted.
+  Items (flow: `docs/technical/flows/item-use.md`): `heal/4` raises the HP and SP of a player after an item use, up
+  to `max_hp` / `max_sp` of `Zone.Player`, and returns its `0x240E` / `0x240F`. The map instance holds no item
+  instance; the connection does (`Zone.Items`).
   """
 
   use GenServer
@@ -97,8 +108,12 @@ defmodule Zone.MapInstance do
   alias Proto.Packets.ActSomeonestopCmd
   alias Proto.Packets.BatAbstateinformNoeffectCmd
   alias Proto.Packets.BatAbstateresetCmd
+  alias Proto.Packets.BatHpchangeCmd
+  alias Proto.Packets.BatSpchangeCmd
   alias Proto.Packets.MapLogoutCmd
   alias Proto.Packets.MiscChatBlockSpamerBlocktimeCmd
+  alias Proto.Packets.SoulstoneHpSomeoneuseCmd
+  alias Proto.Packets.SoulstoneSpSomeoneuseCmd
   alias Zone.GroundItem
   alias Zone.Mover
 
@@ -132,6 +147,9 @@ defmodule Zone.MapInstance do
           | :hide
           | :show
           | {:dimension, integer()}
+          | {:soul_stone, :hp | :sp, heal :: non_neg_integer()}
+          | {:set_hp, integer()}
+          | {:set_sp, integer()}
 
   @typedoc """
   Reply mode: the list is every packet for the caller's own connection. The connection sends it when it handles the
@@ -240,8 +258,13 @@ defmodule Zone.MapInstance do
   GM that is not hidden nothing; `{:dimension, n}` sets the new number (also when it is the same) and sends the
   exchange of `Zone.Sight.dimension/3`: `0x1805` to the players in sight under the old number, to the GM the
   `0x1C0E` of the objects it no longer sees and the appears of those it sees only now, the GM's appear to the
-  players that see it under the new number. The mover is stepped to the millisecond first and keeps running. A
-  player in mode 0 is ignored.
+  players that see it under the new number. `{:soul_stone, kind, heal}` (a soul stone the connection has already
+  spent) heals HP or SP by `heal` up to `max_hp` / `max_sp` of the player and sends `0x500B` / `0x500C {handle}` to
+  the players in sight and `0x240E {hp, order}` (the next `hp_order`) / `0x240F {sp}` to the player. The mover is
+  stepped to the millisecond first and keeps running. `{:set_hp, n}` sets `character.hp` to `max(1, min(n, max_hp))`, counts
+  `hp_order` up by one (16 bits) and sends `0x240E {hp, order}` to the GM only; `{:set_sp, n}` sets `character.sp`
+  to `max(1, min(n, max_sp))` and sends `0x240F {sp}` to the GM only. The mover is stepped to the millisecond first
+  and keeps running. A player in mode 0 is ignored.
   """
   @spec action(pid(), 8000..9499, action()) :: in_mailbox() | {:error, :not_entered}
   def action(pid, handle, {:emote, id} = action) when id in 0..255, do: call(pid, {:action, handle, action})
@@ -256,6 +279,13 @@ defmodule Zone.MapInstance do
   def action(pid, handle, action) when action in [:hide, :show], do: call(pid, {:action, handle, action})
 
   def action(pid, handle, {:dimension, n} = action) when is_integer(n),
+    do: call(pid, {:action, handle, action})
+
+  def action(pid, handle, {:soul_stone, kind, heal} = action)
+      when kind in [:hp, :sp] and is_integer(heal) and heal >= 0,
+      do: call(pid, {:action, handle, action})
+
+  def action(pid, handle, {kind, n} = action) when kind in [:set_hp, :set_sp] and is_integer(n),
     do: call(pid, {:action, handle, action})
 
   @doc """
@@ -318,6 +348,17 @@ defmodule Zone.MapInstance do
   def drop(pid, handle, %Zone.Items.Instance{} = instance, %{looting: looting, vanish: vanish} = times)
       when is_integer(looting) and looting >= 0 and is_integer(vanish) and vanish >= 0,
       do: call(pid, {:drop, handle, instance, times})
+
+  @doc """
+  Heals the player of the handle (any mode) by `hp` and `sp` (an item use, `Zone.ItemUse`): each value rises by the
+  gain up to `max_hp` / `max_sp` of `Zone.Player`; a value already at or above its maximum stays. Reply mode: the
+  packets for the caller are `0x240E` (the new HP, `hp_order` one higher, wrapping at 16 bits) when the HP changed,
+  then `0x240F` (the new SP) when the SP changed. Nothing goes to other players. `{:error, :not_entered}` for an
+  unknown handle.
+  """
+  @spec heal(pid(), 8000..9499, non_neg_integer(), non_neg_integer()) :: {:ok, in_reply()} | {:error, :not_entered}
+  def heal(pid, handle, hp, sp) when is_integer(hp) and hp >= 0 and is_integer(sp) and sp >= 0,
+    do: call(pid, {:heal, handle, hp, sp})
 
   # 5 s as GenServer.call/2; tests shorten it (as :auto_save_ms of Zone.Handler)
   defp call(pid, request), do: GenServer.call(pid, request, Application.get_env(:pinata, :map_call_ms, 5_000))
@@ -506,6 +547,25 @@ defmodule Zone.MapInstance do
       %{^handle => %Zone.Player{} = player} ->
         player = %{player | dimension: dimension, sub_layer: sub_layer}
         {:reply, :ok, put_in(state.players[handle], player)}
+
+      %{} ->
+        {:reply, {:error, :not_entered}, state}
+    end
+  end
+
+  def handle_call({:heal, handle, hp, sp}, _from, state) do
+    case state.players do
+      %{^handle => %Zone.Player{character: c} = player} ->
+        new_hp = raise_to(c.hp, hp, player.max_hp)
+        new_sp = raise_to(c.sp, sp, player.max_sp)
+        order = if new_hp != c.hp, do: rem(player.hp_order + 1, 0x10000), else: player.hp_order
+        player = %{player | character: %{c | hp: new_hp, sp: new_sp}, hp_order: order}
+
+        packets =
+          if(new_hp != c.hp, do: [%BatHpchangeCmd{hp: new_hp, order: order}], else: []) ++
+            if new_sp != c.sp, do: [%BatSpchangeCmd{sp: new_sp}], else: []
+
+        {:reply, {:ok, packets}, put_in(state.players[handle], player)}
 
       %{} ->
         {:reply, {:error, :not_entered}, state}
@@ -722,6 +782,43 @@ defmodule Zone.MapInstance do
 
   defp act(state, player, {:dimension, n}) do
     {put_player(state, %{player | dimension: n}), Zone.Sight.dimension(view(state), player, n)}
+  end
+
+  # sp_HPStoneUse FUN_00589180, sp_SPStoneUse FUN_00588a40 (Z30 §3); the original sends 0x240E / 0x240F one tick later
+  defp act(state, %Zone.Player{character: c} = player, {:soul_stone, :hp, heal}) do
+    hp = max(c.hp, min(c.hp + heal, player.max_hp))
+    order = Bitwise.band(player.hp_order + 1, 0xFFFF)
+    player = %{player | character: %{c | hp: hp}, hp_order: order}
+    state = put_player(state, player)
+
+    {state,
+     to_sight(state, player, [%SoulstoneHpSomeoneuseCmd{player: player.handle}]) ++
+       [{player, [%BatHpchangeCmd{hp: hp, order: order}]}]}
+  end
+
+  defp act(state, %Zone.Player{character: c} = player, {:soul_stone, :sp, heal}) do
+    sp = max(c.sp, min(c.sp + heal, player.max_sp))
+    player = %{player | character: %{c | sp: sp}}
+    state = put_player(state, player)
+
+    {state,
+     to_sight(state, player, [%SoulstoneSpSomeoneuseCmd{player: player.handle}]) ++
+       [{player, [%BatSpchangeCmd{sp: sp}]}]}
+  end
+
+  # ac_Sethp FUN_0041c9d0 / ac_Setsp FUN_0041cad0 (Z11 §4.4): clamped to 1 .. max (never 0: no death before
+  # milestone 4). Z11 infers no packet; the capture shows 0x240E / 0x240F to the GM (capture-validation §20.3).
+  defp act(state, player, {:set_hp, n}) do
+    hp = max(1, min(n, player.max_hp))
+    order = Bitwise.band(player.hp_order + 1, 0xFFFF)
+    player = %{player | character: %{player.character | hp: hp}, hp_order: order}
+    {put_player(state, player), [{player, [%BatHpchangeCmd{hp: hp, order: order}]}]}
+  end
+
+  defp act(state, player, {:set_sp, n}) do
+    sp = max(1, min(n, player.max_sp))
+    player = %{player | character: %{player.character | sp: sp}}
+    {put_player(state, player), [{player, [%BatSpchangeCmd{sp: sp}]}]}
   end
 
   defp with_self(state, player, packet) do
@@ -987,4 +1084,8 @@ defmodule Zone.MapInstance do
   end
 
   defp start_ticking(state), do: state
+
+  # a heal: a value at or above its maximum stays, else it rises by the gain up to the maximum
+  defp raise_to(current, _gain, max) when current >= max, do: current
+  defp raise_to(current, gain, max), do: min(current + gain, max)
 end

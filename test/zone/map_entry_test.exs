@@ -13,8 +13,6 @@ defmodule Zone.MapEntryTest do
       login_y: 9844,
       hp: 3043,
       sp: 2851,
-      hp_stones: 386,
-      sp_stones: 364,
       race: 2,
       class: 11,
       gender: 1,
@@ -27,6 +25,8 @@ defmodule Zone.MapEntryTest do
     struct!(
       %Zone.Player{
         character: character,
+        max_hp: character.hp,
+        max_sp: character.sp,
         world_no: 0,
         map: "RouN",
         x: 6477,
@@ -44,7 +44,16 @@ defmodule Zone.MapEntryTest do
   end
 
   defp items(fields \\ %{}) do
-    struct!(%Zone.Items{owner: %{world_id: 0, account_id: 1, character_id: 2}, cen: 99_999_634_524, cells: %{}}, fields)
+    struct!(
+      %Zone.Items{
+        owner: %{world_id: 0, account_id: 1, character_id: 2},
+        cen: 99_999_634_524,
+        hp_stones: 386,
+        sp_stones: 364,
+        cells: %{}
+      },
+      fields
+    )
   end
 
   defp instance(box, slot, item_id) do
@@ -91,6 +100,16 @@ defmodule Zone.MapEntryTest do
     assert %Proto.Packets.MapLoginAck{handle: 8000, x: 6477, y: 9844} = ack
     assert %{max_hp: 3043, max_sp: 2851, prev_exp: 0, max_lp: 0} = ack.param
     assert byte_size(Proto.encode(ack)) == 2 + 242
+  end
+
+  test "login/2: the soul stone counters of 0x1038 come from the items, the maxima of 0x1802 from the level row" do
+    cleric = player(%{character: %{player().character | class: 6, level: 33}})
+    packets = Zone.MapEntry.login(cleric, items(%{hp_stones: 15, sp_stones: 51}))
+    assert %Proto.Packets.CharClientBaseCmd{hp_stones: 15, sp_stones: 51} = hd(packets)
+    assert %{max_hp_stone: 100, max_sp_stone: 114, max_hp: 3043, max_sp: 2851} = List.last(packets).param
+
+    no_row = player(%{character: %{player().character | class: 0}})
+    assert %{max_hp_stone: 0, max_sp_stone: 0} = List.last(Zone.MapEntry.login(no_row, items())).param
   end
 
   test "login/2: the item boxes in the order 9, 8, 15" do

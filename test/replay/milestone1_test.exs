@@ -84,14 +84,6 @@ defmodule Replay.Milestone1Test do
 
   # Stops before the rename 0x140F (index 27, milestone 2): the list, the refused create and five heartbeats.
   test "26_11_16_37b_char-select-rename-refusals" do
-    reason =
-      "rename right of Test2 (a tCharacterChangeID row made by the capture's prep): character rename is " <>
-        "milestone 2, the rebuild sends the values of a character without one; the mask covers every character of the list"
-
-    masks =
-      for field <- [:need_change_id, :change_id_init, :change_id_row_no],
-          do: {Proto.Packets.UserLoginworldAck, [:avatars, field], reason}
-
-    replay("26_11_16_37b_char-select-rename-refusals", :char_select_rename_refusals, 26, masks: masks)
+    replay("26_11_16_37b_char-select-rename-refusals", :char_select_rename_refusals, 26)
   end
 end

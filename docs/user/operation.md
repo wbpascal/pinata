@@ -117,7 +117,7 @@ Lines an administrator acts on:
 | `Zone: connection closed: session ended, peer <peer>` | info | the WorldManager connection of the player ended, so the Zone connection was closed (the character is saved) |
 | `Zone: left the world: character <id>, map <map>, peer <peer>` | info | a character left the world and was saved |
 | `Zone: auto-save failed: character <id>, <reason>, peer <peer>` | error | the 10-minute save failed (`character not found`, `database failure`, `not on the map`); the character stays in the world. For a database failure look for the `Persistence` line before it |
-| `Zone: save at leave failed: character <id>, <reason>, peer <peer>` | error | the save when the character left failed (`character not found`, `database failure`, `map instance lost`: the map process crashed at that moment, see the `crashed` line; `map instance did not answer`: the map process is alive but did not answer in 5 s, there is no `crashed` line); what happened since the last save is lost. For a database failure look for the `Persistence` line before it |
+| `Zone: save at leave failed: character <id>, <reason>, peer <peer>` | error | the save when the character left failed (`character not found`, `database failure`, `map instance lost`: the map process crashed at that moment, see the `crashed` line; `map instance did not answer`: the map process is alive but did not answer in 5 s, there is no `crashed` line); what happened since the last save is lost. For `map instance lost` and `map instance did not answer` the game log gets a `world_lost` row. For a database failure look for the `Persistence` line before it |
 | `Zone: map change: character <id>, map <from> to <to>, peer <peer>` | info | a character went through a gate or the town portal to another map; it was saved and the client reconnects to the Zone node of the target map, or (both maps on this Zone node with the same machine number, `FieldList` column `Fiesta`) loads the new map on the same connection |
 | `Zone: gate <npc> on map <map>: destination <target> is not running, peer <peer>` | info | a player answered "Yes" at a gate whose target map runs on no Zone node; nothing happens for the player (`EventF` in the 2016 data has no `FieldList` row and never runs) |
 | `Zone: town portal refused: map <map> is not running, peer <peer>` | info | the town portal's target map runs on no Zone node; the client is told it cannot be used now |
@@ -129,11 +129,23 @@ Lines an administrator acts on:
 | `Zone: map change failed: not on the map, peer <peer>` | warning | the character was no longer on its map instance when the map change ran; report it |
 | `Zone: connection closed: map change failed: no session, peer <peer>` | warning | the WorldManager connection ended, or the player went back to character select, during a map change; the character was saved at its old position |
 | `WorldManager: map-login ticket dropped: back to the character list, peer <peer>` | info | the player went back to character select between two maps (or before entering a map); nothing to do |
-| `Zone: NPC click dropped: role <role> <argument> is not built, peer <peer>` | debug | a click on an NPC whose role (soul stones, storage, guild, other gate kinds) this version does not handle |
+| `Zone: NPC click dropped: role <role> <argument> is not built, peer <peer>` | debug | a click on an NPC whose role (storage, guild, other gate kinds) this version does not handle |
 | `Zone: NPC click dropped: NPC <MobName> is open, peer <peer>` | debug | a click on an NPC while a shop window is open; ignored until the player closes it or walks away |
 | `Zone: merchant <MobName> on map <map> has no shop list, peer <peer>` | debug | a click on a merchant without a shop list (see the `warning` line at start) |
 | `Zone: NPC menu answer dropped: no NPC menu is open, peer <peer>` / `Zone: NPC menu answer dropped: too far from where the menu opened, peer <peer>` | debug | an answer to the NPC menu without a menu, or after the player walked more than 1000 units away |
 | `Zone: open NPC closed: out of range, peer <peer>` | debug | the player walked more than 1000 units away from an open shop |
+| `Zone: soul stone merchant <MobName>: no level row for class <class> level <level>, peer <peer>` / `Zone: soul stone merchant <MobName>: not on the map, peer <peer>` | debug | a click on a soul stone merchant for a character whose class and level have no row in `tables/World/Param<Class>Server.csv`; no window opens. Nothing to do unless you edited the data |
+| `Zone: soul stone purchase ignored: number 0, peer <peer>` | info | a soul stone purchase of 0 stones was ignored (the unmodified client does not send it) |
+| `Zone: soul stone purchase refused: <reason>, peer <peer>` | debug | a soul stone purchase was refused (`no soul stone merchant is open`, `no level row`, `over the limit of <n>`, `<price> cen needed`); the client shows the message |
+| `Zone: soul stone purchase failed: character <id>, database failure, peer <peer>` | error | the database failed during a soul stone purchase; nothing was bought and the client is told the purchase failed, the player stays connected. Look for the `Persistence` line before it |
+| `Zone: connection closed: soul stone purchase failed: character <id>, the stored cen or soul stones differ, peer <peer>` | error | the database holds other cen or soul stones for the character than the Zone node; the client is disconnected and nothing was bought. Something else wrote the row (a manual `UPDATE` while the character was in the world); report it otherwise |
+| `Zone: soul stone use refused: <reason>, peer <peer>` | debug | a soul stone use was refused (`not on the map`, `the map forbids soul stones`, `the map forbids items`, `dead`, `HP is full`, `SP is full`, `no level row`); the client is told |
+| `Zone: soul stone use dropped: <reason>, peer <peer>` / `Zone: soul stone use queued: <HP or SP>, <ms> ms, peer <peer>` / `Zone: queued soul stone use dropped: <reason>, peer <peer>` | debug | a soul stone use without a stone, in the cooldown or already queued was dropped; a use in the last 2 s of the cooldown waits for its end and is checked again then |
+| `Zone: connection closed: soul stone use failed: character <id>, <reason>, peer <peer>` | error | the use of a soul stone could not be written (`database failure`: look for the `Persistence` line before it; `the stored soul stones differ`: something else wrote the row); the client is disconnected and no stone was spent |
+| `Zone: purchase refused (0x<code>): <reason>, peer <peer>` / `Zone: sale refused (0x<code>): <reason>, peer <peer>` | debug | a purchase or sale at a merchant was refused (no open merchant in range, not on the list, not sold for cen, too expensive, inventory full, not sellable, …); the player got the refusal. Nothing to do |
+| `Zone: purchase failed: character <id>, item <item>, database failure, peer <peer>` | error | the database could not write a purchase: nothing changed, the player stays connected and sees nothing. Look for the `Persistence:` line before it |
+| `Zone: connection closed: purchase failed: character <id>, item <item>, the item state differs from the database, peer <peer>` | error | the stored cen or inventory of the character differs from what its connection holds; the purchase was not made and the client is disconnected. Report it |
+| `Zone: connection closed: sale failed: character <id>, item <item>, <reason>, peer <peer>` | error | a sale could not be written (`database failure`, or `the item state differs from the database`); nothing changed and the client is disconnected. For a database failure look for the `Persistence:` line before it; report the second |
 | `Zone: server menu answer dropped: too far from where the menu opened, peer <peer>` | debug | "Yes" at a gate menu after the player walked more than 1000 units away |
 | `Zone: item drop refused: character <id>: a worn item cannot be dropped yet, peer <peer>` | debug | the player tried to drop a worn item; this version drops only items of the inventory |
 | `Zone: item menu answer dropped: the cell changed, peer <peer>` / `… too far from where the menu opened, peer <peer>` / `… not on the map, peer <peer>` | debug | OK at a drop or destroy menu after the item moved, after the player walked more than 1000 units away, or after the player left the map; treated as Cancel |
@@ -142,11 +154,13 @@ Lines an administrator acts on:
 | `Zone: connection closed: item drop failed: character <id>, item key <key>: the stored item differs, peer <peer>` / `… database failure, peer <peer>` | error | the database row of the item does not match what the connection holds, or the database failed; nothing was dropped. For a database failure look for the `Persistence` line before it |
 | `Zone: connection closed: item drop failed: character <id>, item key <key>: not put back: <reason>, peer <peer>` | error | the map refused the dropped item and the row could not be written back: the item is lost; its `item_dropped` row names it (`item_key`, `item_id`, `count`, box and slot). Give it back by hand if needed |
 | `Zone: connection closed: item destroy failed: character <id>, item key <key>: <reason>, peer <peer>` | error | as `item drop failed`, for a destroy; nothing was destroyed |
-| `Zone: connection closed: map instance lost, peer <peer>` | warning | the map process of the player crashed (see the `crashed` line), noticed when it ended or when a request of the player found it dead; the client is disconnected, nothing is saved |
+| `Zone: connection closed: map instance lost, peer <peer>` | warning | the map process of the player crashed (see the `crashed` line), noticed when it ended or when a request of the player found it dead; the client is disconnected, nothing is saved; the game log gets a `world_lost` row |
 | `Zone: connection closed: map instance did not answer, peer <peer>` | warning | the map process of the player is alive but did not answer a request of the player within 5 s (overloaded or stuck; there is no `crashed` line). The client is disconnected. The connection asks the map once more to remove the character: when the map answers within another 5 s the character is saved (`left the world` follows), otherwise `save at leave failed: ..., map instance did not answer` follows and what happened since the last save is lost. During a map change the unanswered request can be the removal of the character from the old map: then the connection saves the character itself from what it read just before the change, `left the world` (or `save at leave failed: ..., character not found` / `database failure`) stands before this line, and the map is not asked again. Check the tick duration (`Pinata.Figures.print()`) |
 | `Zone: connection closed: map instance stopped, peer <peer>` | info | the map was stopped in order; the character was saved first |
 | `<Part>: connection closed: listener stopped, peer <peer>` | info | the part is stopping; on a Zone node the character is saved first |
+| `Zone: connection closed: item operation failed: <command>, character <id>: <reason>, peer <peer>` | error | a GM command that changes items or cen (`&makeitem`, `&getmoney`, `&cleariv`) failed and changed nothing: `item state differs from the database` (the stored items or cen of the character were changed by something else while it was in the world) or `database failure` (look for the `Persistence` line before it). The GM's client is disconnected |
 | `Login: connection closed: login refused, account "<name>", the old session did not end in time, peer <peer>` / `WorldManager: connection closed: world login refused, the old session did not end in time, peer <peer>` | error | a second login of the account waited 5 s for the first session to end and save, in vain; the client is told the login failed. Look for a stuck Zone node or a slow database |
+| `Persistence: world_lost not written: character <id> not found` | error | a stay in the world ended without a save and its `world_lost` game log row could not be written: the character row is gone (deleted from outside the server). The stay has no end row; see "Game log" |
 | `WorldManager: the Zone connection did not confirm the leave within 5 s, peer <peer>` | error | "back to character select" did not get the save answer of the Zone node in time; the character cannot enter the world until the Zone connection ends. Look for a stuck Zone node or a slow database. With a map process that does not answer, this line and `Zone: save at leave failed: ..., map instance did not answer` both wait 5 s and either can come first: if the Zone line comes first the character can enter again at once, otherwise only when the Zone connection ends; in both cases nothing was saved (known, not changed in this version) |
 | `Cluster: node <node> connected` | info | multi-node mode: another node joined |
 | `Cluster: node <node> lost` | warning | multi-node mode: a node went away |
@@ -182,13 +196,13 @@ The table layout is a documented interface: a change to it gets a changelog line
 | `type` | text | the event type (table below) |
 | `account_id` | integer | the account that acted |
 | `character_id` | integer | the character that acted |
-| `actor_account_id` | integer | the account of a GM who acted on someone else's character (not written yet) |
+| `actor_account_id` | integer | the account of the GM whose command caused the event |
 | `map` | text | the map of the action |
 | `item_key` | integer | the key of the item instance (`item_instances.id`); a key is never issued twice |
 | `item_id` | integer | the item type |
 | `count` | integer | the number of items |
-| `cen_delta` | integer | the change of the character's money (not written yet) |
-| `cen_after` | integer | the character's money after the action (not written yet) |
+| `cen_delta` | integer | the change of the character's money |
+| `cen_after` | integer | the character's money after the action |
 | `other_character_id` | integer | the other character of a trade or a gift (not written yet) |
 | `details` | JSON | what else belongs to the event; `jsonb` on PostgreSQL, JSON text on SQLite |
 
@@ -200,13 +214,43 @@ A column that does not apply to an event type is null. Two indexes serve the usu
 | `character_deleted` | a character is deleted | `account_id`, `character_id` (the deleted id), `details` `{"slot": n}` |
 | `world_entered` | a character enters the world from character select | `account_id`, `character_id`, `map` (the stored map it enters) |
 | `world_left` | a character leaves the world: back to character select, quit, a lost connection, a second login, a stop of the server | `account_id`, `character_id`, `map` (the saved map), `details` `{"play_minutes": n}` |
+| `world_lost` | a stay in the world ends without a leave save: see the reasons below | `account_id`, `character_id`, `map` (the map of the character's last save, where it enters next), `details` `{"reason": r}` |
 | `item_created` | a character is created: one row per starting item; a character skips the tutorial: one row per tutorial item given | `account_id`, `character_id`, `item_key`, `item_id`, `count`, `details` `{"box": b, "slot": s}` |
 | `item_dropped` | a player drops an item: it leaves the database and lies on the ground of the map | `account_id`, `character_id`, `map`, `item_key`, `item_id`, `count`, `details` `{"box": b, "slot": s}` (the cell it left) |
 | `item_drop_returned` | the map refused the dropped item (no free spot, too many items on the ground): the item is back in its cell under the same key | the columns of `item_dropped` |
 | `item_destroyed` | a player destroys an item that may not be dropped | the columns of `item_dropped` |
 
 A ground item that vanishes (after the item's `Vanish` time) leaves no row of its own: its `item_dropped` row is the last one of its item key. Later versions add types (pick-up, money, trades). Never logged: chat, map changes, emotes and refused requests; refusals are in the server log. A `world_entered` row has no `world_left` row when the entry fails after the character was loaded, when the map process or the node crashes, and when the client never arrives on the new map after a map change to another node. A `world_left` row can carry `play_minutes` 0: when the removal of the character from its map got no answer during a map change to another connection (`map instance did not answer`), the save before the removal already added the minutes.
+| `soul_stones_bought` | a character buys HP or SP soul stones | `account_id`, `character_id`, `count` (the stones bought), `cen_delta` (minus the price), `cen_after`, `details` `{"kind": "hp" or "sp", "stones_after": n}` |
+| `soul_stone_used` | a character uses an HP or SP soul stone | `account_id`, `character_id`, `count` 1, `details` `{"kind": "hp" or "sp", "stones_after": n}` |
+| `item_bought` | a character buys from a merchant | `account_id`, `character_id`, `map`, `item_key`, `item_id`, `count` (the lot bought), `cen_delta` (negative), `cen_after`, `details` `{"box": 9, "slot": s, "lot_after": n, "merchant": "<MobName>"}` |
+| `item_sold` | a character sells to a merchant | `account_id`, `character_id`, `map`, `item_key` (the sold instance), `item_id`, `count` (the lot sold), `cen_delta` (positive), `cen_after`, `details` `{"box": 9, "slot": s, "lot_left": n, "merchant": "<MobName>"}` |
+| `rename_right_granted` | a character uses a rename item and gets the rename right | `account_id`, `character_id`, `item_key`, `item_id`, `count` 1, `details` `{"box": 9, "slot": s, "lot_after": n, "resets_relations": true or false}` |
+| `character_renamed` | a character is renamed by its rename right on the character list | `account_id`, `character_id`, `details` `{"slot": n, "old_name": hex, "new_name": hex, "resets_relations": true or false}`; the names as hex text of their bytes |
+| `item_used` | a character uses an item (a potion), one row per use | `account_id`, `character_id`, `map`, `item_key`, `item_id`, `count` 1, `details` `{"lot_after": n}` (the lot left in the cell, 0 when the last piece was used) |
 
+| `gm_item_created` | a GM made an item with `&makeitem` | `account_id`, `character_id` (the GM's), `actor_account_id` (the GM's account), `item_key`, `item_id`, `count` (the lot), `details` `{"box": 9, "slot": s}` |
+| `gm_cen_added` | a GM added cen with `&getmoney` | `account_id`, `character_id`, `actor_account_id`, `cen_delta`, `cen_after` |
+| `gm_item_destroyed` | a GM emptied its inventory with `&cleariv`: one row per destroyed item | `account_id`, `character_id`, `actor_account_id`, `item_key`, `item_id`, `count` (the lot), `details` `{"box": 9, "slot": s}` |
+
+| `item_merged` | a player drops a stack onto a stack of the same item in the inventory and the two become one | `account_id`, `character_id`, `item_key` (the stack that is gone), `item_id`, `count` (its lot), `details` `{"into_key": k}` (the stack that holds it now) |
+| `item_lot_moved` | a player drops a stack onto a stack of the same item that cannot take it all, and part of it fills the other up to the item's limit | `account_id`, `character_id`, `item_key` (the stack it came from), `item_id`, `count` (the moved lot), `details` `{"into_key": k}` |
+| `item_split` | a player splits a stack in the inventory | `account_id`, `character_id`, `item_key` (the new stack), `item_id`, `count` (its lot), `details` `{"from_key": k, "box": b, "slot": s}` |
+
+A move to an empty cell or an exchange of two cells inside the inventory writes no row: the item keys stay the same.
+
+Later versions add other types. Never logged: chat, map changes, emotes and refused requests; refusals are in the server log. Every `world_entered` row is followed by one `world_left` or one `world_lost` row of the same character, except when the node stops without a shutdown (a crash, a kill, a power loss; between two maps: the node of the WorldManager), when the save of the leave fails (`Zone: save at leave failed: character <id>, character not found` or `database failure`), or when the `world_lost` row cannot be written (`Persistence: world_lost not written: character <id> not found`, or the line `Persistence: the database failed in record_world_lost`). For these the next `world_entered` row of the character ends the stay. Between two maps the `world_lost` row is written when the session ends or drops the ticket, not when the old map was left. A `world_left` row can carry `play_minutes` 0: when the removal of the character from its map got no answer during a map change to another connection (`map instance did not answer`), the save before the removal already added the minutes.
+
+The reasons of a `world_lost` row:
+
+| Reason | The stay ended because |
+|---|---|
+| `entry_failed` | the map entry failed after the character was loaded (no free cell, the map is not running, the map process crashed or did not answer), also the entry on the new map after a map change |
+| `map_lost` | the map process of the character crashed (see the `crashed` line) |
+| `map_timeout` | the map process did not answer the leave within 5 s |
+| `not_on_map` | the leave found the character no longer on its map |
+| `no_session` | a map change saved the character and took it off the old map, then its WorldManager session was gone |
+| `ticket_dropped` | the client did not arrive on the new map after a map change, and the session ended, went back to character select, logged in a character again or was kicked |
 Example queries. Everything of one character:
 
 ```sql
@@ -217,6 +261,12 @@ Everything that happened to one item:
 
 ```sql
 SELECT id, logged_at, type, character_id, count, details FROM game_log WHERE item_key = 1234 ORDER BY id
+```
+
+Everything a GM's commands caused:
+
+```sql
+SELECT id, logged_at, type, character_id, item_id, count, cen_delta FROM game_log WHERE actor_account_id = 7 ORDER BY id
 ```
 
 Everything of one day (UTC):
@@ -235,7 +285,7 @@ Estimated growth (assumed, not measured: about 250 bytes per row with indexes; o
 | 30 players online on average | 520,000 | 4 GB | 47 GB |
 | 100 players online around the clock | 1,700,000 | 13 GB | 155 GB |
 
-The load run replaces the estimate with a measured figure once the handlers exist. This version writes far fewer rows: two per stay in the world (`world_entered`, `world_left`) and one per character created or deleted.
+The load run replaces the estimate with a measured figure once the handlers exist. This version writes far fewer rows: two per stay in the world (`world_entered`, then `world_left` or `world_lost`) and one per character created or deleted.
 
 The server never deletes rows and has no retention setting. Delete the rows older than a date with:
 
@@ -327,9 +377,13 @@ The in-game clock and the stored dates shown to the client (for example the King
 
 A character name has 1 to 20 bytes, no space, and must pass `shn/BadNameFilter.shn` of the data directory. The Sentinel class needs a character of the level in the row `ChrLevel_CanCreateSen` of `shn/SingleData.shn` on the same account and world. The starting values (map, position, level, items, skills, shortcuts) come from `tables/DefaultCharacterData/*.csv` of the data directory. A change to these files needs a restart.
 
-A rename on the character list follows the same rules with at most 16 bytes, and a name already used in the world is refused whatever the letter case; the rename right (rename by item) is always refused in this version.
+A rename on the character list follows the same rules with at most 16 bytes, and a name already used in the world is refused whatever the letter case. The rename by the rename right is described under "Rename items".
 
 A database created by an earlier build must be deleted: the initial migration gained columns and tables.
+
+## Rename items
+
+"Name Change (Basic)" (`F_ChangeName`, item 30175) gives the character the rename right when the player uses it in the world; one item is taken. The client then offers the rename on the character list at the next visit, and the rename spends the right. A character holds at most one right: a second rename item is refused ("Already used the Name change- premium item.") and stays in the inventory. "Name Change (Premium)" (`F_ChangeRelation`, item 30176) does the same and is meant to reset the character's relations as well; this version has no relations, so it only gives the right. No NPC sells either item: the GM command `&makeitem` is their source. The game log gets `rename_right_granted` for the use and `character_renamed` for the rename.
 
 ## Deleted characters
 

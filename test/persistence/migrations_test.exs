@@ -55,7 +55,9 @@ defmodule Persistence.MigrationsTest do
   # SQLite: a fresh file at the published version, upgraded by the application start, read through `Persistence`.
   # PostgreSQL: the test database is shared and already migrated, so the upgrade runs in a scratch database
   # (`pinata_upgrade_test`) by the migrator alone and checks the copied rows; CI's test-postgres job also runs every
-  # migration from empty. Both adapters check the partial unique indexes of `characters` (`assert_soft_delete/1`).
+  # migration from empty. Both adapters check the partial unique indexes of `characters` (`assert_soft_delete/1`)
+  # and that the old character has no soul stones (the counters exist since 0.1.0); on SQLite the soul stone
+  # operations (`Persistence.buy_soul_stones/3`, `use_soul_stone/3`) run on the upgraded database.
   test "a database of version 0.1.0 upgrades", %{tmp_dir: tmp_dir, url: url} do
     # the last migration that version 0.1.0 contains
     upgrade(url, tmp_dir, "v0_1_0", 20_261_119_000_000, fn ->
@@ -82,7 +84,7 @@ defmodule Persistence.MigrationsTest do
     for module <-
           [Migrations.CreateAccounts, Migrations.CreateCharacters] ++
             [Migrations.AddCharacterPlayTime, Migrations.AddCharacterAdminLevel, Migrations.CreateGameLog] ++
-            [Migrations.CreateItemInstances, Migrations.SoftDeleteCharacters] do
+            [Migrations.CreateItemInstances, Migrations.SoftDeleteCharacters, Migrations.AddCharacterRenameRight] do
       :code.purge(module)
       :code.delete(module)
     end
@@ -102,6 +104,11 @@ defmodule Persistence.MigrationsTest do
     unload_migrations()
     assert :ok = Application.start(:pinata)
     assert_copied(Persistence.Repo.active())
+    assert_rename_right(Persistence.Repo.active())
+
+    assert {:ok, [%{name: "Oldie", rename_right: false, rename_resets_relations: false}]} =
+             Persistence.list_characters(0, 7)
+
     assert_soft_delete(Persistence.Repo.active())
     more.()
     assert {:ok, %{name: "Oldie", login_map: "Rou", admin_level: 0}} = Persistence.load_character(0, 7, 1)
@@ -112,6 +119,13 @@ defmodule Persistence.MigrationsTest do
            ]
 
     assert %{rows: [["world_entered"]]} = game_log_types()
+
+    # the soul stone counters exist since 0.1.0: the old character has none, and the two operations work
+    assert {:ok, %{hp_stones: 0, sp_stones: 0, cen: 0}} = Persistence.load_items(0, 7, 1)
+    owner = %{world_id: 0, account_id: 7, character_id: 1}
+    assert :ok = Persistence.buy_soul_stones(owner, :hp, %{number: 2, price: 0, cen: 0, stones: 0})
+    assert :ok = Persistence.use_soul_stone(owner, :hp, 2)
+    assert {:ok, %{hp_stones: 1, sp_stones: 0}} = Persistence.load_items(0, 7, 1)
   end
 
   defp upgrade(url, _tmp_dir, _name, version, _more) do
@@ -129,7 +143,9 @@ defmodule Persistence.MigrationsTest do
         unload_migrations()
         Ecto.Migrator.run(repo, migrations(), :up, all: true)
         assert_copied(repo)
+        assert_rename_right(repo)
         assert_soft_delete(repo)
+        assert %{rows: [[0, 0]]} = repo.query!("SELECT hp_stones, sp_stones FROM characters WHERE id = 1")
       end)
   end
 
@@ -152,6 +168,15 @@ defmodule Persistence.MigrationsTest do
     repo.query!(
       "INSERT INTO items (character_id, storage, slot, item_id, upgrade, lot) VALUES (1, 8, 12, 250, 3, 1), (1, 9, 0, 3500, 0, 7)"
     )
+  end
+
+  # The old character has no rename right after the upgrade (SQLite returns 0 for false).
+  defp assert_rename_right(repo) do
+    assert %{rows: [[right, resets]]} =
+             repo.query!("SELECT rename_right, rename_resets_relations FROM characters WHERE id = 1")
+
+    assert right in [false, 0]
+    assert resets in [false, 0]
   end
 
   # The old character is live; the unique indexes of slot and name are partial: a deleted duplicate is accepted,

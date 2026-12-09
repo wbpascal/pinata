@@ -267,11 +267,16 @@ defmodule Replay.Milestone2Test do
                               {:unsent, 470, [548], 2, @inventory_race},
                               {:unsent, 614, [687], 2, @inventory_race},
                               {:unsent, 615, [694], 2, @inventory_race},
-                              {:absent, [137, 301, 317, 318, 352, 353, 390, 391, 698, 862], 4,
-                               "the late 0x1035 of the abstate resets (parameters); the built one of each map entry stays"}
+                              {:absent,
+                               [137, 301, 317, 318, 352, 353, 390, 391, 698, 862] ++
+                                 [890, 891, 937, 938, 970, 971, 1009, 1010], 4,
+                               "the late 0x1035 of the abstate resets (parameters); the built one of each map entry stays"},
+                              {:absent, [872], 3,
+                               "Z11-B32 fixed: the 0x300A NC_ITEM_PICK_ACK the original sends after &getmoney (\"[item] has been obtained.\" for the last picked item); the rebuild sends only 0x1033. No milestone removes it"}
                             ]
 
-  # Steps 1 to 5 of the scenario up to the first &getmoney. Closed by the client: 144 (zone#1, 1 s after 0x0C18 {1}),
+  # Steps 1 to 5 of the scenario, through the first &getmoney (index 870) with its 0x1033 (871), compared byte for
+  # byte; the cut is at the return to character select after it. Closed by the client: 144 (zone#1, 1 s after 0x0C18 {1}),
   # 154 (wm#1 after 0x0C34), 164, 405 and 415 (Login connections that ended with 0x0C18 {0}), 718 and 722 (the killed
   # client, zone#4 and wm#4). Dropped: zone#2 and zone#3 at their last played line, for the capture's server-side
   # resets at 292.5 s and 423.4 s. 0x2001 (&adminlevel) and its answer are unsent (the order race of admin_levels/1); 0x2012 and 0x2019 are
@@ -281,7 +286,8 @@ defmodule Replay.Milestone2Test do
       replay(
         "26_11_16_38_session-loss-kicks-char-select",
         :session_loss_kicks_char_select,
-        {:cut, 547, "the first &getmoney (items, milestone 3)"},
+        {:cut, 768,
+         "back to character select after the first &getmoney; behind it the second round and the zone kills (issue 101)"},
         deferrals: @session_loss_deferrals,
         close_after: [144, 154, 164, 405, 415, 718, 722],
         drop_after: [386, 547]

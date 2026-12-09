@@ -33,12 +33,13 @@ defmodule Zone.Handler do
   connection ends for any reason but a kill (`terminate/1`): the client closed it, the session ended or was replaced,
   or the listener stopped. A map instance stopped in order sends a snapshot of the player; the connection saves it,
   then closes. A lost map instance (the `:DOWN`, or any request that finds it dead) closes the connection with
-  `map instance lost` and saves nothing; a leave that finds it dead writes
-  `save at leave failed: character <id>, map instance lost`. A map instance that is alive but does not answer a
-  request in 5 s closes the connection with `map instance did not answer` (`warning`); the connection keeps its
-  presence, so the leave of `terminate/1` removes and saves the player if the map instance answers that call, and
-  writes `save at leave failed: character <id>, map instance did not answer` if not. A map change whose removal of
-  the player got no answer (`Zone.Presence.removal_timeout/0`) is the exception: the connection saves the leave
+  `map instance lost`, saves nothing and writes the game log row `world_lost` (`map_lost`) in `terminate/1`; a leave
+  that finds it dead writes `save at leave failed: character <id>, map instance lost` and the row `world_lost`. A
+  map instance that is alive but does not answer a request in 5 s closes the connection with
+  `map instance did not answer` (`warning`); the connection keeps its presence, so the leave of `terminate/1`
+  removes and saves the player if the map instance answers that call, and writes
+  `save at leave failed: character <id>, map instance did not answer` and the game log row `world_lost` if not. A
+  map change whose removal of the player got no answer (`Zone.Presence.removal_timeout/0`) is the exception: the connection saves the leave
   itself, writes the leave line and closes with `map instance did not answer`. From `0x1803` on the player is auto-saved every
   10 minutes; a failed auto-save writes an `error` line and the player stays. `0x1071` and `0x1072` are accepted
   without effect: there are no logout timers.
@@ -74,11 +75,17 @@ defmodule Zone.Handler do
 
   Flows (rule: `docs/technical/flow-modules.md`, behaviour `Zone.Flow`): the map change (gate menu, server menu
   answer, town portal, `&linkto`; `Zone.Link`, flow: `docs/technical/flows/map-change.md`), the GM commands
-  (`Zone.GmCommand`, flow: `docs/technical/flows/gm-commands.md`) and the NPC menu with the open NPC (the click
+  (`Zone.GmCommand`, flow: `docs/technical/flows/gm-commands.md`; its item and money commands `&makeitem`,
+  `&getmoney` and `&cleariv` are the first item flows and change `items`) and the NPC menu with the open NPC (the click
   `0x200A`, the answer `0x201D`, the end of trade `0x200B` in the world, and the range check of the open NPC on every
-  move and stop; `Zone.NpcMenu`, flow: `docs/technical/flows/npc-menu.md`) and drop and destroy of an item (`0x3007`
-  and the answer `0x3C02` to an item menu; `Zone.Drop`, flow: `docs/technical/flows/ground-items.md`) live in their
-  flow modules. The handler dispatches
+  move and stop; `Zone.NpcMenu`, flow: `docs/technical/flows/npc-menu.md`), drop and destroy (`0x3007`, `0x3C02`;
+  `Zone.Drop`, flow: `docs/technical/flows/ground-items.md`), soul stones (`0x5001` / `0x5002`, `0x5007` / `0x5009`;
+  `Zone.SoulStone`, flow: `docs/technical/flows/soul-stones.md`), the shop (`0x3003`, `0x3006`;
+  `Zone.ShopTrade`, flow: `docs/technical/flows/shop.md`), the rename item (`0xB410`; `Zone.RenameItem`, flow:
+  `docs/technical/flows/character-rename.md`), item moves (`0x300B`, `0x300D`; `Zone.ItemMove`, flow:
+  `docs/technical/flows/item-move.md`) and item use (`0x3015`, `0x3019`; `Zone.ItemUse`, flow:
+  `docs/technical/flows/item-use.md`) live in their flow modules. A purchase the database cannot write answers
+  `0x3004 {0x206}` and the connection stays open. The handler dispatches
   by step and packet type to `packet/2` of the flow, runs a `{:perform, {tag, request}}` through `perform/1` of the
   flow and hands the tagged result to its `result/2`; it names no request and no result of a flow. A
   `{:error, :map_lost}` of any flow closes the connection with `map instance lost`, a `{:error, :map_timeout}` with
@@ -105,9 +112,15 @@ defmodule Zone.Handler do
   alias Proto.Packets.BriefinfoInformCmd
   alias Proto.Packets.CharLogoutcancelCmd
   alias Proto.Packets.CharLogoutreadyCmd
+  alias Proto.Packets.ItemBuyReq
   alias Proto.Packets.ItemChargedinvenopenReq
+  alias Proto.Packets.ItemRelocReq
   alias Proto.Packets.ItemDropReq
   alias Proto.Packets.ItemRewardinvenopenReq
+  alias Proto.Packets.ItemSellReq
+  alias Proto.Packets.ItemSplitReq
+  alias Proto.Packets.ItemUseabortCmd
+  alias Proto.Packets.ItemUseReq
   alias Proto.Packets.MapLogincompleteCmd
   alias Proto.Packets.MapLoginfailAck
   alias Proto.Packets.MapLoginReq
@@ -115,6 +128,11 @@ defmodule Zone.Handler do
   alias Proto.Packets.MenuServermenuAck
   alias Proto.Packets.MiscServerparameterAck
   alias Proto.Packets.MiscServerparameterReq
+  alias Proto.Packets.SoulstoneHpBuyReq
+  alias Proto.Packets.SoulstoneHpUseReq
+  alias Proto.Packets.SoulstoneSpBuyReq
+  alias Proto.Packets.SoulstoneSpUseReq
+  alias Proto.Packets.UserConnectionChangeCharIdItemUseReq
   alias Zone.MapEntry.Placeholders
 
   # above it the relayed 0x201F can exceed the frame limit of Net.Connection
@@ -122,7 +140,19 @@ defmodule Zone.Handler do
 
   # The tags of the results of map instance calls that the handler answers itself on :map_lost, :map_timeout and
   # :removal_timeout.
-  @map_call_tags [:login_completed, :informed, :moved, :chatted, :map_change, :gm, :npc, :drop]
+  @map_call_tags [
+    :login_completed,
+    :informed,
+    :moved,
+    :chatted,
+    :map_change,
+    :gm,
+    :npc,
+    :drop,
+    :soul_stone,
+    :shop,
+    :item_use
+  ]
 
   @enforce_keys [:checksums]
   defstruct [
@@ -131,9 +161,12 @@ defmodule Zone.Handler do
     session: :none,
     entry: :none,
     presence: :none,
+    lost: :none,
     items: :none,
     menu: :none,
     npc: :none,
+    stone_timers: %{hp: :none, sp: :none},
+    cooldowns: %{},
     auto_save?: false
   ]
 
@@ -143,9 +176,12 @@ defmodule Zone.Handler do
           session: :none | pid(),
           entry: :none | Cluster.Reservation.Entry.t(),
           presence: :none | Zone.Presence.t(),
+          lost: :none | Zone.Presence.t(),
           items: :none | Zone.Items.t(),
           menu: :none | Zone.Link.menu() | Zone.Drop.menu(),
           npc: :none | Zone.NpcMenu.t(),
+          stone_timers: Zone.SoulStone.timers(),
+          cooldowns: Zone.ItemUse.cooldowns(),
           auto_save?: boolean()
         }
 
@@ -205,7 +241,7 @@ defmodule Zone.Handler do
 
   # A line starting with & is a GM command, checked before every chat rule; never shown as chat.
   def handle_packet(
-        %__MODULE__{step: :in_world, presence: %Zone.Presence{}} = state,
+        %__MODULE__{step: :in_world, presence: %Zone.Presence{}, items: %Zone.Items{}} = state,
         %ActChatReq{content: "&" <> _} = packet
       ),
       do: Zone.GmCommand.packet(state, packet)
@@ -284,8 +320,58 @@ defmodule Zone.Handler do
   def handle_packet(%__MODULE__{step: :in_world} = state, %ActChangemodeReq{mode: mode}),
     do: {state, [{:log, :info, "stance ignored: mode #{mode}"}]}
 
+  # The soul stone flow (Zone.SoulStone): purchase and use; the window comes through Zone.NpcMenu.
+  def handle_packet(
+        %__MODULE__{step: :in_world, presence: %Zone.Presence{}, items: %Zone.Items{}} = state,
+        %module{} = packet
+      )
+      when module in [SoulstoneHpBuyReq, SoulstoneSpBuyReq, SoulstoneHpUseReq, SoulstoneSpUseReq],
+      do: Zone.SoulStone.packet(state, packet)
+
+  # The item use flow (Zone.ItemUse): use, abort.
+  def handle_packet(
+        %__MODULE__{step: :in_world, presence: %Zone.Presence{}, items: %Zone.Items{}} = state,
+        %ItemUseReq{} = packet
+      ),
+      do: Zone.ItemUse.packet(state, packet)
+
+  def handle_packet(%__MODULE__{step: :in_world} = state, %ItemUseabortCmd{} = packet),
+    do: Zone.ItemUse.packet(state, packet)
+
   def handle_packet(%__MODULE__{step: step} = state, %MiscServerparameterReq{}) when step in [:loading, :in_world],
     do: {state, [{:perform, :server_parameters}]}
+
+  # The shop flow (Zone.ShopTrade): purchase and sale at the open merchant.
+  def handle_packet(
+        %__MODULE__{step: :in_world, presence: %Zone.Presence{}, items: %Zone.Items{}} = state,
+        %ItemBuyReq{} = packet
+      ),
+      do: Zone.ShopTrade.packet(state, packet)
+
+  def handle_packet(
+        %__MODULE__{step: :in_world, presence: %Zone.Presence{}, items: %Zone.Items{}} = state,
+        %ItemSellReq{} = packet
+      ),
+      do: Zone.ShopTrade.packet(state, packet)
+
+  # The rename item flow (Zone.RenameItem); in the loading step it answers 0x20B1.
+  def handle_packet(%__MODULE__{step: :loading} = state, %UserConnectionChangeCharIdItemUseReq{} = packet),
+    do: Zone.RenameItem.packet(state, packet)
+
+  def handle_packet(
+        %__MODULE__{step: :in_world, items: %Zone.Items{}} = state,
+        %UserConnectionChangeCharIdItemUseReq{} = packet
+      ),
+      do: Zone.RenameItem.packet(state, packet)
+
+  # The item moves (Zone.ItemMove): refused while loading, checked against the item state in the world.
+  def handle_packet(%__MODULE__{step: step, items: %Zone.Items{}} = state, %ItemRelocReq{} = packet)
+      when step in [:loading, :in_world],
+      do: Zone.ItemMove.packet(state, packet)
+
+  def handle_packet(%__MODULE__{step: step, items: %Zone.Items{}} = state, %ItemSplitReq{} = packet)
+      when step in [:loading, :in_world],
+      do: Zone.ItemMove.packet(state, packet)
 
   def handle_packet(state, _packet), do: {state, []}
 
@@ -343,8 +429,9 @@ defmodule Zone.Handler do
         {%{state | step: :left, presence: :none, menu: :none, npc: :none},
          left(outcome, p) ++ [{:close, :warning, "map instance did not answer"}]}
 
+  # the cooldowns of item use end at every 0x1803 (Zone.ItemUse)
   def handle_info(state, {:login_completed, {:ok, packets}}),
-    do: {%{state | step: :in_world, auto_save?: true}, for(p <- packets, do: {:send, p})}
+    do: {%{state | step: :in_world, auto_save?: true, cooldowns: %{}}, for(p <- packets, do: {:send, p})}
 
   def handle_info(state, {:login_completed, {:error, :not_entered}}),
     do: {state, [{:close, :warning, "map login complete failed: not on the map"}]}
@@ -357,6 +444,11 @@ defmodule Zone.Handler do
   def handle_info(state, {:map_change, result}), do: Zone.Link.result(state, result)
   def handle_info(state, {:gm, result}), do: Zone.GmCommand.result(state, result)
   def handle_info(state, {:npc, result}), do: Zone.NpcMenu.result(state, result)
+  def handle_info(state, {:soul_stone, result}), do: Zone.SoulStone.result(state, result)
+  def handle_info(state, {:shop, result}), do: Zone.ShopTrade.result(state, result)
+  def handle_info(state, {:rename_item, result}), do: Zone.RenameItem.result(state, result)
+  def handle_info(state, {:item_use, result}), do: Zone.ItemUse.result(state, result)
+  def handle_info(state, {:item_move, result}), do: Zone.ItemMove.result(state, result)
   def handle_info(state, {:drop, result}), do: Zone.Drop.result(state, result)
 
   def handle_info(state, {:server_parameters, %{level: level, delay_s: delay}}),
@@ -394,6 +486,9 @@ defmodule Zone.Handler do
   def handle_info(%__MODULE__{step: :in_world, presence: %Zone.Presence{} = p} = state, {:timer, :auto_save}),
     do: {state, [{:perform, {:auto_save, p}}]}
 
+  # the queue timer of a soul stone use (Zone.SoulStone)
+  def handle_info(state, {:timer, {:soul_stone, kind}}) when kind in [:hp, :sp], do: Zone.SoulStone.timer(state, kind)
+
   # not in world (a 0x1809 in progress): the next 0x1803 arms the timer again
   def handle_info(state, {:timer, :auto_save}), do: {%{state | auto_save?: false}, []}
 
@@ -420,6 +515,12 @@ defmodule Zone.Handler do
   @impl Net.Handler
   def terminate(%__MODULE__{step: step, presence: %Zone.Presence{} = p}) when step in [:loading, :in_world],
     do: left(Zone.Presence.leave(p), p)
+
+  # the map instance died: terminate/1 writes the game log row world_lost of the stay
+  def terminate(%__MODULE__{lost: %Zone.Presence{} = p}) do
+    :ok = Zone.Presence.lost(p, :map_lost)
+    []
+  end
 
   def terminate(_state), do: []
 
@@ -462,6 +563,11 @@ defmodule Zone.Handler do
   def perform({:map_change, request}), do: {:map_change, Zone.Link.perform(request)}
   def perform({:gm, request}), do: {:gm, Zone.GmCommand.perform(request)}
   def perform({:npc, request}), do: {:npc, Zone.NpcMenu.perform(request)}
+  def perform({:soul_stone, request}), do: {:soul_stone, Zone.SoulStone.perform(request)}
+  def perform({:shop, request}), do: {:shop, Zone.ShopTrade.perform(request)}
+  def perform({:rename_item, request}), do: {:rename_item, Zone.RenameItem.perform(request)}
+  def perform({:item_use, request}), do: {:item_use, Zone.ItemUse.perform(request)}
+  def perform({:item_move, request}), do: {:item_move, Zone.ItemMove.perform(request)}
   def perform({:drop, request}), do: {:drop, Zone.Drop.perform(request)}
 
   def perform({:inform, p, handle}), do: {:informed, Zone.Presence.inform(p, handle)}
@@ -509,9 +615,12 @@ defmodule Zone.Handler do
   defp skipped_line(id, n, what),
     do: [{:log, :warning, "map login: character #{id}: #{n} item instances #{what} not sent"}]
 
-  # The one close for a dead map instance; terminate/1 then has nothing to leave.
+  # The one close for a dead map instance; terminate/1 then has nothing to leave, it writes the game log row
+  # world_lost of the presence kept in `lost` (none after a failed entry: Zone.Presence.enter/3 wrote it).
   defp lost(state),
-    do: {%{state | step: :left, presence: :none, menu: :none, npc: :none}, [{:close, :warning, "map instance lost"}]}
+    do:
+      {%{state | step: :left, presence: :none, lost: state.presence, menu: :none, npc: :none},
+       [{:close, :warning, "map instance lost"}]}
 
   # The one close for a map instance that is alive but did not answer: the state keeps the presence, so
   # terminate/1 asks once more (Zone.Presence.leave/1) and saves the player if the map instance answers.

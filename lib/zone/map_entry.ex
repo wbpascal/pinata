@@ -6,7 +6,9 @@ defmodule Zone.MapEntry do
   A packet the rebuild does not send yet has a comment at its original position.
 
   `login/2` is the answer to an accepted `0x1801` (`0x1038` … `0x1802`); its second argument is the item state of the
-  connection (`Zone.Items`), which gives the cen of `0x1038` and the boxes of `0x1047`. `login_complete/2` is the
+  connection (`Zone.Items`), which gives the cen and the soul stone counters of `0x1038` and the boxes of `0x1047`.
+  The soul stone maxima of the parameter block of `0x1802` come from the class level table
+  (`Zone.SoulStone.maxima/2`). `login_complete/2` is the
   answer to `0x1803`;
   its second argument are the packets of the sight exchange (`0x1C07` / `0x1C09`, `Zone.Sight.entry/2`), which the
   map instance computes and which go out after `0x583A`.
@@ -81,7 +83,7 @@ defmodule Zone.MapEntry do
     ]
   end
 
-  defp base(%Zone.Player{character: c} = p, %Zone.Items{cen: cen}) do
+  defp base(%Zone.Player{character: c} = p, %Zone.Items{cen: cen, hp_stones: hp_stones, sp_stones: sp_stones}) do
     [
       %CharClientBaseCmd{
         chrregnum: c.id,
@@ -91,8 +93,8 @@ defmodule Zone.MapEntry do
         exp: c.exp,
         power_stones: 0,
         guard_stones: 0,
-        hp_stones: c.hp_stones,
-        sp_stones: c.sp_stones,
+        hp_stones: hp_stones,
+        sp_stones: sp_stones,
         hp: c.hp,
         sp: c.sp,
         lp: 0,
@@ -127,8 +129,11 @@ defmodule Zone.MapEntry do
   # 0x1047 of box 9, then box 8, with the attribute bytes of each instance; nothing for an empty box
   defp item_boxes(%Zone.Items{} = items), do: Zone.Items.box_packets(items)
 
-  defp map_login_ack(%Zone.Player{} = p),
-    do: [%MapLoginAck{handle: p.handle, param: Placeholders.parameters(p), x: p.x, y: p.y}]
+  defp map_login_ack(%Zone.Player{} = p) do
+    {hp_max, sp_max} = Zone.SoulStone.maxima(p.character.class, p.character.level)
+    param = %{Placeholders.parameters(p) | max_hp_stone: hp_max, max_sp_stone: sp_max}
+    [%MapLoginAck{handle: p.handle, param: param, x: p.x, y: p.y}]
+  end
 
   # Every slot is cleared first, then each worn item is shown by its ItemInfo class (Z04 §1, Z18 §4.3).
   defp equipment_briefs(%Zone.Player{handle: h, equipment: equipment}) do

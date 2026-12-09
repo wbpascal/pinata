@@ -10,8 +10,30 @@ defmodule Persistence.GameLog do
 
   @type t :: %__MODULE__{}
 
-  @types [:character_created, :character_deleted, :world_entered, :world_left, :item_created] ++
-           [:item_dropped, :item_drop_returned, :item_destroyed]
+  @types [
+    :character_created,
+    :character_deleted,
+    :world_entered,
+    :world_left,
+    :item_created,
+    :world_lost,
+    :item_bought,
+    :item_sold,
+    :item_used,
+    :item_merged,
+    :item_lot_moved,
+    :item_split,
+    :gm_item_created,
+    :gm_cen_added,
+    :gm_item_destroyed,
+    :rename_right_granted,
+    :character_renamed,
+    :soul_stones_bought,
+    :soul_stone_used,
+    :item_dropped,
+    :item_drop_returned,
+    :item_destroyed
+  ]
 
   @type type ::
           :character_created
@@ -22,6 +44,20 @@ defmodule Persistence.GameLog do
           | :item_dropped
           | :item_drop_returned
           | :item_destroyed
+          | :item_bought
+          | :item_sold
+          | :world_lost
+          | :item_used
+          | :item_merged
+          | :item_lot_moved
+          | :item_split
+          | :gm_item_created
+          | :gm_cen_added
+          | :gm_item_destroyed
+          | :rename_right_granted
+          | :character_renamed
+          | :soul_stones_bought
+          | :soul_stone_used
 
   @type fields :: %{
           optional(:account_id) => pos_integer(),

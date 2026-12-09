@@ -7,6 +7,8 @@ defmodule MapChangeTest do
 
   @moduletag capture_log: true
 
+  import Ecto.Query
+
   alias Proto.Packets.MapLinkotherCmd
   alias Proto.Packets.MenuServermenuReq
   alias Proto.Packets.ServerMenu
@@ -393,6 +395,60 @@ defmodule MapChangeTest do
     assert log =~ "[info] WorldManager: map-login ticket dropped: back to the character list, peer"
     assert log =~ "[info] Zone: connection closed: map login refused: no map-login ticket, peer"
     close_all([p.wm, zone])
+  end
+
+  # The game log rows of a character, in order.
+  defp stay(cid) do
+    Persistence.Repo.active().all(
+      from(g in Persistence.GameLog,
+        where: g.character_id == ^cid,
+        order_by: g.id,
+        select: {g.type, g.account_id, g.character_id, g.map, g.details}
+      )
+    )
+  end
+
+  defp entered(uid, cid), do: {"world_entered", uid, cid, "RouN", nil}
+  defp dropped(uid, cid), do: {"world_lost", uid, cid, "RouN", %{"reason" => "ticket_dropped"}}
+
+  # a player in the world on RouN whose town portal to RouVal01 got its 0x180A; the client never connects
+  defp between_maps! do
+    Persistence.Repo.active().query!("DELETE FROM game_log")
+    cid = character!("admin", "Test1235", @town)
+    p = in_world(endpoints(), "admin", "Test1235", @entry)
+    zone = p.zone |> town_portal(1) |> recv!(<<0x1B, 0x18, 0x19C1::little-16>>)
+    {<<0x0A, 0x18, _::binary>>, zone} = next!(zone)
+    {cid, row(cid).account_id, p, zone}
+  end
+
+  test "the session ends with an unredeemed map-change ticket: the stay gets world_lost (ticket_dropped)" do
+    {cid, uid, p, zone} = between_maps!()
+    TestClient.close(p.wm)
+    :ok = TestSessions.wait_none()
+
+    wait_until(fn -> stay(cid) == [entered(uid, cid), dropped(uid, cid)] end)
+    TestClient.close(zone)
+  end
+
+  test "0x0C18 {1} between two maps: the stay gets world_lost (ticket_dropped)" do
+    {cid, uid, p, zone} = between_maps!()
+    wm = p.wm |> send!(<<0x18, 0x0C, 1>>) |> nothing!()
+
+    wait_until(fn -> stay(cid) == [entered(uid, cid), dropped(uid, cid)] end)
+    close_all([wm, zone])
+  end
+
+  test "0x1001 between two maps: world_lost (ticket_dropped), then the new stay's world_entered" do
+    {cid, uid, p, zone} = between_maps!()
+    wm = send!(p.wm, <<0x01, 0x10, 0>>)
+    assert {:ok, <<0x03, 0x10, _::binary>>, wm} = TestClient.recv_raw(wm)
+    wm = TestClient.option_pushes!(wm)
+
+    %{zone: zone2} = map_entry(TestPorts.endpoint(:zone), p.wm_handle, "Test1235", sync: :burst)
+
+    wait_until(fn -> stay(cid) == [entered(uid, cid), dropped(uid, cid), entered(uid, cid)] end)
+    {_burst, wm} = until!(wm, 0x182A)
+    close_all([wm, zone, zone2])
   end
 
   # GateRou4 of RouN (7222, 4370) leads to RouCos03 (7514, 15412); both maps have machine number 0 in FieldList

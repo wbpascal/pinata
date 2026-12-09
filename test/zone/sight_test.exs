@@ -31,8 +31,6 @@ defmodule Zone.SightTest do
       login_y: y,
       hp: 1,
       sp: 1,
-      hp_stones: 0,
-      sp_stones: 0,
       race: 0,
       class: 1,
       gender: 0,
@@ -45,6 +43,8 @@ defmodule Zone.SightTest do
     struct!(
       %Zone.Player{
         character: character,
+        max_hp: character.hp,
+        max_sp: character.sp,
         world_no: 0,
         map: "Rou",
         x: x,

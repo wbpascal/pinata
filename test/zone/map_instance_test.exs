@@ -37,8 +37,6 @@ defmodule Zone.MapInstanceTest do
       login_y: 0,
       hp: 1,
       sp: 1,
-      hp_stones: 0,
-      sp_stones: 0,
       race: 0,
       class: 1,
       gender: 0,
@@ -50,6 +48,8 @@ defmodule Zone.MapInstanceTest do
 
     %Zone.Player{
       character: character,
+      max_hp: character.hp,
+      max_sp: character.sp,
       world_no: 200,
       map: "Rou",
       x: 0,
@@ -410,6 +410,42 @@ defmodule Zone.MapInstanceTest do
       assert_receive {:cluster, {:packets, [%MapLogoutCmd{handle: ^gm}]}}
       assert_receive {:cluster, {:packets, [%BriefinfoLogincharacterCmd{handle: ^gm}]}}
       refute_receive {:gm, _}, 50
+    end
+
+    test "{:set_hp, n} and {:set_sp, n}: clamped to 1 .. max, 0x240E with the next order, 0x240F, to the GM only",
+         %{pid: pid, gm: gm} do
+      alias Proto.Packets.BatHpchangeCmd
+      alias Proto.Packets.BatSpchangeCmd
+
+      :sys.replace_state(pid, fn state ->
+        update_in(state.players[gm], &%{&1 | max_hp: 500, max_sp: 200, character: %{&1.character | hp: 500, sp: 200}})
+      end)
+
+      :ok = Zone.MapInstance.action(pid, gm, {:set_hp, 0})
+      assert_receive {:gm, {:packets, [%BatHpchangeCmd{hp: 1, order: 2}]}}
+      :ok = Zone.MapInstance.action(pid, gm, {:set_hp, 99_999_999})
+      assert_receive {:gm, {:packets, [%BatHpchangeCmd{hp: 500, order: 3}]}}
+      :ok = Zone.MapInstance.action(pid, gm, {:set_hp, 77})
+      assert_receive {:gm, {:packets, [%BatHpchangeCmd{hp: 77, order: 4}]}}
+
+      :ok = Zone.MapInstance.action(pid, gm, {:set_sp, -5})
+      assert_receive {:gm, {:packets, [%BatSpchangeCmd{sp: 1}]}}
+      :ok = Zone.MapInstance.action(pid, gm, {:set_sp, 1000})
+      assert_receive {:gm, {:packets, [%BatSpchangeCmd{sp: 200}]}}
+      refute_receive {:cluster, {:packets, _}}, 50
+
+      assert {:ok, %Zone.Player{character: %{hp: 77, sp: 200}, hp_order: 4, max_hp: 500, max_sp: 200}} =
+               Zone.MapInstance.player(pid, gm)
+
+      # the order wraps at 16 bits
+      :sys.replace_state(pid, fn state -> update_in(state.players[gm], &%{&1 | hp_order: 0xFFFF}) end)
+      :ok = Zone.MapInstance.action(pid, gm, {:set_hp, 5})
+      assert_receive {:gm, {:packets, [%BatHpchangeCmd{hp: 5, order: 0}]}}
+
+      # a player in mode 0 is ignored
+      {:ok, %{handle: fresh}} = Zone.MapInstance.enter(pid, %{player() | x: 700, y: 700, last_good: {700, 700}})
+      :ok = Zone.MapInstance.action(pid, fresh, {:set_hp, 5})
+      assert {:ok, %Zone.Player{hp_order: 1, character: %{hp: 1}}} = Zone.MapInstance.player(pid, fresh)
     end
 
     test "relocate/3 resets the dimension and the sub-layer", %{pid: pid, gm: gm} do
@@ -805,6 +841,41 @@ defmodule Zone.MapInstanceTest do
       assert %{emoticon: {0xFF, 0xFFFF}} = at(pid, second)
     end
 
+    test "a soul stone heals up to the max: the HP / SP change to the user, 0x500B / 0x500C to the players in sight",
+         %{pid: pid, radius: radius} do
+      alias Proto.Packets.BatHpchangeCmd
+      alias Proto.Packets.BatSpchangeCmd
+      alias Proto.Packets.SoulstoneHpSomeoneuseCmd
+      alias Proto.Packets.SoulstoneSpSomeoneuseCmd
+
+      wounded = %{player(conn(:me)) | x: 1400, y: 1003, last_good: {1400, 1003}, max_hp: 633, max_sp: 738}
+      {:ok, %{handle: me}} = Zone.MapInstance.enter(pid, wounded)
+      {:ok, _} = Zone.MapInstance.login_complete(pid, me)
+      _observer = stub_at!(pid, :obs, {1400, 1203})
+      assert radius < 2900
+      _far = stub_at!(pid, :far, {3100, 3100})
+      clock(5000)
+      _ = got(pid, :me) ++ got(pid, :obs) ++ got(pid, :far)
+
+      assert :ok = Zone.MapInstance.action(pid, me, {:soul_stone, :hp, 443})
+      assert got(pid, :me) == [%BatHpchangeCmd{hp: 444, order: 2}]
+      assert got(pid, :obs) == [%SoulstoneHpSomeoneuseCmd{player: me}]
+      assert got(pid, :far) == []
+
+      # clamped at the max; the counter goes on
+      assert :ok = Zone.MapInstance.action(pid, me, {:soul_stone, :hp, 443})
+      assert got(pid, :me) == [%BatHpchangeCmd{hp: 633, order: 3}]
+      assert got(pid, :obs) == [%SoulstoneHpSomeoneuseCmd{player: me}]
+
+      assert :ok = Zone.MapInstance.action(pid, me, {:soul_stone, :sp, 590})
+      assert got(pid, :me) == [%BatSpchangeCmd{sp: 591}]
+      assert got(pid, :obs) == [%SoulstoneSpSomeoneuseCmd{player: me}]
+      assert got(pid, :far) == []
+
+      assert %{hp_order: 3, emoticon: {0xFF, 0xFFFF}} = healed = at(pid, me)
+      assert %{hp: 633, sp: 591} = Zone.Player.saved(healed)
+    end
+
     test "actions of an unknown handle and a mode-0 player", %{pid: pid} do
       assert {:error, :not_entered} = Zone.MapInstance.action(pid, 9000, :jump)
 
@@ -1041,4 +1112,36 @@ defmodule Zone.MapInstanceTest do
       assert :sys.get_state(start("Rou")).ground_items == %{}
     end
   end
+  test "heal/4: clamped at max_hp and max_sp, 0x240E with the next order, nothing for a value at its maximum" do
+    alias Proto.Packets.BatHpchangeCmd
+    alias Proto.Packets.BatSpchangeCmd
+
+    pid = start("Rou")
+    h = standing(pid, {500, 500})
+    hurt = fn hp, sp -> :sys.replace_state(pid, &update_in(&1.players[h], fn p -> hurt(p, hp, sp) end)) end
+    :sys.replace_state(pid, &update_in(&1.players[h], fn p -> %{p | max_hp: 633, max_sp: 738} end))
+
+    hurt.(400, 738)
+    assert {:ok, [%BatHpchangeCmd{hp: 633, order: 2}]} = Zone.MapInstance.heal(pid, h, 250, 0)
+    hurt.(100, 700)
+
+    assert {:ok, [%BatHpchangeCmd{hp: 350, order: 3}, %BatSpchangeCmd{sp: 738}]} =
+             Zone.MapInstance.heal(pid, h, 250, 99)
+
+    assert {:ok, %{character: %{hp: 350, sp: 738}, hp_order: 3}} = Zone.MapInstance.player(pid, h)
+
+    hurt.(633, 500)
+    assert {:ok, [%BatSpchangeCmd{sp: 600}]} = Zone.MapInstance.heal(pid, h, 250, 100)
+    assert {:ok, []} = Zone.MapInstance.heal(pid, h, 0, 0)
+    assert {:ok, %{hp_order: 3}} = Zone.MapInstance.player(pid, h)
+
+    # above the maximum (no heal lowers a value)
+    hurt.(700, 800)
+    assert {:ok, []} = Zone.MapInstance.heal(pid, h, 99_999, 99_999)
+    assert {:ok, %{character: %{hp: 700, sp: 800}}} = Zone.MapInstance.player(pid, h)
+
+    assert {:error, :not_entered} = Zone.MapInstance.heal(pid, 9499, 1, 1)
+  end
+
+  defp hurt(p, hp, sp), do: %{p | character: %{p.character | hp: hp, sp: sp}}
 end

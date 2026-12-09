@@ -4,7 +4,10 @@ defmodule EnterWorldTest do
 
   @moduletag capture_log: true
 
+  import Ecto.Query
+
   alias Proto.Packets.CharLoginfailAck
+  alias Proto.Packets.CharLoginReq
   alias Proto.Packets.MapLoginfailAck
   alias Proto.Packets.UserAvatarListReq
   alias Proto.Packets.UserLoginworldAck
@@ -376,8 +379,41 @@ defmodule EnterWorldTest do
       reservation = Cluster.Reservation.map_change(7, "Test1235", "RouN", {0, 0}, :a@x, %{})
       state = wm_state(%{character: "Test1235", zone: :none, reservation: reservation})
 
-      assert {%{reservation: :none}, [{:log, :info, "map-login ticket dropped: back to the character list"}]} =
-               WorldManager.Handler.handle_packet(state, %UserNormallogoutCmd{logout_type: 1})
+      assert {%{reservation: :none},
+              [
+                {:log, :info, "map-login ticket dropped: back to the character list"},
+                {:perform, {:world_lost, 0, 7}}
+              ]} = WorldManager.Handler.handle_packet(state, %UserNormallogoutCmd{logout_type: 1})
+    end
+
+    test "a dropped map-change reservation performs world_lost; a first-entry reservation does not" do
+      change = Cluster.Reservation.map_change(7, "Test1235", "RouN", {0, 0}, :a@x, %{})
+      lost = {:perform, {:world_lost, 0, 7}}
+
+      for {reservation, expected?} <- [{change, true}, {@reservation, false}] do
+        state = wm_state(%{character: "Test1235", zone: :none, reservation: reservation})
+
+        {_, kick} = WorldManager.Handler.handle_info(state, {:cluster, {:kick, 0x683}})
+        {_, login} = WorldManager.Handler.handle_packet(state, %CharLoginReq{slot: 0})
+        {_, logout} = WorldManager.Handler.handle_packet(state, %UserNormallogoutCmd{logout_type: 1})
+
+        assert {lost in kick, lost in login, lost in logout} == {expected?, expected?, expected?}
+      end
+    end
+
+    test "terminate/1 writes world_lost only for an unredeemed map-change reservation", %{id: id} do
+      Persistence.Repo.active().query!("DELETE FROM game_log")
+      c = Factory.character(id)
+      rows = fn -> Persistence.Repo.active().all(from(g in Persistence.GameLog, select: {g.type, g.details})) end
+
+      assert WorldManager.Handler.terminate(wm_state(%{})) == []
+      first = Cluster.Reservation.first_entry(c.id, c.name, "RouN", :a@x)
+      assert WorldManager.Handler.terminate(wm_state(%{reservation: first})) == []
+      assert rows.() == []
+
+      change = Cluster.Reservation.map_change(c.id, c.name, "RouN", {0, 0}, :a@x, %{})
+      assert WorldManager.Handler.terminate(wm_state(%{reservation: change})) == []
+      assert rows.() == [{"world_lost", %{"reason" => "ticket_dropped"}}]
     end
 
     test "the Zone answers :wrong_node with 0x1804 {0x141, 0xFF} and closes" do
@@ -411,8 +447,6 @@ defmodule EnterWorldTest do
         login_y: 200,
         hp: 10,
         sp: 10,
-        hp_stones: 0,
-        sp_stones: 0,
         race: 0,
         class: 1,
         gender: 0,
@@ -424,6 +458,8 @@ defmodule EnterWorldTest do
 
       %Zone.Player{
         character: character,
+        max_hp: character.hp,
+        max_sp: character.sp,
         world_no: 0,
         map: "RouN",
         x: 100,
@@ -439,7 +475,13 @@ defmodule EnterWorldTest do
     end
 
     defp entered_items(cells),
-      do: %Zone.Items{owner: %{world_id: 0, account_id: 1, character_id: 1}, cen: 0, cells: cells}
+      do: %Zone.Items{
+        owner: %{world_id: 0, account_id: 1, character_id: 1},
+        cen: 0,
+        hp_stones: 0,
+        sp_stones: 0,
+        cells: cells
+      }
 
     test "the map login stores the item state and writes the skipped lines before the burst" do
       state = %Zone.Handler{checksums: [], step: :login}

@@ -160,7 +160,7 @@ A number from 0 to 255 on a character. A GM command runs when it is at least the
 _Avoid_: GM level, rank
 
 **Flow module**:
-The module of the Zone part that holds one request of the client on the Zone connection that is more than one packet in and one packet out, from its packet to its answer: the check of the packet, the effect on the map instance, the cluster or the database, and the answer packets and log lines. The packet handler only dispatches to it. Three exist: the map change (`Zone.Link`), the GM commands (`Zone.GmCommand`) and the NPC menu with the open NPC (`Zone.NpcMenu`); the rule is in `docs/technical/flow-modules.md`.
+The module of the Zone part that holds one request of the client on the Zone connection that is more than one packet in and one packet out, from its packet to its answer: the check of the packet, the effect on the map instance, the cluster or the database, and the answer packets and log lines. The packet handler only dispatches to it. Eight exist: the map change (`Zone.Link`), GM commands (`Zone.GmCommand`), NPC menu (`Zone.NpcMenu`), soul stones (`Zone.SoulStone`), merchant trade (`Zone.ShopTrade`), rename items (`Zone.RenameItem`), item use (`Zone.ItemUse`) and item moves (`Zone.ItemMove`); the rule is in `docs/technical/flow-modules.md`.
 _Avoid_: handler module, command module, service
 
 **Tick**:
@@ -296,6 +296,10 @@ _Avoid_: quest item, event item, destroy or expire (for its removal)
 **Soul stone**:
 A healing charge a character buys from an NPC and spends for HP or SP. A character has a number of each kind; they are not item instances and lie in no box.
 _Avoid_: stone (alone), potion (for a soul stone)
+
+**Class level table**:
+One table per character class with one row per level, `tables/World/Param<Class>Server.csv`. This version reads from it the heal, the stock limit and the price of the soul stones.
+_Avoid_: param table, stat table
 
 **Rename right**:
 The permission to change a character's name once on the character list. A rename item grants it when used; the rename spends it.

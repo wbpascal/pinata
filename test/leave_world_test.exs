@@ -8,6 +8,8 @@ defmodule LeaveWorldTest do
 
   @moduletag capture_log: true
 
+  import Ecto.Query
+
   alias Proto.Packets.CharClientBaseCmd
   alias Proto.Packets.UserLoginworldAck
   alias Proto.Packets.UserLoginfailAck
@@ -118,7 +120,7 @@ defmodule LeaveWorldTest do
 
     assert body ==
              <<0x02, 0x18, handle::little-16, 0::64, 0::64, 0::size(128 * 8), 52::little-32, 10::little-32, 0::32,
-               0::32, 0::32, 0::32, 0::size(64 * 8), 6477::little-32, 9844::little-32>>
+               0::32, 15::little-32, 7::little-32, 0::size(64 * 8), 6477::little-32, 9844::little-32>>
 
     {handle, zone}
   end
@@ -361,6 +363,39 @@ defmodule LeaveWorldTest do
     assert :sys.get_state(new).players == %{}
     r = row(cid)
     assert {r.login_x, r.logout_at} == {6477, nil}
+  end
+
+  test "a killed map process ends the stay with the game log row world_lost (map_lost)", %{cid: cid, uid: uid} do
+    Persistence.Repo.active().query!("DELETE FROM game_log")
+    {_wm, zone, _wm_handle, _handle} = checked_entry(cid)
+    {:ok, map} = Zone.MapInstance.whereis(0, "RouN")
+
+    expected = [
+      {"world_entered", uid, cid, "RouN", nil},
+      {"world_lost", uid, cid, "RouN", %{"reason" => "map_lost"}}
+    ]
+
+    log =
+      TestLog.capture(fn ->
+        Process.exit(map, :kill)
+        closed!(zone)
+        wait_until(fn -> stay(cid) == expected end)
+      end)
+
+    assert [_] = Regex.scan(~r/connection closed: map instance lost/, log)
+    refute log =~ "world_lost not written"
+    wait_until(fn -> match?({:ok, pid} when pid != map, Zone.MapInstance.whereis(0, "RouN")) end)
+  end
+
+  # The game log rows of a character, in order.
+  defp stay(cid) do
+    Persistence.Repo.active().all(
+      from(g in Persistence.GameLog,
+        where: g.character_id == ^cid,
+        order_by: g.id,
+        select: {g.type, g.account_id, g.character_id, g.map, g.details}
+      )
+    )
   end
 
   test "a map instance stopped in order saves its players and closes their connections", %{cid: cid} do

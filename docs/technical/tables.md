@@ -53,7 +53,9 @@ Schema of `ItemInfo.shn` (client data table): one row per item (Z27 §6.1). Targ
 `class`, `type`, `equip` and `item_func` are the complete enums of the original server (`ItemClassEnum`,
 `ItemTypeEnum`, `ItemEquipEnum`, `ItemFuncEnum`); any other number stops the start. `equip_slot/1` gives the slot
 number of an `equip` value back. The prices are `buy_price` and `sell_price` in cen, and `buy_fame`,
-`buy_g_token`, `buy_gb_coin` for goods priced in something else.
+`buy_g_token`, `buy_gb_coin` for goods priced in something else. `item_use_skill` is the `InxName` of the
+`GameData.ActiveSkill` row whose delay is the cooldown of using the item (`Zone.ItemUse`); it is not a reference,
+because `-` and names without a skill row occur.
 
 An item whose `ItemInfoServer` row is missing is unknown to every handler: read an item with `GameData.item/1`.
 A dangling `bt_inx` or `use_class` (possible only with `data.strict_references = false`) makes `GameData.follow/2`
@@ -82,6 +84,7 @@ Source: `shn/ItemInfo.shn` (SHN file). Module: `GameData.ItemInfo`. Key: `id`. I
 | `buy_gb_coin` | `BuyGBCoin` | integer |  |
 | `bt_inx` | `BT_Inx` | integer | `BelongTypeInfo` (key) |
 | `item_func` | `ItemFunc` | enum: 0 `none`, 1 `endurekit_wc`, 2 `endurekit_f`, 3 `justrevival`, 4 `change_name`, 5 `change_relation`, 6 `puton_clear` |  |
+| `item_use_skill` | `ItemUseSkill` | string |  |
 
 ## ItemInfoServer
 
@@ -115,6 +118,19 @@ Source: `shn/BelongTypeInfo.shn` (SHN file). Module: `GameData.BelongTypeInfo`. 
 | `no_storage` | `NoStorage` | integer |  |
 | `no_trade` | `NoTrade` | integer |  |
 | `no_delete` | `NoDelete` | integer |  |
+
+## ItemMoney
+
+Schema of `ItemMoney.shn` (client data table, one of the 49 checked tables): one row per good that the original
+sells for other items. Only the good (`IM_ItemIDX`) is read; `IM_MoneyIDX` and `IM_MoneyLot` are not. Pinata sells
+for cen only and refuses these goods (issue 165, point 5; `Zone.Shop.price/1`). The column is not declared as a
+reference to `ItemInfo`, so that a name with no item cannot stop the start.
+
+Source: `shn/ItemMoney.shn` (SHN file). Module: `GameData.ItemMoney`. Key: `item`. Indexes: none.
+
+| Field | Column | Type | Reference |
+|---|---|---|---|
+| `item` | `IM_ItemIDX` | string |  |
 
 ## UseClassTypeInfo
 
@@ -154,6 +170,47 @@ Source: `shn/UseClassTypeInfo.shn` (SHN file). Module: `GameData.UseClassTypeInf
 | `ass` | `Ass` | integer |  |
 | `sen` | `Sen` | integer |  |
 | `sav` | `Sav` | integer |  |
+
+## ItemUseEffect
+
+Schema of `ItemUseEffect.shn` (server data table): what using a consumable does, one row per item `InxName`
+(Z24 §1.2). Each row has three effects A, B and C, each a kind of the original's `UseEffectType` with a value. The
+abstate columns (`UseAbstateName`, `UseAbstateIndex`) are not read.
+
+This version builds only the potions (`potion?/1`): rows whose three effects are HP up (0), SP up (1), both (7,
+99,999 each) or none (6). 51 of the 240 rows of the 2016 data are potions in this sense; every other kind (poison,
+disease and curse removal, abstate, debuff removal, action items) waits for its milestone (`Zone.ItemUse`).
+`item_index` names the `ItemInfo` row by `InxName`; the later row wins when the name repeats there.
+
+Source: `shn/ItemUseEffect.shn` (SHN file). Module: `GameData.ItemUseEffect`. Key: `item_index`. Indexes: none.
+
+| Field | Column | Type | Reference |
+|---|---|---|---|
+| `item_index` | `ItemIndex` | string | `ItemInfo.inx_name` (by name, the later row wins) |
+| `use_effect_a` | `UseEffectA` | enum: 0 `hp_up`, 1 `sp_up`, 2 `poison_remove`, 3 `disease_remove`, 4 `abstate`, 5 `curse_remove`, 6 `none`, 7 `hp_sp_all_up`, 8 `debuff_all_remove`, 9 `action_item` |  |
+| `use_value_a` | `UseValueA` | integer |  |
+| `use_effect_b` | `UseEffectB` | enum: 0 `hp_up`, 1 `sp_up`, 2 `poison_remove`, 3 `disease_remove`, 4 `abstate`, 5 `curse_remove`, 6 `none`, 7 `hp_sp_all_up`, 8 `debuff_all_remove`, 9 `action_item` |  |
+| `use_value_b` | `UseValueB` | integer |  |
+| `use_effect_c` | `UseEffectC` | enum: 0 `hp_up`, 1 `sp_up`, 2 `poison_remove`, 3 `disease_remove`, 4 `abstate`, 5 `curse_remove`, 6 `none`, 7 `hp_sp_all_up`, 8 `debuff_all_remove`, 9 `action_item` |  |
+| `use_value_c` | `UseValueC` | integer |  |
+
+## ActiveSkill
+
+Schema of `ActiveSkill.shn` (client data table, one of the 49 of the Client data check): the active skills. This
+version reads only `InxName`, `CastTime` and `DlyTime` (milliseconds): the use skill of an item
+(`ItemInfo.ItemUseSkill`, for a potion `UsePotion`: cast time 0, delay 3,000 ms) gives the cooldown of item use
+(`Zone.ItemUse`).
+
+`ID` and `InxName` each repeat once in the 2016 data, so the key is the row; a look-up by name
+(`GameData.lookup/3` on `:inx_name`) takes the last row, the rule of a reference by name.
+
+Source: `shn/ActiveSkill.shn` (SHN file). Module: `GameData.ActiveSkill`. Key: the row number. Indexes: `inx_name`.
+
+| Field | Column | Type | Reference |
+|---|---|---|---|
+| `inx_name` | `InxName` | string |  |
+| `cast_time` | `CastTime` | integer |  |
+| `dly_time` | `DlyTime` | integer |  |
 
 ## HairInfo
 
@@ -282,7 +339,7 @@ Source: `tables/TutorialCharacterData/DEFAULT_ITEM.csv` (CSV file). Module: `Gam
 
 ## FieldList
 
-Schema of table `FieldList` of `World/Field.txt` (server data table): one row per map or sub-map range. The map name repeats (`Rou`), so the key is the row. `sub_from` / `sub_to` are `"-"` for a map without sub-map range. `chat` / `shout`: 1 = allowed on the map (Z02 §3). `can_item`: 1 = items may be dropped on the map (Z04 §3.1). `machine` is the original's zone (machine) number of the map, the column named by `ServerInfo/_ServerGroup.txt` (shipped `Fiesta`): a map change between two maps of one machine number is a `0x1809` (Z01 §7.1).
+Schema of table `FieldList` of `World/Field.txt` (server data table): one row per map or sub-map range. The map name repeats (`Rou`), so the key is the row. `sub_from` / `sub_to` are `"-"` for a map without sub-map range. `chat` / `shout`: 1 = allowed on the map (Z02 §3). `machine` is the original's zone (machine) number of the map, the column named by `ServerInfo/_ServerGroup.txt` (shipped `Fiesta`): a map change between two maps of one machine number is a `0x1809` (Z01 §7.1). `can_item`: 1 = item use and drops are allowed on the map (`Zone.ItemUse`, `Zone.Drop`); `can_stone`: 1 = soul stones are allowed (Z04 §3.1, §13.2).
 
 Source: `tables/World/Field/FieldList.csv` (CSV file). Module: `GameData.FieldList`. Key: the row number. Indexes: `map_id_client`.
 
@@ -298,6 +355,7 @@ Source: `tables/World/Field/FieldList.csv` (CSV file). Module: `GameData.FieldLi
 | `shout` | `Shout` | integer |  |
 | `can_item` | `CanItem` | integer |  |
 | `machine` | `Fiesta` | integer |  |
+| `can_stone` | `CanStone` | integer |  |
 
 ## ShineNpc
 
@@ -369,6 +427,32 @@ Source: `tables/World/ChrCommon/Common.csv` (CSV file). Module: `GameData.ChrCom
 |---|---|---|---|
 | `key` | `key` | string |  |
 | `argument` | `argument` | integer |  |
+
+## ClassParam
+
+Schema of table `Param` of the 27 files `World/Param<Class>Server.txt` (server data tables, struct
+`PrimaryParameter`): the class level table, one file per character class with one row per level (1 to 150). The
+files are read in class order (`CharClassManager` @ FUN_00449aa0, Z12 §2.1; `CharClass::cc_Load` @ FUN_0044a3d0,
+Z12 §3.4): 1 Fighter, 2 CleverFighter, 3 Warrior, 4 Gladiator, 5 Knight, 6 Cleric, 7 HighCleric, 8 Paladin,
+9 HolyKnight, 10 Guardian, 11 Archer, 12 HawkArcher, 13 Scout, 14 SharpShooter, 15 Ranger, 16 Mage, 17 WizMage,
+18 Enchanter, 19 Warrock, 20 Wizard, 21 Joker, 22 Chaser, 23 Cruel, 24 Closer, 25 Assassin, 26 Sentinel,
+27 Savior. This version reads the soul stone columns: `soul_hp` / `soul_sp` is the heal of one HP / SP soul stone,
+`max_soul_hp` / `max_soul_sp` the number of stones a character may hold, `price_hp_stone` / `price_sp_stone` the
+price of one stone in cen. The stat columns are not read until milestone 4. Verified against the captures
+(`hp.recover`, `hp.maxnum`, `hp.price`, `sp.recover`, `sp.maxnum`, `sp.price` of `0x3C05`): Cleric level 33 =
+443, 100, 55, 590, 114, 37; Fighter level 40 = 784, 170, 80, 439, 84, 42; Fighter level 1 = 36, 15, 3, 8, 7, 1.
+
+Source: `tables/World` (folder of CSV files, only the 27 files the module names). Module: `GameData.ClassParam`. Key: `{file, table, level}`. Indexes: none.
+
+| Field | Column | Type | Reference |
+|---|---|---|---|
+| `level` | `Level` | integer |  |
+| `soul_hp` | `SoulHP` | integer |  |
+| `max_soul_hp` | `MAXSoulHP` | integer |  |
+| `price_hp_stone` | `PriceHPStone` | integer |  |
+| `soul_sp` | `SoulSP` | integer |  |
+| `max_soul_sp` | `MAXSoulSP` | integer |  |
+| `price_sp_stone` | `PriceSPStone` | integer |  |
 
 ## MobInfo
 

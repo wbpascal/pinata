@@ -6,7 +6,9 @@ defmodule GameData.ItemInfo do
   `class`, `type`, `equip` and `item_func` are the complete enums of the original server (`ItemClassEnum`,
   `ItemTypeEnum`, `ItemEquipEnum`, `ItemFuncEnum`); any other number stops the start. `equip_slot/1` gives the slot
   number of an `equip` value back. The prices are `buy_price` and `sell_price` in cen, and `buy_fame`,
-  `buy_g_token`, `buy_gb_coin` for goods priced in something else.
+  `buy_g_token`, `buy_gb_coin` for goods priced in something else. `item_use_skill` is the `InxName` of the
+  `GameData.ActiveSkill` row whose delay is the cooldown of using the item (`Zone.ItemUse`); it is not a reference,
+  because `-` and names without a skill row occur.
 
   An item whose `ItemInfoServer` row is missing is unknown to every handler: read an item with `GameData.item/1`.
   A dangling `bt_inx` or `use_class` (possible only with `data.strict_references = false`) makes `GameData.follow/2`
@@ -121,7 +123,8 @@ defmodule GameData.ItemInfo do
     :buy_g_token,
     :buy_gb_coin,
     :bt_inx,
-    :item_func
+    :item_func,
+    :item_use_skill
   ]
   defstruct @enforce_keys
 
@@ -147,7 +150,8 @@ defmodule GameData.ItemInfo do
           buy_g_token: integer(),
           buy_gb_coin: integer(),
           bt_inx: integer(),
-          item_func: item_func()
+          item_func: item_func(),
+          item_use_skill: binary()
         }
 
   @impl GameData.Schema
@@ -173,7 +177,8 @@ defmodule GameData.ItemInfo do
         buy_g_token: {"BuyGToken", :integer},
         buy_gb_coin: {"BuyGBCoin", :integer},
         bt_inx: {"BT_Inx", :integer},
-        item_func: {"ItemFunc", {:enum, @item_funcs}}
+        item_func: {"ItemFunc", {:enum, @item_funcs}},
+        item_use_skill: {"ItemUseSkill", :string}
       ],
       indexes: [:inx_name],
       references: [id: GameData.ItemInfoServer, bt_inx: GameData.BelongTypeInfo, use_class: GameData.UseClassTypeInfo]

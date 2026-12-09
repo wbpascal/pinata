@@ -3,6 +3,7 @@ defmodule MapEntryTest do
   # dropping of known but unbuilt packets. Expected bytes are written out from docs/technical/flows/map-entry.md.
   use ExUnit.Case, async: false
   import TestDriver, only: [connect: 1, world_login: 1, char_login: 2, map_login: 1, wait_until: 1]
+  import Ecto.Query
 
   @moduletag capture_log: true
 
@@ -30,7 +31,7 @@ defmodule MapEntryTest do
       })
 
     Factory.item(character.id, 10, 1250)
-    %{cid: character.id}
+    %{cid: character.id, uid: id}
   end
 
   # -- helpers
@@ -113,7 +114,7 @@ defmodule MapEntryTest do
 
     assert body ==
              <<0x02, 0x18, handle::little-16, 0::64, 0::64, 0::size(128 * 8), 52::little-32, 10::little-32, 0::32,
-               0::32, 0::32, 0::32, 0::size(64 * 8), 6477::little-32, 9844::little-32>>
+               0::32, 15::little-32, 7::little-32, 0::size(64 * 8), 6477::little-32, 9844::little-32>>
 
     {handle, zone}
   end
@@ -421,6 +422,40 @@ defmodule MapEntryTest do
     assert [_] = Regex.scan(~r/map entry failed/, log)
   end
 
+  test "a map entry that fails after the load ends the stay with the game log row world_lost", %{cid: cid, uid: uid} do
+    {:ok, real} = GameData.BlockData.load(System.fetch_env!("PINATA_TEST_DATA_DIR"), "RouN")
+    {:ok, map} = Zone.MapInstance.whereis(0, "RouN")
+    blocked = %{real | bits: :binary.copy(<<0xFF>>, byte_size(real.bits))}
+    :sys.replace_state(map, &%{&1 | block_data: blocked})
+    on_exit(fn -> :sys.replace_state(map, &%{&1 | block_data: real}) end)
+    Persistence.Repo.active().query!("DELETE FROM game_log")
+    {wm, handle} = world_login("admin")
+    {body, _wm} = char_login(wm, 0)
+    assert body == ack_1003()
+
+    zone = TestPorts.endpoint(:zone) |> connect() |> send!(map_login(handle))
+    zone = recv!(zone, <<0x04, 0x18, 0x42, 0x01, 0xFF>>)
+    assert TestClient.recv_raw(zone) == {:error, :closed}
+
+    wait_until(fn ->
+      stay(cid) == [
+        {"world_entered", uid, cid, "RouN", nil},
+        {"world_lost", uid, cid, "RouN", %{"reason" => "entry_failed"}}
+      ]
+    end)
+  end
+
+  # The game log rows of a character, in order.
+  defp stay(cid) do
+    Persistence.Repo.active().all(
+      from(g in Persistence.GameLog,
+        where: g.character_id == ^cid,
+        order_by: g.id,
+        select: {g.type, g.account_id, g.character_id, g.map, g.details}
+      )
+    )
+  end
+
   test "a closed Zone connection leaves the map; a new entry on the map succeeds", %{cid: cid} do
     {wm, zone, wm_handle} = checked_entry(cid)
     TestClient.close(zone)
@@ -442,6 +477,20 @@ defmodule MapEntryTest do
       |> first_burst(cid)
 
     assert map_size(:sys.get_state(map).players) == 1
+  end
+
+  test "0x1038 carries the soul stone counters, 0x1802 the stone maxima of the level row" do
+    player =
+      TestDriver.in_world(TestDriver.endpoints(), "stones", "Stones", create: %{hp_stones: 3, sp_stones: 4})
+
+    assert [base] = for(<<0x38, 0x10, _::binary>> = body <- player.first, do: body)
+    assert {:ok, %Proto.Packets.CharClientBaseCmd{hp_stones: 3, sp_stones: 4}} = Proto.decode(base)
+
+    assert [ack] = for(<<0x02, 0x18, _::binary>> = body <- player.first, do: body)
+
+    assert {:ok, %Proto.Packets.MapLoginAck{param: %{max_hp_stone: 15, max_sp_stone: 7}}} = Proto.decode(ack)
+
+    TestDriver.leave!([player])
   end
 
   describe "the item boxes of the map login" do
