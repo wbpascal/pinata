@@ -44,7 +44,8 @@ defmodule Zone.Items do
   The builders (`box_packets/1`, `cell_change/3`, `equip_change/3`) rely on every `Instance` encoding: `new/2`
   checked it. A flow that changes an attribute checks its range before it builds. The item flows of milestone 3 read
   this struct in `Zone.Handler.t().items` and replace it after a successful `Persistence` call
-  (`docs/technical/flow-modules.md`, "Item flows").
+  (`docs/technical/flow-modules.md`, "Item flows"). `Zone.ItemMove` (item moves) is the first: it changes the item
+  state with `put/2`, `delete/3` and `with_lot/2` and reads it with `fetch/3`, `first_empty/3` and `stackable?/1`.
   """
 
   import Bitwise
@@ -127,6 +128,36 @@ defmodule Zone.Items do
       %{} -> {:error, :empty}
     end
   end
+
+  @doc "The item state with the instance in its cell (`{instance.box, instance.slot}`), replacing any occupant."
+  @spec put(t(), Instance.t()) :: t()
+  def put(%__MODULE__{cells: cells} = items, %Instance{box: box, slot: slot} = instance),
+    do: %{items | cells: Map.put(cells, {box, slot}, instance)}
+
+  @doc "The item state without an occupant in the cell."
+  @spec delete(t(), 8 | 9, integer()) :: t()
+  def delete(%__MODULE__{cells: cells} = items, box, slot), do: %{items | cells: Map.delete(cells, {box, slot})}
+
+  @doc """
+  The lowest slot in `0..size - 1` of the box without an occupant; `:error` when every one is occupied. An unknown or
+  unreadable instance occupies its cell.
+  """
+  @spec first_empty(t(), 8 | 9, pos_integer()) :: {:ok, non_neg_integer()} | :error
+  def first_empty(%__MODULE__{cells: cells}, box, size) do
+    case Enum.find(0..(size - 1)//1, &(not Map.has_key?(cells, {box, &1}))) do
+      nil -> :error
+      slot -> {:ok, slot}
+    end
+  end
+
+  @doc "Whether the instance is a stack: its attribute is a lot (the original's `IsLot`)."
+  @spec stackable?(Instance.t()) :: boolean()
+  def stackable?(%Instance{attr: attr}), do: is_struct(attr, ItemAttr.Lot)
+
+  @doc "The stackable instance with another lot (field and attribute)."
+  @spec with_lot(Instance.t(), pos_integer()) :: Instance.t()
+  def with_lot(%Instance{attr: %ItemAttr.Lot{} = attr} = instance, lot) when is_integer(lot) and lot > 0,
+    do: %{instance | lot: lot, attr: %{attr | lot: lot}}
 
   @doc "The instances of a box, in slot order."
   @spec instances(t(), 8 | 9) :: [Instance.t()]

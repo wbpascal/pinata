@@ -148,4 +148,44 @@ defmodule Zone.ItemsTest do
 
     assert [%{items: <<_size, 0x00, 0x24, 1250::little-16, ^bytes::binary>>}] = Items.box_packets(items)
   end
+
+  test "put/2 and delete/3 replace and empty a cell" do
+    items = items([row(9, 0, 3500, %{lot: 10}), row(9, 1, @no_row)])
+    {:ok, a} = Items.fetch(items, 9, 0)
+    moved = %{a | slot: 4}
+
+    items = items |> Items.delete(9, 0) |> Items.put(moved)
+    assert Items.fetch(items, 9, 0) == {:error, :empty}
+    assert Items.fetch(items, 9, 4) == {:ok, moved}
+
+    # put/2 replaces any occupant, delete/3 removes a skipped one too
+    items = Items.put(items, %{a | slot: 1})
+    assert {:ok, %Instance{slot: 1}} = Items.fetch(items, 9, 1)
+    assert Items.fetch(Items.delete(items, 9, 1), 9, 1) == {:error, :empty}
+    assert Items.delete(items, 9, 30) == items
+  end
+
+  test "first_empty/3: the lowest slot without an occupant; skipped instances occupy their cell" do
+    items =
+      items([row(9, 0, 3500), row(9, 1, @no_row), row(9, 2, 1250, %{attributes: %{"bogus" => 1}}), row(8, 3, 1250)])
+
+    assert Items.first_empty(items, 9, 48) == {:ok, 3}
+    assert Items.first_empty(items, 8, 48) == {:ok, 0}
+    assert Items.first_empty(items, 9, 3) == :error
+    assert Items.first_empty(items([]), 9, 48) == {:ok, 0}
+  end
+
+  test "stackable?/1: a lot attribute" do
+    items = items([row(9, 0, 3500, %{lot: 10}), row(9, 1, 1250)])
+    {:ok, potion} = Items.fetch(items, 9, 0)
+    {:ok, weapon} = Items.fetch(items, 9, 1)
+    assert Items.stackable?(potion)
+    refute Items.stackable?(weapon)
+  end
+
+  test "with_lot/2 sets the lot of the field and of the attribute" do
+    {:ok, potion} = Items.fetch(items([row(9, 0, 3500, %{lot: 10})]), 9, 0)
+    assert %Instance{lot: 4, attr: %ItemAttr.Lot{lot: 4}} = Items.with_lot(potion, 4)
+    assert Items.cell_change({9, 0}, {9, 0}, Items.with_lot(potion, 6)) |> hex() == "013000240024ac0d06"
+  end
 end
