@@ -1,20 +1,23 @@
 # Flow modules of the Zone connection
 
 The rule for every request of the client on the Zone connection that is more than one packet in and one packet out:
-the map change, the GM commands, the NPC menu and the rename item now, more item flows of milestone 3 next.
+the map change, GM commands, NPC menu, rename item, item use and inventory moves are built; the other item flows of
+milestone 3 come next.
 
 ## What a flow is
 
 A flow is one request of the client on the Zone connection, from its packet to its answer: the check of the packet,
 the effect on the map instance, the cluster or the database, and the answer packets and log lines. Each flow lives in
-one module of the `Zone` part. Four are built:
+one module of the `Zone` part. Six are built:
 
 | Flow | Module | Tag | Diagram |
 |---|---|---|---|
 | map change: gate menu, server menu answer, town portal, `&linkto` | `Zone.Link` | `:map_change` | [`flows/map-change.md`](flows/map-change.md) |
-| GM commands: the frame, `&adminlevel`, `&hide`, `&show`, `&dimension`, `&kickout` | `Zone.GmCommand` | `:gm` | [`flows/gm-commands.md`](flows/gm-commands.md) |
+| GM commands: the frame, `&adminlevel`, `&hide`, `&show`, `&dimension`, `&kickout`, `&sethp`, `&setsp`; the item flows `&makeitem`, `&getmoney`, `&cleariv` | `Zone.GmCommand` | `:gm` | [`flows/gm-commands.md`](flows/gm-commands.md) |
 | NPC menu and the open NPC: click `0x200A`, answer `0x201D`, end of trade `0x200B`, the shop windows | `Zone.NpcMenu` | `:npc` | [`flows/npc-menu.md`](flows/npc-menu.md) |
 | rename item: `0xB410` gives the rename right | `Zone.RenameItem` | `:rename_item` | [`flows/character-rename.md`](flows/character-rename.md) |
+| item use: `0x3015`, the abort `0x3019`, the potions and their cooldown | `Zone.ItemUse` | `:item_use` | [`flows/item-use.md`](flows/item-use.md) |
+| item moves: `0x300B`, `0x300D` | `Zone.ItemMove` | `:item_move` | [`flows/item-move.md`](flows/item-move.md) |
 
 ## What a flow module holds
 
@@ -60,7 +63,8 @@ The handler names no request and no result of a flow.
   else. A flow does not call `Logger`; `Net.Connection` adds the part and the peer address.
 - A log line that goes with an answer comes before the send, so a reader of the answer finds the line written.
 - A flow changes only the state fields it owns, and its moduledoc names them (`Zone.Link`: `step`, `presence`,
-  `menu`, `npc` (cleared on every map change); `Zone.GmCommand`: none; `Zone.NpcMenu`: `npc`; `Zone.RenameItem`: `items`).
+  `menu`, `npc` (cleared on every map change); `Zone.GmCommand`: none; `Zone.NpcMenu`: `npc`; `Zone.ItemUse`: `items`,
+  `cooldowns`; `Zone.ItemMove` and `Zone.RenameItem`: `items`).
 - One flow hands over to another only by returning the other's effect (`&linkto`: `Zone.GmCommand.packet/2` returns
   `Zone.Link.linkto/3`; the click on a Gate NPC: `Zone.NpcMenu.result/2` returns the result of `Zone.Link.click/3`,
   a pure function), never by calling its `perform/1`.
@@ -84,16 +88,27 @@ item flow follows the rule above with these additions:
   `Zone.Items.equip_change/3` for `0x3002`) only on `:ok`. A count of 0 (the stored state differs from the item
   state) or a database failure closes the connection with one `error` line.
 
-The first item flow is the rename item (`Zone.RenameItem`, `0xB410`): `Persistence.grant_rename_right/3` takes one
-from the lot, then `result/2` changes the item state with `Zone.Items.take_one/2` and sends `0x3001`. `Zone.Items`
-holds the shared part (the item state, the lookup of a cell, `take_one/2`, the builders of `0x1047`, `0x3001` and
-`0x3002`).
+GM commands (`&makeitem`, `&getmoney` and `&cleariv`, `Zone.GmCommand`,
+[`flows/gm-commands.md`](flows/gm-commands.md)), inventory moves `0x300B` and `0x300D` (`Zone.ItemMove`,
+[`flows/item-move.md`](flows/item-move.md)) and item use (`Zone.ItemUse`, [`flows/item-use.md`](flows/item-use.md)).
+Rename items (`Zone.RenameItem`, `0xB410`, [`flows/character-rename.md`](flows/character-rename.md)) consume one
+item and grant the character's rename right. Item use reads the live player (map, level, class, HP and SP decide the
+checks) and heals on the map instance after the `use_item/1` write (`Zone.Presence.heal/3`). `Zone.Items` holds the
+shared item state, cell lookup and builders of `0x1047`, `0x3001` and `0x3002`; `take_one/2` updates the stack after
+a successful use or rename-right grant. It constructs GM items with `fresh_gm/2`, finds an inventory cell with
+`free_slot/1` (48 cells), and updates state with `put/2`,
+`put_stored/2`, `delete/3`, `put_cen/2` and `with_lot/2`. `Zone.ItemMove` also uses `fetch/3`, `first_empty/3` and
+`stackable?/1`. Item-move and rename-item flows that do not call the map instance are tested without one, building
+state from `Zone.Items.load/3` (`test/zone/item_move_test.exs`, `test/zone/rename_item_test.exs`).
 
 ## Testing a flow
 
 A flow is tested through its own module, without sockets (`test/zone/link_test.exs`,
-`test/zone/gm_command_flow_test.exs`, `test/zone/npc_menu_test.exs`, `test/zone/rename_item_test.exs`). The test process is the connection: it enters a character into a map instance
-of world 200 (`Zone.Presence.enter/3`, `Zone.Presence.login_complete/1`) and builds the `%Zone.Handler{}` state. An item flow that reads only the item state needs no map instance: `test/zone/rename_item_test.exs` builds the state from `Zone.Items.load/3` alone.
+`test/zone/gm_command_flow_test.exs`, `test/zone/npc_menu_test.exs`, `test/zone/rename_item_test.exs`,
+`test/zone/item_use_test.exs`, `test/zone/item_move_test.exs`). The test process is the connection: it enters a
+character into a map instance of world 200 (`Zone.Presence.enter/3`, `Zone.Presence.login_complete/1`) and builds the
+`%Zone.Handler{}` state. Item flows that read only the item state need no map instance; the rename-item and item-move
+tests build the state from `Zone.Items.load/3` alone.
 `TestFlow.run/1` (`test/support/test_flow.ex`) takes what `packet/2` returned and carries the effects out as
 `Net.Connection` does: a send is collected, a log line is written as `Zone: <message>, peer flow-test`, a close as
 `Zone: connection closed: <reason>, peer flow-test` and ends the run, a perform goes through `Zone.Handler.perform/1`
@@ -101,8 +116,9 @@ and `Zone.Handler.handle_info/2`. The test asserts the sent packets, the state a
 lines (level, part, text). Every refusal gets its packets and its line, every outcome its state. A pure step is also
 asserted on its own (`result/2` with a hand-built result).
 
-The socket tests (`test/map_change_test.exs`, `test/gm_command_test.exs`, `test/npc_menu_test.exs`, `test/rename_right_test.exs`) and the replay tests stay for what other
-connections see and for the bytes on the wire.
+The socket tests (`test/map_change_test.exs`, `test/gm_command_test.exs`, `test/npc_menu_test.exs`,
+`test/rename_right_test.exs`, `test/item_use_test.exs`, `test/item_move_test.exs`) and the replay tests stay for what
+other connections see and for the bytes on the wire.
 
 ## Adding a flow
 
@@ -111,7 +127,8 @@ connections see and for the bytes on the wire.
 2. A tag for the flow (an atom, such as `:map_change`); `packet/2` returns `{:perform, {tag, request}}`.
 3. In `Zone.Handler`: the `handle_packet/2` clauses for its packets and steps, one `perform/1` clause and one
    `handle_info/2` clause for the tag.
-4. When its `perform/1` calls the map instance: the tag in `@map_call_tags` of `Zone.Handler`, the tag list of the `{tag, {:error, :map_lost}}`,
+4. Only for a flow whose `perform/1` calls the map instance (`Zone.ItemMove` and `Zone.RenameItem` do not): the tag in
+   `@map_call_tags` of `Zone.Handler`, the tag list of the `{tag, {:error, :map_lost}}`,
    `{tag, {:error, :map_timeout}}` and `{tag, {:error, {:removal_timeout, outcome}}}` clauses of
    `Zone.Handler.handle_info/2`.
 5. A test file in `test/zone/` that calls the module directly through `TestFlow.run/1`.

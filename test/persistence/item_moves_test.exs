@@ -1,0 +1,188 @@
+defmodule Persistence.ItemMovesTest do
+  # The item move operations of Persistence (move, exchange, merge, split-and-merge, split) and their game log rows.
+  # Tests of the inside of the boundary: they may call `Persistence.Repo.active/0`.
+  use ExUnit.Case, async: false
+
+  @moduletag capture_log: true
+
+  import Ecto.Query
+
+  alias Persistence.GameLog
+
+  setup do
+    repo = Persistence.Repo.active()
+    :ok = TestSessions.empty_accounts()
+    repo.query!("DELETE FROM game_log")
+    {:ok, uid} = Persistence.create_account("mover", "pw")
+    Application.put_env(:pinata, :clock_source, TestClock)
+    TestClock.set(1_794_733_600_925_868)
+    on_exit(fn -> Application.delete_env(:pinata, :clock_source) end)
+
+    c = Factory.character(uid, %{name: "Mover"})
+    %{c: c, owner: %{world_id: c.world_id, account_id: uid, character_id: c.id}}
+  end
+
+  defp repo, do: Persistence.Repo.active()
+
+  # seeds {slot, item_id, lot} into box 9; the held instances by slot
+  defp seed!(c, seeds) do
+    for {slot, item_id, lot} <- seeds do
+      Factory.item_instance(%{owner: {:character, c.id}, box: 9, slot: slot, item_id: item_id, lot: lot, attr: nil})
+    end
+
+    held(c)
+  end
+
+  defp held(c) do
+    {:ok, %{instances: rows}} = Persistence.load_items(c.world_id, c.account_id, c.id)
+    Map.new(rows, &{&1.slot, Map.take(&1, [:key, :box, :slot, :lot])})
+  end
+
+  defp cells(c), do: Factory.item_instances({:character, c.id})
+
+  defp log_rows do
+    repo().all(
+      from(g in GameLog,
+        order_by: g.id,
+        select: %{
+          type: g.type,
+          account_id: g.account_id,
+          character_id: g.character_id,
+          item_key: g.item_key,
+          item_id: g.item_id,
+          count: g.count,
+          map: g.map,
+          details: g.details,
+          logged_at: g.logged_at
+        }
+      )
+    )
+  end
+
+  defp stale(held), do: %{held | lot: held.lot + 1}
+
+  test "move_item/3 moves the instance and writes no game log row", %{c: c, owner: owner} do
+    %{0 => a} = seed!(c, [{0, 3500, 10}])
+    assert Persistence.move_item(owner, a, {9, 5}) == :ok
+    assert cells(c) == [{9, 5, 3500, 10}]
+    assert %{5 => %{key: key}} = held(c)
+    assert key == a.key
+    assert log_rows() == []
+
+    assert Persistence.move_item(owner, stale(%{a | slot: 5}), {9, 6}) == {:error, :mismatch}
+    assert cells(c) == [{9, 5, 3500, 10}]
+    assert log_rows() == []
+  end
+
+  test "move_item/3 to an occupied cell is a mismatch", %{c: c, owner: owner} do
+    %{0 => a} = seed!(c, [{0, 3500, 10}, {1, 1250, 1}])
+    assert Persistence.move_item(owner, a, {9, 1}) == {:error, :mismatch}
+    assert cells(c) == [{9, 0, 3500, 10}, {9, 1, 1250, 1}]
+  end
+
+  test "exchange_items/3: the keys travel with the instances, in either argument order; no row", %{c: c, owner: owner} do
+    %{0 => a, 1 => b} = seed!(c, [{0, 3500, 10}, {1, 1250, 1}])
+    assert a.key < b.key
+
+    assert Persistence.exchange_items(owner, a, b) == :ok
+    assert cells(c) == [{9, 0, 1250, 1}, {9, 1, 3500, 10}]
+    assert %{0 => %{key: kb}, 1 => %{key: ka}} = held(c)
+    assert {ka, kb} == {a.key, b.key}
+    refute repo().exists?(from(i in Persistence.ItemInstance, where: i.slot == -1))
+
+    # the first argument has the higher key now
+    %{0 => b2, 1 => a2} = held(c)
+    assert Persistence.exchange_items(owner, b2, a2) == :ok
+    assert cells(c) == [{9, 0, 3500, 10}, {9, 1, 1250, 1}]
+    assert %{0 => %{key: ^ka}, 1 => %{key: ^kb}} = held(c)
+    refute repo().exists?(from(i in Persistence.ItemInstance, where: i.slot == -1))
+    assert log_rows() == []
+
+    %{0 => a3, 1 => b3} = held(c)
+    assert Persistence.exchange_items(owner, a3, stale(b3)) == {:error, :mismatch}
+    assert cells(c) == [{9, 0, 3500, 10}, {9, 1, 1250, 1}]
+    assert log_rows() == []
+  end
+
+  test "merge_items/4 deletes the source, adds its lot to the target and writes item_merged", %{c: c, owner: owner} do
+    %{0 => target, 9 => source} = seed!(c, [{0, 3500, 6}, {9, 3500, 4}])
+    assert Persistence.merge_items(owner, source, target, 3500) == :ok
+    assert cells(c) == [{9, 0, 3500, 10}]
+
+    assert [row] = log_rows()
+
+    assert row == %{
+             type: "item_merged",
+             account_id: owner.account_id,
+             character_id: c.id,
+             item_key: source.key,
+             item_id: 3500,
+             count: 4,
+             map: nil,
+             details: %{"into_key" => target.key},
+             logged_at: ~U[2026-11-15 09:06:40Z]
+           }
+  end
+
+  test "merge_items/4 with a stale lot writes nothing", %{c: c, owner: owner} do
+    %{0 => target, 9 => source} = seed!(c, [{0, 3500, 6}, {9, 3500, 4}])
+    # the lower key is the target: its statement runs first and the source's stale lot fails second
+    assert Persistence.merge_items(owner, stale(source), target, 3500) == {:error, :mismatch}
+    assert cells(c) == [{9, 0, 3500, 6}, {9, 9, 3500, 4}]
+    assert log_rows() == []
+  end
+
+  test "move_item_lot/5 moves part of the source onto the target and writes item_lot_moved", %{c: c, owner: owner} do
+    %{0 => target, 1 => source} = seed!(c, [{0, 3500, 40}, {1, 3500, 30}])
+    assert Persistence.move_item_lot(owner, source, target, 3500, 10) == :ok
+    assert cells(c) == [{9, 0, 3500, 50}, {9, 1, 3500, 20}]
+
+    assert log_rows() == [
+             %{
+               type: "item_lot_moved",
+               account_id: owner.account_id,
+               character_id: c.id,
+               item_key: source.key,
+               item_id: 3500,
+               count: 10,
+               map: nil,
+               details: %{"into_key" => target.key},
+               logged_at: ~U[2026-11-15 09:06:40Z]
+             }
+           ]
+
+    held = held(c)
+    assert Persistence.move_item_lot(owner, held[1], stale(held[0]), 3500, 5) == {:error, :mismatch}
+    assert cells(c) == [{9, 0, 3500, 50}, {9, 1, 3500, 20}]
+    assert length(log_rows()) == 1
+  end
+
+  test "split_item/5 creates the new instance, returns its key and writes item_split", %{c: c, owner: owner} do
+    %{0 => source} = seed!(c, [{0, 3500, 10}])
+    assert {:ok, key} = Persistence.split_item(owner, source, {9, 9}, 3500, 4)
+    assert cells(c) == [{9, 0, 3500, 6}, {9, 9, 3500, 4}]
+    assert %{9 => %{key: ^key}} = held(c)
+
+    new = repo().get!(Persistence.ItemInstance, key)
+    assert {new.upgrade, new.expires_at, new.attributes} == {0, nil, %{}}
+
+    assert log_rows() == [
+             %{
+               type: "item_split",
+               account_id: owner.account_id,
+               character_id: c.id,
+               item_key: key,
+               item_id: 3500,
+               count: 4,
+               map: nil,
+               details: %{"from_key" => source.key, "box" => 9, "slot" => 9},
+               logged_at: ~U[2026-11-15 09:06:40Z]
+             }
+           ]
+
+    assert Persistence.split_item(owner, stale(held(c)[0]), {9, 10}, 3500, 2) == {:error, :mismatch}
+    assert Persistence.split_item(owner, held(c)[0], {9, 9}, 3500, 2) == {:error, :mismatch}
+    assert cells(c) == [{9, 0, 3500, 6}, {9, 9, 3500, 4}]
+    assert length(log_rows()) == 1
+  end
+end

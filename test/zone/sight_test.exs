@@ -44,6 +44,8 @@ defmodule Zone.SightTest do
     struct!(
       %Zone.Player{
         character: character,
+        max_hp: character.hp,
+        max_sp: character.sp,
         world_no: 0,
         map: "Rou",
         x: x,

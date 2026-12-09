@@ -33,6 +33,8 @@ defmodule Zone do
       GameData.ItemInfoServer,
       GameData.BelongTypeInfo,
       GameData.UseClassTypeInfo,
+      GameData.ItemUseEffect,
+      GameData.ActiveSkill,
       GameData.MobInfo,
       GameData.MapInfo,
       GameData.TownPortal,

@@ -123,6 +123,9 @@ sequenceDiagram
      set as at a leave, but no game log row: a map change is never logged) and `leave/2` on the map instance; then
      `Cluster.Sessions.reserve/2` and `0x180A` with the node's `public_host`, its Zone port and the session
      handle. The connection goes to step `:left`: it saves nothing more and stays open until the client closes it.
+     A reserve the session refuses (`{:error, :no_session}`: the player is saved and off the map, and no ticket
+     exists) ends the stay: the connection writes the game log row `world_lost` (`no_session`,
+     `Zone.Presence.lost/2`) and closes with `map change failed: no session`.
      A removal that gets no answer in 5 s: the save with `{:map_change, minutes}` is already made; the connection
      adds the leave (`{:leave, 0}`: the `world_left` row with `play_minutes` 0, the logout time again), writes
      `left the world: ...` (or `save at leave failed: ...`) and closes with `map instance did not answer`. No
@@ -156,7 +159,9 @@ sequenceDiagram
 - It lives in the WorldManager session process (`reservation` of `WorldManager.Handler`, a `Cluster.Reservation` of kind `:map_change`, with
   the target map, position, node and the player struct). There is no timer: it ends with the session, with the
   next `0x1001` or with `0x0C18 {1}` (one `info` line; the client went back to the character list between two
-  maps, the player is saved already).
+  maps, the player is saved already), or with a kick. A reservation of kind `:map_change` that ends unredeemed in
+  any of these ways ends the stay in the world: the session writes the game log row `world_lost`
+  (`ticket_dropped`, `Persistence.record_world_lost/3`), at the session's end in `WorldManager.Handler.terminate/1`.
 - While it is open the session has no Zone connection (the old one is left out at the reserve), so `0x1001` always
   voids the reservation and never answers `0x145`.
 - `reserve` is accepted only from the session's current Zone connection. When the session waits in
@@ -167,7 +172,9 @@ sequenceDiagram
   `:wrong_character`. Only a success uses it up.
 - **The client never arrives**: the player is saved (old map and position) and removed already. When the session
   ends (the client quits or is lost), the reservation goes with the session process; the old Zone connection sees
-  the session end and closes. Nothing is on any map.
+  the session end and closes. Nothing is on any map. The session writes the game log row `world_lost`
+  (`ticket_dropped`) when it drops the reservation; a client that keeps its WorldManager connection open keeps the
+  stay open, and the heartbeat timeout of the connection ends a dead one.
 - `Cluster.Sessions.reserve/2` on a session without a character in the world answers `{:error, :no_session}`.
 
 ## Codes

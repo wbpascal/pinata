@@ -100,7 +100,7 @@ defmodule GameDataTest do
 
   test "the tables of the Zone part load without warnings" do
     assert {:ok, tables, []} = GameData.Loader.parse(@dir, Zone.game_data(), true)
-    assert map_size(tables) == 15
+    assert map_size(tables) == 17
     assert {:ok, %{sight: 1600}} = GameData.fetch(GameData.MapInfo, "RouN")
 
     counts = %{
@@ -117,10 +117,35 @@ defmodule GameDataTest do
       GameData.ItemInfo => 14_989,
       GameData.ItemInfoServer => 14_989,
       GameData.BelongTypeInfo => 11,
-      GameData.UseClassTypeInfo => 39
+      GameData.UseClassTypeInfo => 39,
+      GameData.ItemUseEffect => 240,
+      GameData.ActiveSkill => 2791
     }
 
     for {schema, count} <- counts, do: assert(map_size(tables[schema].rows) == count)
+  end
+
+  test "item use tables" do
+    rows = GameData.all(GameData.ItemUseEffect)
+    assert length(rows) == 240
+    assert Enum.count(rows, &GameData.ItemUseEffect.potion?/1) == 51
+
+    assert {:ok, row} = GameData.fetch(GameData.ItemUseEffect, "BestLowHpPotion")
+
+    assert %GameData.ItemUseEffect{
+             use_effect_a: :hp_up,
+             use_value_a: 250,
+             use_effect_b: :none,
+             use_effect_c: :none
+           } = row
+
+    assert {:ok, %GameData.ItemInfo{id: 3500, item_use_skill: "UsePotion"}} = GameData.follow(row, :item_index)
+
+    assert %GameData.ActiveSkill{cast_time: 0, dly_time: 3000} =
+             List.last(GameData.lookup(GameData.ActiveSkill, :inx_name, "UsePotion"))
+
+    assert [%{can_item: 0} | _] = GameData.lookup(GameData.FieldList, :map_id_client, "EldPri")
+    assert [%{can_item: 1} | _] = GameData.lookup(GameData.FieldList, :map_id_client, "RouN")
   end
 
   test "item tables" do
