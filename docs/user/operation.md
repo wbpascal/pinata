@@ -197,6 +197,8 @@ A column that does not apply to an event type is null. Two indexes serve the usu
 | `world_left` | a character leaves the world: back to character select, quit, a lost connection, a second login, a stop of the server | `account_id`, `character_id`, `map` (the saved map), `details` `{"play_minutes": n}` |
 | `world_lost` | a stay in the world ends without a leave save: see the reasons below | `account_id`, `character_id`, `map` (the map of the character's last save, where it enters next), `details` `{"reason": r}` |
 | `item_created` | a character is created: one row per starting item; a character skips the tutorial: one row per tutorial item given | `account_id`, `character_id`, `item_key`, `item_id`, `count`, `details` `{"box": b, "slot": s}` |
+| `rename_right_granted` | a character uses a rename item and gets the rename right | `account_id`, `character_id`, `item_key`, `item_id`, `count` 1, `details` `{"box": 9, "slot": s, "lot_after": n, "resets_relations": true or false}` |
+| `character_renamed` | a character is renamed by its rename right on the character list | `account_id`, `character_id`, `details` `{"slot": n, "old_name": hex, "new_name": hex, "resets_relations": true or false}`; the names as hex text of their bytes |
 | `item_used` | a character uses an item (a potion), one row per use | `account_id`, `character_id`, `map`, `item_key`, `item_id`, `count` 1, `details` `{"lot_after": n}` (the lot left in the cell, 0 when the last piece was used) |
 
 | `gm_item_created` | a GM made an item with `&makeitem` | `account_id`, `character_id` (the GM's), `actor_account_id` (the GM's account), `item_key`, `item_id`, `count` (the lot), `details` `{"box": 9, "slot": s}` |
@@ -347,9 +349,13 @@ The in-game clock and the stored dates shown to the client (for example the King
 
 A character name has 1 to 20 bytes, no space, and must pass `shn/BadNameFilter.shn` of the data directory. The Sentinel class needs a character of the level in the row `ChrLevel_CanCreateSen` of `shn/SingleData.shn` on the same account and world. The starting values (map, position, level, items, skills, shortcuts) come from `tables/DefaultCharacterData/*.csv` of the data directory. A change to these files needs a restart.
 
-A rename on the character list follows the same rules with at most 16 bytes, and a name already used in the world is refused whatever the letter case; the rename right (rename by item) is always refused in this version.
+A rename on the character list follows the same rules with at most 16 bytes, and a name already used in the world is refused whatever the letter case. The rename by the rename right is described under "Rename items".
 
 A database created by an earlier build must be deleted: the initial migration gained columns and tables.
+
+## Rename items
+
+"Name Change (Basic)" (`F_ChangeName`, item 30175) gives the character the rename right when the player uses it in the world; one item is taken. The client then offers the rename on the character list at the next visit, and the rename spends the right. A character holds at most one right: a second rename item is refused ("Already used the Name change- premium item.") and stays in the inventory. "Name Change (Premium)" (`F_ChangeRelation`, item 30176) does the same and is meant to reset the character's relations as well; this version has no relations, so it only gives the right. No NPC sells either item: the GM command `&makeitem` is their source. The game log gets `rename_right_granted` for the use and `character_renamed` for the rename.
 
 ## Deleted characters
 

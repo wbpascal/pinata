@@ -48,8 +48,9 @@ defmodule Replay.Setups do
 
   @doc """
   Setup of `re-data/captures/26_11_16_37b_char-select-rename-refusals.md`. The account `admin` and the characters
-  `Test1235`, `Test2` and `X37-Ren` (created as `X37Del` in capture 37 and renamed by the capture's prep). The rename
-  right of `Test2` is not set up: character rename is milestone 2.
+  `Test1235`, `Test2` and `X37-Ren` (created as `X37Del` in capture 37 and renamed by the capture's prep). `Test2` has
+  the rename right of the basic item (`rename_right`; the capture's prep made the `tCharacterChangeID` row), so its
+  `AVATAR` shows `01 00 01000000`.
   """
   @spec char_select_rename_refusals() :: :ok
   def char_select_rename_refusals do
@@ -58,7 +59,8 @@ defmodule Replay.Setups do
     :ok =
       test1235(account_id, %{kq_x: 5771, kq_y: 8796, kq_date: ~U[2026-11-16 10:21:06Z]}, [{10, 1250}])
 
-    :ok = test2(account_id, %{level: 33, kq_x: 5758, kq_y: 8789, kq_date: ~U[2026-11-15 18:51:23Z]})
+    attrs = %{level: 33, kq_x: 5758, kq_y: 8789, kq_date: ~U[2026-11-15 18:51:23Z], rename_right: true}
+    :ok = test2(account_id, attrs)
 
     _ =
       Factory.character(account_id, %{

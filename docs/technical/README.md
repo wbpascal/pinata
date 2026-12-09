@@ -34,7 +34,8 @@ chat, leaving the world, map changes, GM commands, NPC menus, item use and inven
 [`flows/movement.md`](flows/movement.md), [`flows/sight.md`](flows/sight.md), [`flows/actions.md`](flows/actions.md),
 [`flows/chat.md`](flows/chat.md), [`flows/leave-world.md`](flows/leave-world.md), [`flows/map-change.md`](flows/map-change.md),
 [`flows/gm-commands.md`](flows/gm-commands.md), [`flows/npc-menu.md`](flows/npc-menu.md),
-[`flows/item-use.md`](flows/item-use.md), [`flows/item-move.md`](flows/item-move.md)). Map instances relay player
+[`flows/character-rename.md`](flows/character-rename.md), [`flows/item-use.md`](flows/item-use.md),
+[`flows/item-move.md`](flows/item-move.md)). Map instances relay player
 actions and update sight; WorldManager handles whispers ([`flows/whisper.md`](flows/whisper.md)). `Persistence` owns
 `accounts`, `characters`, `item_instances`, `character_skills`, `character_shortcuts` and `game_log`; the other
 libraries are almost empty.

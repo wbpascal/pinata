@@ -78,8 +78,9 @@ defmodule Zone.Handler do
   (`Zone.GmCommand`, flow: `docs/technical/flows/gm-commands.md`; its item and money commands `&makeitem`,
   `&getmoney` and `&cleariv` are the first item flows and change `items`) and the NPC menu with the open NPC (the click
   `0x200A`, the answer `0x201D`, the end of trade `0x200B` in the world, and the range check of the open NPC on every
-  move and stop; `Zone.NpcMenu`, flow: `docs/technical/flows/npc-menu.md`) and the item moves (`0x300B`, `0x300D`, refused
-  in the step `:loading`, checked against the item state in `:in_world`; `Zone.ItemMove`, flow:
+  move and stop; `Zone.NpcMenu`, flow: `docs/technical/flows/npc-menu.md`), the rename item `0xB410`
+  (`Zone.RenameItem`, flow: `docs/technical/flows/character-rename.md`), item moves (`0x300B`, `0x300D`, refused in
+  the step `:loading`, checked against the item state in `:in_world`; `Zone.ItemMove`, flow:
   `docs/technical/flows/item-move.md`) and item use (`0x3015` and `0x3019`; `Zone.ItemUse`, flow:
   `docs/technical/flows/item-use.md`, with the field `cooldowns`: the use skill cooldowns, emptied at every `0x1803`)
   live in their flow modules. The handler dispatches
@@ -122,6 +123,7 @@ defmodule Zone.Handler do
   alias Proto.Packets.MenuServermenuAck
   alias Proto.Packets.MiscServerparameterAck
   alias Proto.Packets.MiscServerparameterReq
+  alias Proto.Packets.UserConnectionChangeCharIdItemUseReq
   alias Zone.MapEntry.Placeholders
 
   # above it the relayed 0x201F can exceed the frame limit of Net.Connection
@@ -294,6 +296,16 @@ defmodule Zone.Handler do
   def handle_packet(%__MODULE__{step: step} = state, %MiscServerparameterReq{}) when step in [:loading, :in_world],
     do: {state, [{:perform, :server_parameters}]}
 
+  # The rename item flow (Zone.RenameItem); in the loading step it answers 0x20B1.
+  def handle_packet(%__MODULE__{step: :loading} = state, %UserConnectionChangeCharIdItemUseReq{} = packet),
+    do: Zone.RenameItem.packet(state, packet)
+
+  def handle_packet(
+        %__MODULE__{step: :in_world, items: %Zone.Items{}} = state,
+        %UserConnectionChangeCharIdItemUseReq{} = packet
+      ),
+      do: Zone.RenameItem.packet(state, packet)
+
   # The item moves (Zone.ItemMove): refused while loading, checked against the item state in the world.
   def handle_packet(%__MODULE__{step: step, items: %Zone.Items{}} = state, %ItemRelocReq{} = packet)
       when step in [:loading, :in_world],
@@ -374,6 +386,7 @@ defmodule Zone.Handler do
   def handle_info(state, {:map_change, result}), do: Zone.Link.result(state, result)
   def handle_info(state, {:gm, result}), do: Zone.GmCommand.result(state, result)
   def handle_info(state, {:npc, result}), do: Zone.NpcMenu.result(state, result)
+  def handle_info(state, {:rename_item, result}), do: Zone.RenameItem.result(state, result)
   def handle_info(state, {:item_use, result}), do: Zone.ItemUse.result(state, result)
   def handle_info(state, {:item_move, result}), do: Zone.ItemMove.result(state, result)
 
@@ -486,6 +499,7 @@ defmodule Zone.Handler do
   def perform({:map_change, request}), do: {:map_change, Zone.Link.perform(request)}
   def perform({:gm, request}), do: {:gm, Zone.GmCommand.perform(request)}
   def perform({:npc, request}), do: {:npc, Zone.NpcMenu.perform(request)}
+  def perform({:rename_item, request}), do: {:rename_item, Zone.RenameItem.perform(request)}
   def perform({:item_use, request}), do: {:item_use, Zone.ItemUse.perform(request)}
   def perform({:item_move, request}), do: {:item_move, Zone.ItemMove.perform(request)}
 

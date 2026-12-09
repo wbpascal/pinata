@@ -171,7 +171,9 @@ defmodule Proto.Packets do
     0x9010 => Proto.Packets.ChargedBoothslotsizeCmd,
     0x9414 => Proto.Packets.HolyPromiseListCmd,
     0xB409 => Proto.Packets.UserConnectionChangeCharIdReq,
-    0xB40C => Proto.Packets.UserConnectionChangeCharIdAck
+    0xB40C => Proto.Packets.UserConnectionChangeCharIdAck,
+    0xB410 => Proto.Packets.UserConnectionChangeCharIdItemUseReq,
+    0xB413 => Proto.Packets.UserConnectionChangeCharIdItemUseAck
   }
 
   @doc "The module for an opcode."

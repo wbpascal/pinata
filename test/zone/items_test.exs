@@ -113,6 +113,21 @@ defmodule Zone.ItemsTest do
     assert hex(Items.cell_change({9, 0}, {9, 0}, :empty)) == "0130" <> "00240024ffff"
   end
 
+  test "take_one/2: lot 1 empties the cell" do
+    items = items([row(9, 2, 30_175)])
+    {:ok, instance} = Items.fetch(items, 9, 2)
+    assert {items, :empty} = Items.take_one(items, instance)
+    assert Items.fetch(items, 9, 2) == {:error, :empty}
+  end
+
+  test "take_one/2: lot 3 leaves lot 2 in the cell and on the wire" do
+    items = items([row(9, 2, 30_175, %{lot: 3})])
+    {:ok, instance} = Items.fetch(items, 9, 2)
+    assert {items, %Instance{lot: 2} = left} = Items.take_one(items, instance)
+    assert Items.fetch(items, 9, 2) == {:ok, left}
+    assert hex(Items.cell_change({9, 2}, {9, 2}, left)) == "0130" <> "02240224df7502"
+  end
+
   test "equip_change/3 against the captured payloads" do
     # 26_11_15_idle_in_world, index 163
     assert hex(Items.equip_change(8, {8, 8}, :empty)) == "0230" <> "082008ffff"

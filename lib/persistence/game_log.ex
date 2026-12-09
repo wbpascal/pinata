@@ -15,15 +15,17 @@ defmodule Persistence.GameLog do
     :character_deleted,
     :world_entered,
     :world_left,
-    :world_lost,
     :item_created,
+    :world_lost,
     :item_used,
     :item_merged,
     :item_lot_moved,
     :item_split,
     :gm_item_created,
     :gm_cen_added,
-    :gm_item_destroyed
+    :gm_item_destroyed,
+    :rename_right_granted,
+    :character_renamed
   ]
 
   @type type ::
@@ -31,8 +33,8 @@ defmodule Persistence.GameLog do
           | :character_deleted
           | :world_entered
           | :world_left
-          | :world_lost
           | :item_created
+          | :world_lost
           | :item_used
           | :item_merged
           | :item_lot_moved
@@ -40,6 +42,8 @@ defmodule Persistence.GameLog do
           | :gm_item_created
           | :gm_cen_added
           | :gm_item_destroyed
+          | :rename_right_granted
+          | :character_renamed
 
   @type fields :: %{
           optional(:account_id) => pos_integer(),

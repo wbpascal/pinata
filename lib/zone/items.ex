@@ -293,6 +293,22 @@ defmodule Zone.Items do
   def with_lot(%Instance{attr: %ItemAttr.Lot{} = attr} = instance, lot) when is_integer(lot) and lot > 0,
     do: %{instance | lot: lot, attr: %{attr | lot: lot}}
 
+  @doc """
+  One piece less of the instance in its cell: the new item state and the new content of the cell (`:empty` after the
+  last piece). The lot of a `Proto.Packets.ItemAttr.Lot` attribute goes down with it. A flow calls it after its
+  `Persistence` operation succeeded.
+  """
+  @spec take_one(t(), Instance.t()) :: {t(), :empty | Instance.t()}
+  def take_one(%__MODULE__{cells: cells} = items, %Instance{box: box, slot: slot, lot: 1}),
+    do: {%{items | cells: Map.delete(cells, {box, slot})}, :empty}
+
+  def take_one(%__MODULE__{cells: cells} = items, %Instance{box: box, slot: slot, lot: lot, attr: attr} = instance)
+      when lot > 1 do
+    attr = if is_struct(attr, ItemAttr.Lot), do: %{attr | lot: lot - 1}, else: attr
+    taken = %{instance | lot: lot - 1, attr: attr}
+    {%{items | cells: Map.put(cells, {box, slot}, taken)}, taken}
+  end
+
   @doc "The instances of a box, in slot order."
   @spec instances(t(), 8 | 9) :: [Instance.t()]
   def instances(%__MODULE__{cells: cells}, box) do
@@ -356,20 +372,6 @@ defmodule Zone.Items do
     if size >= @chunk_bytes or length(current) >= @chunk_records,
       do: chunks(rest, [], 0, [Enum.reverse(current) | acc]),
       else: chunks(rest, current, size, acc)
-  end
-
-  @doc """
-  One piece less of the instance in its cell: the new item state and the new content of the cell (`:empty` after
-  the last piece). The lot of a `Proto.Packets.ItemAttr.Lot` attribute goes down with it.
-  """
-  @spec take_one(t(), Instance.t()) :: {t(), :empty | Instance.t()}
-  def take_one(%__MODULE__{cells: cells} = items, %Instance{box: box, slot: slot, lot: 1}),
-    do: {%{items | cells: Map.delete(cells, {box, slot})}, :empty}
-
-  def take_one(%__MODULE__{cells: cells} = items, %Instance{box: box, slot: slot, lot: lot, attr: attr} = instance) do
-    attr = if is_struct(attr, ItemAttr.Lot), do: %{attr | lot: lot - 1}, else: attr
-    taken = %{instance | lot: lot - 1, attr: attr}
-    {%{items | cells: Map.put(cells, {box, slot}, taken)}, taken}
   end
 
   @doc "The location of a cell on the wire: `box <<< 10 ||| slot`."

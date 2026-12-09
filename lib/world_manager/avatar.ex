@@ -41,13 +41,21 @@ defmodule WorldManager.Avatar do
       kq_date: <<date::little-24>>,
       kq_date_unused: 0,
       kq_date_sec: s,
-      need_change_id: 0,
-      change_id_init: 0x64,
-      change_id_row_no: 0,
+      # CharIDChangeData (D02 §3.1, W01 §6.1, capture 37b): {0, 0x64, 0} without the rename right; with it
+      # {1, bInit, nRowNo}. There is no tCharacterChangeID table, a character holds at most one right: nRowNo is 1,
+      # the number of a first row as in capture 37b.
+      need_change_id: if(c.rename_right, do: 1, else: 0),
+      change_id_init: change_id_init(c),
+      change_id_row_no: if(c.rename_right, do: 1, else: 0),
       tutorial_state: c.tutorial_state,
       tutorial_step: c.tutorial_step
     }
   end
+
+  # bInit: 1 for the premium item (F_ChangeRelation), 0 for the basic one; 0x64 without the right.
+  defp change_id_init(%{rename_right: false}), do: 0x64
+  defp change_id_init(%{rename_right: true, rename_resets_relations: true}), do: 1
+  defp change_id_init(%{rename_right: true, rename_resets_relations: false}), do: 0
 
   @doc """
   The worn items of the 20 look slots whose item has no game data row (`GameData.item/1` is `:error`), in slot

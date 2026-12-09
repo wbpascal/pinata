@@ -6,7 +6,7 @@ The `Persistence` boundary is the only code that names a repo, a schema or a que
 
 | Module | What |
 |---|---|
-| `Persistence` | the public operations (`create_account/2`, `check_login/2`, `set_blocked/2`, `set_login_able/2`, `list_characters/2`, `load_character/3`, `load_items/3`, `move_item/3`, `exchange_items/3`, `merge_items/4`, `move_item_lot/5`, `split_item/5`, `use_item/1`, `create_character/1`, `delete_character/3`, `restore_character/1`, `rename_character/4`, `place_characters/2`, `set_admin_level/3`, `skip_tutorial/4`, `gm_create_item/2`, `gm_add_cen/3`, `gm_clear_inventory/2`, `save_character/4`), each one `repo.transact` |
+| `Persistence` | the public operations (`create_account/2`, `check_login/2`, `set_blocked/2`, `set_login_able/2`, `list_characters/2`, `load_character/3`, `load_items/3`, `move_item/3`, `exchange_items/3`, `merge_items/4`, `move_item_lot/5`, `split_item/5`, `use_item/1`, `create_character/1`, `delete_character/3`, `restore_character/1`, `rename_character/4`, `grant_rename_right/3`, `rename_character_by_right/4`, `place_characters/2`, `set_admin_level/3`, `skip_tutorial/4`, `gm_create_item/2`, `gm_add_cen/3`, `gm_clear_inventory/2`, `record_world_lost/3`, `save_character/4`), each one `repo.transact` |
 | `Persistence.Supervisor` | passes `game_log.enabled` to `Persistence.GameLog`, starts the repo and the migration step |
 | `Persistence.Repo` | private: maps `database.url` to a repo module and its config; `active/0` |
 | `Persistence.Repo.Postgres`, `Persistence.Repo.SQLite` | the two Ecto repos |
@@ -75,9 +75,12 @@ The name key models SQL Server's default comparison, case-insensitive and blind 
 | `logout_at` | utc_datetime, nullable | the last leave; none for a character that never left the world |
 | `admin_level` | integer, default 0 | 0 to 255; above 0 the character is a GM ([`flows/gm-commands.md`](flows/gm-commands.md)) |
 | `deleted_at` | utc_datetime, nullable | set by the delete; none for a live character |
+| `rename_right` | boolean, not null, default false | the rename right: set by a rename item (`grant_rename_right/3`), spent by the rename on the character list (`rename_character_by_right/4`) |
+| `rename_resets_relations` | boolean, not null, default false | set with the right by the premium rename item (`F_ChangeRelation`); nothing reads it yet |
 
 Unique indexes with Ecto's default names: `(world_id, account_id, slot)` and `(world_id, name_key)`, both partial (`WHERE deleted_at IS NULL`), so a deleted character holds neither its slot nor its name. `deleted_at` and the partial indexes come from `20261209000000_soft_delete_characters`, which adds the column, drops the two indexes and creates them again (no `modify`). Every query on `characters` starts from `Persistence.Character.live/0` (the join of `list_characters/2` filters the same way); only `restore_character/1` reads a deleted row. `play_minutes` and `logout_at` come from the second migration of the table (`20261122000000_add_character_play_time`), which adds both columns and the check of `play_minutes` the same way. `admin_level` comes from the third
-(`20261126000000_add_character_admin_level`), with its check the same way.
+(`20261126000000_add_character_admin_level`), with its check the same way. `rename_right` and
+`rename_resets_relations` come from `20261210000000_add_character_rename_right`.
 
 Checks work on both adapters through one list per table in the migration: SQLite takes a check only as the `check:` option of a column, PostgreSQL ignores that option and gets a `create constraint` per check when the adapter is PostgreSQL (SQLite cannot add constraints later).
 
@@ -144,7 +147,7 @@ All rows carry `account_id` and `character_id`; `map` stays null.
 
 The switch: `Persistence.Supervisor.start_link/1` calls `Persistence.GameLog.configure/1` with `game_log.enabled` at every start (application environment `:game_log_enabled`); `write/4` then writes nothing. Without a start (release commands) the log is on.
 
-The event types are a closed set in `Persistence.GameLog` (`@types`), stored as text: `character_created` (`create_character/1`), `character_deleted` (`delete_character/3`), `world_entered` (`load_character/3`), `world_left` (`save_character/4` with `{:leave, minutes}`), `world_lost` (`record_world_lost/3`), `item_created` (`create_character/1`, one per starting item; `skip_tutorial/4`, one per tutorial item), `item_used` (`use_item/1`, one per use), `item_merged` (`merge_items/4`), `item_lot_moved` (`move_item_lot/5`), `item_split` (`split_item/5`), `gm_item_created` (`gm_create_item/2`), `gm_cen_added` (`gm_add_cen/3`), and `gm_item_destroyed` (`gm_clear_inventory/2`, one per item). The three GM types carry the GM's account in `actor_account_id`. A new type is added to `@types` and to the type `type()` by the issue that logs it, with its row in `operation.md`. Rule: one test per operation asserts its whole row (`test/persistence/game_log_test.exs`), one that the operation writes none with the log off, and one that a failing insert rolls the action back.
+The event types are a closed set in `Persistence.GameLog` (`@types`), stored as text: `character_created` (`create_character/1`), `character_deleted` (`delete_character/3`), `world_entered` (`load_character/3`), `world_left` (`save_character/4` with `{:leave, minutes}`), `world_lost` (`record_world_lost/3`), `item_created` (`create_character/1`, one per starting item; `skip_tutorial/4`, one per tutorial item), `item_used` (`use_item/1`, one per use), `item_merged` (`merge_items/4`), `item_lot_moved` (`move_item_lot/5`), `item_split` (`split_item/5`), `gm_item_created` (`gm_create_item/2`), `gm_cen_added` (`gm_add_cen/3`), `gm_item_destroyed` (`gm_clear_inventory/2`, one per item), `rename_right_granted` (`grant_rename_right/3`) and `character_renamed` (`rename_character_by_right/4`). The three GM types carry the GM's account in `actor_account_id`. A new type is added to `@types` and to the type `type()` by the issue that logs it, with its row in `operation.md`. Rule: one test per operation asserts its whole row (`test/persistence/game_log_test.exs`), one that the operation writes none with the log off, and one that a failing insert rolls the action back.
 
 ## Create
 
@@ -152,7 +155,11 @@ The event types are a closed set in `Persistence.GameLog` (`@types`), stored as 
 
 ## Rename
 
-`rename_character/4` is one transaction: it reads the character by `(world_id, account_id, slot)` and updates `name` and `name_key` by id. No row is `{:error, :not_found}`; a violation of the unique index on `(world_id, name_key)` is `{:error, :name_taken}` (the name is unique per world, ASCII letter case ignored; P02-B42 fixed); anything else is `{:error, :database}` with a logged line. Flow: [`flows/character-rename.md`](flows/character-rename.md).
+`rename_character/4` is one transaction: it reads the character by `(world_id, account_id, slot)` and updates `name` and `name_key` by id. No row is `{:error, :not_found}`; a violation of the unique index on `(world_id, name_key)` is `{:error, :name_taken}` (the name is unique per world, ASCII letter case ignored; P02-B42 fixed); anything else is `{:error, :database}` with a logged line. It neither needs nor clears the rename right and writes no game log row. Flow: [`flows/character-rename.md`](flows/character-rename.md).
+
+`grant_rename_right/3` (the rename item, `Zone.RenameItem`) is one transaction: one guarded `update_all` on the live character by `(id, world_id, account_id)` and `rename_right = false` sets `rename_right` and `rename_resets_relations`; no row is `{:error, :already_granted}` when the character exists, else `{:error, :not_found}`. Then the rename item through `Persistence.ItemOperation` (the characters row before the instance row): `{:delete, expected}` at lot 1, else `{:change, expected, %{lot: lot - 1}}`, guarded by key, owner, cell and lot (`{:error, :mismatch}`, which rolls the right back). Last the game log row `rename_right_granted` (`item_key`, `item_id`, `count` 1, `details` `{"box": 9, "slot": s, "lot_after": n, "resets_relations": bool}`).
+
+`rename_character_by_right/4` (`0xB409`) is one transaction: it reads the live character by `(world_id, account_id, slot)` (none is `{:error, :not_found}`; `rename_right` false is `{:error, :no_right}`; a name byte-equal to the stored one is `{:error, :name_taken}`), then one guarded update `WHERE id = ? AND rename_right = TRUE` (the changeset's `filters`) that sets `name`, `name_key` and both rename columns to false: a unique-index violation is `{:error, :name_taken}`, a stale row `{:error, :no_right}`. Last the game log row `character_renamed` (`details` `{"slot": n, "old_name": hex, "new_name": hex, "resets_relations": bool}`; names as lower-case hex of their bytes, which need not be UTF-8). The right stays on every error.
 
 `place_characters/2` (the operator command of the load run, [`load-run.md`](load-run.md)) is one transaction: one guarded `update_all` per entry on `characters` by `(world_id, name_key)`, in `name_key` order, setting `login_map`, `login_x` and `login_y`. An entry with no row leaves the transaction with `{:error, {:no_character, name}}` and nothing is changed; a database failure is `{:error, :database}` with a logged line.
 
@@ -200,7 +207,8 @@ A mismatch of `ItemOperation` (an occupied cell, a different balance, a missing 
 
 - [ ] `bDeleted` / `dDeletedDate`: the rebuild has `deleted_at` instead, and a deleted character is never listed, so the `delinfo` of the character list stays zero.
 - [ ] `nKQHandle`: no Kingdom Quest instance exists; the wire value is constant.
-- [ ] `nKQD`, `tCharacterChangeID`: no rename rights.
+- [ ] `nKQD`.
+- [x] `tCharacterChangeID`: one rename right per character in two columns of `characters` (`rename_right`, `rename_resets_relations`), no row table; the character list sends `nRowNo` 1 with the right.
 - [ ] The account-wide tutorial skip of `usp_Tutorial_getIsSkip`.
 - [ ] Quests of the defaults (the 2016 data has none; the table comes with the quest milestone), `tCharacterOptions` and the key map. Item keys and item attributes are stored since 0.3.0 (`item_instances`); a starting item has the default attribute of its class.
 - [ ] `nAdminLevel`, `nCreateWorld`.
