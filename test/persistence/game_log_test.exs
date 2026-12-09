@@ -368,6 +368,61 @@ defmodule Persistence.GameLogTest do
              ]
     end
 
+    test "pick_up_item/4 writes item_picked_up into a cell; a mismatch writes none", %{id: id} do
+      {c, owner, instance} = stored_item(id)
+      :ok = Persistence.drop_item(owner, instance, "RouN")
+      repo().query!("DELETE FROM game_log")
+      picked = %{instance | slot: 7}
+      assert :ok = Persistence.pick_up_item(owner, picked, :cell, "RouN")
+      assert {:error, :mismatch} = Persistence.pick_up_item(owner, picked, :cell, "RouN")
+
+      assert %{id: key, box: 9, slot: 7, item_id: 250, lot: 2} = repo().get!(ItemInstance, instance.key)
+      assert key == instance.key
+
+      assert take(rows()) == [
+               row(%{
+                 type: "item_picked_up",
+                 account_id: id,
+                 character_id: c.id,
+                 map: "RouN",
+                 item_key: instance.key,
+                 item_id: 250,
+                 count: 2,
+                 details: %{"box" => 9, "slot" => 7}
+               })
+             ]
+    end
+
+    test "pick_up_item/4 onto a stack writes one row naming both keys", %{id: id} do
+      c = Factory.character(id, %{slot: 4, name: "Stack"})
+      stack = seed(c, 0, 3500, 10)
+      owner = owner(id, c)
+      picked_key = stack + 1000
+      picked = %{key: picked_key, box: 9, slot: 0, item_id: 3500, lot: 3, upgrade: 0, expires_at: nil, attributes: %{}}
+
+      assert {:error, :mismatch} =
+               Persistence.pick_up_item(owner, picked, {:stack, %{key: stack, box: 9, slot: 0, lot: 9}}, "RouN")
+
+      assert rows() == []
+      assert :ok = Persistence.pick_up_item(owner, picked, {:stack, %{key: stack, box: 9, slot: 0, lot: 10}}, "RouN")
+
+      assert %{lot: 13} = repo().get!(ItemInstance, stack)
+      assert repo().get(ItemInstance, picked_key) == nil
+
+      assert take(rows()) == [
+               row(%{
+                 type: "item_picked_up",
+                 account_id: id,
+                 character_id: c.id,
+                 map: "RouN",
+                 item_key: picked_key,
+                 item_id: 3500,
+                 count: 3,
+                 details: %{"into_key" => stack, "box" => 9, "slot" => 0, "lot_after" => 13}
+               })
+             ]
+    end
+
     test "destroy_item/3 writes item_destroyed; a mismatch writes none", %{id: id} do
       {c, owner, instance} = stored_item(id)
       assert {:error, :mismatch} = Persistence.destroy_item(owner, %{instance | slot: 5}, "RouN")
@@ -673,6 +728,7 @@ defmodule Persistence.GameLogTest do
       assert :ok = Persistence.drop_item(owner, instance, "RouN")
       assert :ok = Persistence.return_dropped_item(owner, instance, "RouN")
       assert :ok = Persistence.destroy_item(owner, instance, "RouN")
+      assert :ok = Persistence.pick_up_item(owner, instance, :cell, "RouN")
       s = Factory.character(id, %{slot: 3, name: "Stones", money: 100, hp_stones: 1})
       assert :ok = Persistence.buy_soul_stones(owner(id, s), :hp, %{number: 1, price: 80, cen: 100, stones: 1})
       assert :ok = Persistence.use_soul_stone(owner(id, s), :hp, 2)
@@ -849,6 +905,18 @@ defmodule Persistence.GameLogTest do
         TestLog.capture(fn -> assert {:error, :database} = Persistence.return_dropped_item(owner, instance, "RouN") end)
 
       assert_failed(log, "return_dropped_item")
+      assert count(ItemInstance) == 0
+    end
+
+    test "pick_up_item/4", %{id: id} do
+      {_c, owner, instance} = stored_item(id)
+      :ok = Persistence.drop_item(owner, instance, "RouN")
+      table_off()
+
+      log =
+        TestLog.capture(fn -> assert {:error, :database} = Persistence.pick_up_item(owner, instance, :cell, "RouN") end)
+
+      assert_failed(log, "pick_up_item")
       assert count(ItemInstance) == 0
     end
 

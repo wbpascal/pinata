@@ -32,6 +32,7 @@ defmodule Persistence.GameLog do
     :soul_stone_used,
     :item_dropped,
     :item_drop_returned,
+    :item_picked_up,
     :item_destroyed
   ]
 
@@ -43,6 +44,7 @@ defmodule Persistence.GameLog do
           | :item_created
           | :item_dropped
           | :item_drop_returned
+          | :item_picked_up
           | :item_destroyed
           | :item_bought
           | :item_sold

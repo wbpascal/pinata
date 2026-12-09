@@ -47,6 +47,7 @@ defmodule Zone.Items do
   `belong/1` gives the rules of an instance (drop, delete), and `stored/1` its guarded stored form. `fresh_gm/2`
   builds a new instance for `&makeitem`; `free_slot/1` finds a cell among the 48 usable inventory cells.
   `Zone.Drop` uses `belong/1`, `stored/1` and `delete/3`; `Zone.ItemMove` uses `first_empty/3` and `stackable?/1`;
+  `Zone.PickUp` uses `instances/2`, `first_empty/1`, `stackable?/1`, `with_lot/2`, `stored/1` and `put/2`;
   `Zone.ItemUse` uses `take_one/2` after a successful use.
   """
 

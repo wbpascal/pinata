@@ -170,6 +170,8 @@ above decides which players see it. Flow: [`flows/ground-items.md`](flows/ground
 - **Drop:** `0x1C0A` to every player in mode 1 that sees it (`Zone.Sight.viewers/2`: `dist² < Sight²` around the
   item, in grid order), each with its own pick-up bit; the dropper's comes in the reply of `Zone.MapInstance.drop/4`,
   between its `0x3001` and its `0x3008`.
+- **Pick-up:** `0x3014 {picker, item, lot}` then `0x1805 {handle}` to every viewer of the item but the picker; the
+  picker's own `0x1805` comes in the reply of `Zone.MapInstance.pick_up/4`, behind its `0x300A`.
 - **The pick-up bit** (`attr` bit 3): 8 for the dropper's character while the pick-up right lasts
   (`ItemInfoServer.looting` ms), then 8 for everyone; 0 for the others before that.
 - **End of the right:** on the first tick at or after `right_until` the right becomes everyone's and `0x1C0A` goes

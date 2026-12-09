@@ -18,6 +18,7 @@ Files that are not listed here are not read yet, and changing them has no effect
 | `shn/ItemInfoServer.shn` | the server half of every item; an item without a row here is unknown to the server | add an item, change how long a dropped item lies on the ground | [reference](../technical/tables.md#iteminfoserver) |
 | `shn/BelongTypeInfo.shn` | what may be done with an item (drop, sell, store, trade, delete) | add an item, forbid dropping or destroying an item | [reference](../technical/tables.md#belongtypeinfo) |
 | `shn/ItemMoney.shn` | goods the original sells for other items; the server refuses to sell them | put an item in a shop | [reference](../technical/tables.md#itemmoney) |
+| `shn/KQItem.shn` | kingdom quest items with a pick-up limit: how many pieces a character may hold when it picks one up | | [reference](../technical/tables.md#kqitem) |
 | `shn/UseClassTypeInfo.shn` | which character classes may use an item | add an item | [reference](../technical/tables.md#useclasstypeinfo) |
 | `shn/ItemUseEffect.shn` | what using a consumable does: what a potion heals | change what a potion heals | [reference](../technical/tables.md#itemuseeffect) |
 | `shn/ActiveSkill.shn` | the active skills; this version reads only the cooldown (`DlyTime`) of the use skill of an item | change the potion cooldown | [reference](../technical/tables.md#activeskill) |
@@ -44,7 +45,7 @@ Files that are not listed here are not read yet, and changing them has no effect
 
 A node with the WorldManager part reads the character creation tables, `tables/TutorialCharacterData/DEFAULT_ITEM.csv`
 and the four item tables; a node with the Zone part reads the map tables, `MapInfo.shn`, the four item tables, the
-`ItemMoney.shn`, the shop lists in `tables/NPCItemList`, `shn/ItemUseEffect.shn`, `shn/ActiveSkill.shn` and the 27
+`ItemMoney.shn`, `KQItem.shn`, the shop lists in `tables/NPCItemList`, `shn/ItemUseEffect.shn`, `shn/ActiveSkill.shn` and the 27
 class level tables `tables/World/Param<Class>Server.csv`.
 
 ## Where the client must match

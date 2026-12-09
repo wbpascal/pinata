@@ -1,10 +1,3 @@
-defmodule Replay.Unbuilt.ItemPickReq do
-  @moduledoc "Stand-in for 0x3009 NC_ITEM_PICK_REQ (issue 192), client to server: pick up the ground item."
-  use Proto.Packet, opcode: 0x3009
-
-  field :handle, :u16
-end
-
 defmodule Replay.Unbuilt.ItemSellItemInsertCmd do
   @moduledoc "Stand-in for 0x305C NC_ITEM_SELL_ITEM_INSERT_CMD (issue 198): a buy-back entry, always 105 bytes."
   use Proto.Packet, opcode: 0x305C
@@ -35,11 +28,10 @@ defmodule Replay.Unbuilt do
   `test/replay/harness_test.exs` fails while a stand-in and a registered packet share an opcode.
   """
 
-  alias Replay.Unbuilt.ItemPickReq
   alias Replay.Unbuilt.ItemSellItemInsertCmd
   alias Replay.Unbuilt.MenuOpenstorageCmd
 
   @doc "All stand-in modules."
   @spec all() :: [module()]
-  def all, do: [ItemPickReq, ItemSellItemInsertCmd, MenuOpenstorageCmd]
+  def all, do: [ItemSellItemInsertCmd, MenuOpenstorageCmd]
 end

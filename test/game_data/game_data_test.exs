@@ -100,7 +100,7 @@ defmodule GameDataTest do
 
   test "the tables of the Zone part load without warnings" do
     assert {:ok, tables, []} = GameData.Loader.parse(@dir, Zone.game_data(), true)
-    assert map_size(tables) == 19
+    assert map_size(tables) == 20
     assert {:ok, %{sight: 1600}} = GameData.fetch(GameData.MapInfo, "RouN")
 
     counts = %{
@@ -119,12 +119,14 @@ defmodule GameDataTest do
       GameData.ItemInfoServer => 14_989,
       GameData.BelongTypeInfo => 11,
       GameData.ItemMoney => 540,
+      GameData.KQItem => 2,
       GameData.UseClassTypeInfo => 39,
       GameData.ItemUseEffect => 240,
       GameData.ActiveSkill => 2791
     }
 
     for {schema, count} <- counts, do: assert(map_size(tables[schema].rows) == count)
+    assert {:ok, %GameData.KQItem{pickup_limit: 1}} = GameData.fetch(GameData.KQItem, "KQ_Ice01")
   end
 
   test "item use tables" do

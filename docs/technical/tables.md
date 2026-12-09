@@ -132,6 +132,21 @@ Source: `shn/ItemMoney.shn` (SHN file). Module: `GameData.ItemMoney`. Key: `item
 |---|---|---|---|
 | `item` | `IM_ItemIDX` | string |  |
 
+## KQItem
+
+Schema of `KQItem.shn` (server data table): one row per kingdom quest item with a pick-up limit. `pickup_limit` is
+the largest lot of the item that a character may hold in its inventory after a pick-up, 0 means no limit
+(`KQItemDataBox::kqidb_CanPickUp`, Z16 §2.6; `Zone.PickUp`, refusal `0x34A`). `item` names the `ItemInfo` row by
+`InxName`; the original exits on a row without an item. The columns `MoveSpdRate` and `AbsoluteAttack` are not read.
+The 2016 data has two rows (`KQ_InvincibleHammer`, `KQ_Ice01`, limit 1 each).
+
+Source: `shn/KQItem.shn` (SHN file). Module: `GameData.KQItem`. Key: `item`. Indexes: none.
+
+| Field | Column | Type | Reference |
+|---|---|---|---|
+| `item` | `ItemIndex` | string | `ItemInfo.inx_name` (by name, the later row wins) |
+| `pickup_limit` | `PickupLimit` | integer |  |
+
 ## UseClassTypeInfo
 
 Schema of `UseClassTypeInfo.shn` (server data table): which character classes may use an item, by its
