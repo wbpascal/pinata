@@ -9,22 +9,30 @@ defmodule Zone.Sight do
   Nothing here keeps a "seen" list: a step computes appears and disappears from the old and the new position.
 
   A delivery `{player, packets}` is a list of packets for the connection of one player, in order.
+
+  Ground items (`Zone.GroundItem`) are objects of the view (`items`) and of the grid: they are shown with `0x1C0A`,
+  whose pick-up bit is computed for each receiver, at map entry in `0x1C0B` batches behind the players and NPCs; they
+  see nothing, do not count for the crowd figure and cause no delivery of their own. P02-B27 is fixed for them too:
+  a ground item of another dimension is not in sight.
   """
 
   alias Persistence.Equipment
   alias Proto.Packets.BriefinfoBriefinfodeleteCmd
   alias Proto.Packets.BriefinfoCharacterCmd
+  alias Proto.Packets.BriefinfoItemonfieldCmd
   alias Proto.Packets.BriefinfoLogincharacterCmd
   alias Proto.Packets.BriefinfoMobCmd
   alias Proto.Packets.MapLogoutCmd
+  alias Zone.GroundItem
   alias Zone.Grid
 
-  @type object :: Zone.Player.t() | Zone.Npc.t()
+  @type object :: Zone.Player.t() | Zone.Npc.t() | GroundItem.t()
   @type view :: %{
           radius: non_neg_integer(),
           grid: Grid.t(),
           npcs: %{non_neg_integer() => Zone.Npc.t()},
-          players: %{non_neg_integer() => Zone.Player.t()}
+          players: %{non_neg_integer() => Zone.Player.t()},
+          items: %{non_neg_integer() => GroundItem.t()}
         }
   @type delivery :: {Zone.Player.t(), [struct()]}
 
@@ -114,78 +122,103 @@ defmodule Zone.Sight do
   end
 
   @doc """
-  The packets that make an object appear to a receiver: a player's `0x1C06`, followed by its remembered move packet
-  with `from` = its current position (`ResendLastMove` FUN_005555e0); an NPC's appear element.
+  The packets that make a player or an NPC appear to a receiver: a player's `0x1C06`, followed by its remembered move
+  packet with `from` = its current position (`ResendLastMove` FUN_005555e0); an NPC's appear element. A ground item
+  appears with its `0x1C0A` for one viewer (`Zone.GroundItem.brief/2`).
   """
-  @spec appear(object()) :: [struct()]
+  @spec appear(Zone.Player.t() | Zone.Npc.t()) :: [struct()]
   def appear(%Zone.Player{move: :none} = player), do: [brief(player)]
   def appear(%Zone.Player{move: move} = player), do: [brief(player), %{move | from_x: player.x, from_y: player.y}]
   def appear(%Zone.Npc{brief: brief}), do: [brief]
 
+  # the appear packets of any object for one viewer
+  defp appear_to(%GroundItem{} = item, viewer), do: [GroundItem.brief(item, viewer)]
+  defp appear_to(object, _viewer), do: appear(object)
+
   @doc """
   The entry exchange of a player that has just turned to mode 1 (`so_ExchageBriefInfo` @ FUN_00441460): the
-  packets for the entrant (`0x1C07` batches of the players in sight and `0x1C09` batches of the NPCs, at most 28
-  each: a full batch goes out during the walk, then the rest of the players, then the rest of the NPCs) and one delivery of its appear packet to every player that sees it. Players count at the crowd-shrunk
-  radius with `dist² <= r²`; NPCs count without a distance limit (capture `idle_in_world`).
+  packets for the entrant (`0x1C07` batches of the players in sight, `0x1C09` batches of the NPCs and `0x1C0B`
+  batches of the ground items, at most 28 each: a full batch goes out during the walk, then the rest of the players,
+  then the rest of the NPCs, then the rest of the ground items) and one delivery of its appear packet to every player
+  that sees it. Players and ground items count at the crowd-shrunk radius with `dist² <= r²`; NPCs count without a
+  distance limit (capture `idle_in_world`). Ground items do not count for the crowd figure. The pick-up bit of each
+  ground item is computed for the entrant (Z18-B16 fixed).
   """
   @spec entry(view(), Zone.Player.t()) :: {[struct()], [delivery()]}
   def entry(view, %Zone.Player{handle: handle} = entrant) do
     pos = {entrant.x, entrant.y}
-    r = view.grid |> Grid.query(pos, @crowd_range, handle) |> length() |> crowd_radius(view.radius)
 
-    players =
+    r =
+      view.grid
+      |> Grid.query(pos, @crowd_range, handle)
+      |> Enum.count(&(not Map.has_key?(view.items, &1)))
+      |> crowd_radius(view.radius)
+
+    near =
       for h <- Grid.query(view.grid, pos, r + 1, handle),
-          %Zone.Player{mode: 1} = o <- [Map.get(view.players, h)],
+          o <- near(view, h),
           dist2(o, pos) <= r * r,
           do: {h, {o.x, o.y}}
 
     npcs = for {h, npc} <- view.npcs, do: {h, {npc.x, npc.y}}
 
-    {out, chars, mobs, deliveries} =
-      players
+    {out, batches, deliveries} =
+      near
       |> Kernel.++(npcs)
       |> Grid.walk_order(pos, handle)
-      |> Enum.reduce({[], [], [], []}, fn h, acc -> exchange(view, entrant, h, acc) end)
+      |> Enum.reduce({[], %{chars: [], mobs: [], items: []}, []}, fn h, acc -> exchange(view, entrant, h, acc) end)
 
-    out = out |> flush(:chars, chars) |> flush(:mobs, mobs)
+    out = out |> flush(:chars, batches.chars) |> flush(:mobs, batches.mobs) |> flush(:items, batches.items)
     {Enum.reverse(out), Enum.reverse(deliveries)}
   end
 
-  defp exchange(view, entrant, h, {out, chars, mobs, deliveries}) do
+  # the players in mode 1 and the ground items of a handle, as a list of zero or one
+  defp near(view, h) do
+    case view do
+      %{players: %{^h => %Zone.Player{mode: 1} = p}} -> [p]
+      %{items: %{^h => %GroundItem{} = item}} -> [item]
+      %{} -> []
+    end
+  end
+
+  defp exchange(view, entrant, h, {out, batches, deliveries}) do
     case view do
       %{npcs: %{^h => npc}} ->
-        if sees?(entrant, npc) do
-          {out, mobs} = add(out, :mobs, mobs, npc.brief)
-          {out, chars, mobs, deliveries}
-        else
-          {out, chars, mobs, deliveries}
-        end
+        {out, batches} = if sees?(entrant, npc), do: add(out, batches, :mobs, npc.brief), else: {out, batches}
+        {out, batches, deliveries}
 
       %{players: %{^h => other}} ->
         deliveries = if sees?(other, entrant), do: [{other, appear(entrant)} | deliveries], else: deliveries
+        {out, batches} = if sees?(entrant, other), do: add(out, batches, :chars, brief(other)), else: {out, batches}
+        {out, batches, deliveries}
 
-        if sees?(entrant, other) do
-          {out, chars} = add(out, :chars, chars, brief(other))
-          {out, chars, mobs, deliveries}
-        else
-          {out, chars, mobs, deliveries}
-        end
+      %{items: %{^h => item}} ->
+        {out, batches} =
+          if sees?(entrant, item), do: add(out, batches, :items, GroundItem.brief(item, entrant)), else: {out, batches}
+
+        {out, batches, deliveries}
     end
   end
 
   # a batch that holds 28 goes out before the 29th is added (bixc_Exchange @ FUN_0043fd00, bixm_Exchange @ FUN_0043fe40)
-  defp add(out, kind, batch, element) when length(batch) == @batch, do: {flush(out, kind, batch), [element]}
-  defp add(out, _kind, batch, element), do: {out, [element | batch]}
+  defp add(out, batches, kind, element) do
+    case Map.fetch!(batches, kind) do
+      batch when length(batch) == @batch -> {flush(out, kind, batch), Map.put(batches, kind, [element])}
+      batch -> {out, Map.put(batches, kind, [element | batch])}
+    end
+  end
 
   defp flush(out, _kind, []), do: out
   defp flush(out, :chars, batch), do: [%BriefinfoCharacterCmd{chars: Enum.reverse(batch)} | out]
   defp flush(out, :mobs, batch), do: [%BriefinfoMobCmd{mobs: Enum.reverse(batch)} | out]
+  defp flush(out, :items, batch), do: [%BriefinfoItemonfieldCmd{items: Enum.reverse(batch)} | out]
 
   @doc """
   The deliveries of one step of a player from its position in `player` to `new`: first the appears of the objects
-  that come into sight (both ways; an NPC only to the mover), then the `0x1C0E` of the players that leave it (both
-  ways; NPCs are never removed). The mover's own appear carries its position before the step (capture 45: the
-  original sends it before it sets the position). A player in mode 0 causes nothing.
+  that come into sight (both ways; an NPC and a ground item only to the mover), then the `0x1C0E` of the players
+  that leave it (both ways) and of the ground items that leave it (to the mover; NPCs are never removed). The
+  mover's own appear carries its position before the step (capture 45: the original sends it before it sets the
+  position). A player in mode 0 causes nothing.
   """
   @spec step(view(), Zone.Player.t(), Grid.point()) :: [delivery()]
   def step(_view, %Zone.Player{mode: 0}, _new), do: []
@@ -203,7 +236,7 @@ defmodule Zone.Sight do
 
     disappears =
       for h <- Grid.query(view.grid, old, view.radius, handle),
-          %Zone.Player{mode: 1} = o <- [Map.get(view.players, h)],
+          o <- near(view, h),
           dist2(o, new) >= r2,
           d <- disappear_both(mover, o),
           do: d
@@ -217,8 +250,12 @@ defmodule Zone.Sight do
   end
 
   defp appear_both(mover, %Zone.Npc{} = o), do: if(sees?(mover, o), do: [{mover, appear(o)}], else: [])
+  defp appear_both(mover, %GroundItem{} = o), do: if(sees?(mover, o), do: [{mover, appear_to(o, mover)}], else: [])
 
-  defp disappear_both(mover, o) do
+  defp disappear_both(mover, %GroundItem{} = o),
+    do: if(sees?(mover, o), do: [{mover, [%BriefinfoBriefinfodeleteCmd{handle: o.handle}]}], else: [])
+
+  defp disappear_both(mover, %Zone.Player{} = o) do
     if(sees?(o, mover), do: [{o, [%BriefinfoBriefinfodeleteCmd{handle: mover.handle}]}], else: []) ++
       if sees?(mover, o), do: [{mover, [%BriefinfoBriefinfodeleteCmd{handle: o.handle}]}], else: []
   end
@@ -228,8 +265,11 @@ defmodule Zone.Sight do
   old number (`old.dimension`) and under `n`. In this order: `0x1805` to the players that saw it under the old
   number (also when `n` is the same); to the player itself the `0x1C0E` of every object it no longer sees, then the
   appear packets of every object it sees only now; its own appear to the players that see it under `n`. Players
-  count in mode 1 within the full radius, NPCs without a distance limit, as in `entry/2`. An object whose sight
-  does not change gets nothing more. A player in mode 0 causes nothing.
+  count in mode 1 within the full radius, NPCs without a distance limit, as in `entry/2`. Ground items within the
+  full radius join the player's own delivery: the `0x1805` of each one it no longer sees after the `0x1C0E` of the
+  players and NPCs, the `0x1C0A` (with its own pick-up bit) of each one it sees only now after the other appears
+  (P02-B27 fixed for ground items). An object whose sight does not change gets nothing more. A player in mode 0
+  causes nothing.
   """
   @spec dimension(view(), Zone.Player.t(), integer()) :: [delivery()]
   def dimension(_view, %Zone.Player{mode: 0}, _n), do: []
@@ -237,24 +277,42 @@ defmodule Zone.Sight do
   def dimension(view, %Zone.Player{handle: handle} = old, n) do
     new = %{old | dimension: n}
 
-    players =
-      for h <- Grid.query(view.grid, {old.x, old.y}, view.radius, handle),
-          %Zone.Player{mode: 1} = o <- [Map.get(view.players, h)],
-          do: o
+    near = for h <- Grid.query(view.grid, {old.x, old.y}, view.radius, handle), o <- near(view, h), do: o
+    players = for %Zone.Player{} = o <- near, do: o
+    items = for %GroundItem{} = o <- near, do: o
 
     npcs = for {_h, %Zone.Npc{brief: %{}} = npc} <- Enum.sort(view.npcs), do: npc
     gone = for o <- players, sees?(o, old), do: {o, [%MapLogoutCmd{handle: handle}]}
     shown = for o <- players, sees?(o, new), do: {o, appear(new)}
-    gone ++ own_view(old, new, players ++ npcs) ++ shown
+    gone ++ own_view(old, new, players ++ npcs, items) ++ shown
   end
 
-  # the player's own delivery of a dimension change: deletes of what it no longer sees, then appears of what is new
-  defp own_view(old, new, objects) do
-    deletes =
-      for o <- objects, sees?(old, o) and not sees?(new, o), do: %BriefinfoBriefinfodeleteCmd{handle: o.handle}
+  # the player's own delivery of a dimension change: deletes of what it no longer sees, then appears of what is new;
+  # ground items leave with 0x1805 after the deletes and appear after the other appears
+  defp own_view(old, new, objects, items) do
+    lost = &(sees?(old, &1) and not sees?(new, &1))
+    found = &(sees?(new, &1) and not sees?(old, &1))
+    deletes = for o <- Enum.filter(objects, lost), do: %BriefinfoBriefinfodeleteCmd{handle: o.handle}
+    items_gone = for o <- Enum.filter(items, lost), do: %MapLogoutCmd{handle: o.handle}
+    appears = for o <- Enum.filter(objects, found), packet <- appear(o), do: packet
+    items_shown = for o <- Enum.filter(items, found), packet <- appear_to(o, new), do: packet
 
-    appears = for o <- objects, sees?(new, o) and not sees?(old, o), packet <- appear(o), do: packet
-    if deletes == [] and appears == [], do: [], else: [{new, deletes ++ appears}]
+    case deletes ++ items_gone ++ appears ++ items_shown do
+      [] -> []
+      packets -> [{new, packets}]
+    end
+  end
+
+  @doc """
+  The players that see a ground item: mode 1, in sight at the full radius (`dist² < Sight²`) and shown the item, in
+  grid order. They receive its `0x1C0A`, its re-broadcast and its `0x1805`.
+  """
+  @spec viewers(view(), GroundItem.t()) :: [Zone.Player.t()]
+  def viewers(view, %GroundItem{} = item) do
+    for h <- Grid.query(view.grid, {item.x, item.y}, view.radius, item.handle),
+        %Zone.Player{mode: 1} = o <- [Map.get(view.players, h)],
+        sees?(o, item),
+        do: o
   end
 
   @doc "The players that receive what the sender does: mode 1, in sight at the full radius and shown the sender."
@@ -269,9 +327,9 @@ defmodule Zone.Sight do
   end
 
   @doc """
-  The answer to `0x1C01`: the appear packets of the object when the requester (mode 1) sees it and it is in sight
-  (`dist² < Sight²`), else nothing. The in-sight check is the fix decided in issue 90; Z02-B3 is not reachable
-  without abstates.
+  The answer to `0x1C01`: the appear packets of the object (a player, an NPC or a ground item, whose `0x1C0A` carries
+  the requester's pick-up bit) when the requester (mode 1) sees it and it is in sight (`dist² < Sight²`), else
+  nothing. The in-sight check is the fix decided in issue 90; Z02-B3 is not reachable without abstates.
   """
   @spec inform(view(), Zone.Player.t(), non_neg_integer()) :: [struct()]
   def inform(_view, %Zone.Player{mode: 0}, _handle), do: []
@@ -281,7 +339,7 @@ defmodule Zone.Sight do
     case shown(view, handle) do
       [target] ->
         if dist2(target, {requester.x, requester.y}) < view.radius * view.radius and sees?(requester, target),
-          do: appear(target),
+          do: appear_to(target, requester),
           else: []
 
       [] ->
@@ -289,11 +347,13 @@ defmodule Zone.Sight do
     end
   end
 
-  # the object of a handle as a list of zero or one, when it is shown: a player in mode 1 or an NPC with a MobInfo row
+  # the object of a handle as a list of zero or one, when it is shown: a player in mode 1, an NPC with a MobInfo row
+  # or a ground item
   defp shown(view, h) do
     case view do
       %{players: %{^h => %Zone.Player{mode: 1} = p}} -> [p]
       %{npcs: %{^h => %Zone.Npc{brief: %{}} = npc}} -> [npc]
+      %{items: %{^h => %GroundItem{} = item}} -> [item]
       %{} -> []
     end
   end

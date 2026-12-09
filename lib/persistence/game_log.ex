@@ -29,7 +29,10 @@ defmodule Persistence.GameLog do
     :rename_right_granted,
     :character_renamed,
     :soul_stones_bought,
-    :soul_stone_used
+    :soul_stone_used,
+    :item_dropped,
+    :item_drop_returned,
+    :item_destroyed
   ]
 
   @type type ::
@@ -38,6 +41,9 @@ defmodule Persistence.GameLog do
           | :world_entered
           | :world_left
           | :item_created
+          | :item_dropped
+          | :item_drop_returned
+          | :item_destroyed
           | :item_bought
           | :item_sold
           | :world_lost

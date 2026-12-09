@@ -14,11 +14,11 @@ sequenceDiagram
     participant OC as Its client
     C->>Z: 0x1803
     Z->>I: login_complete(handle)
-    Note over I: mode 1, crowd radius, walk of the NPCs and the players in sight
+    Note over I: mode 1, crowd radius, walk of the NPCs, the players and the ground items in sight
     I->>O: {:cluster, {:packets, [0x1C06 of the entrant]}}
     O->>OC: 0x1C06 (only in the world; dropped before)
-    I-->>Z: the second burst with the 0x1C09 / 0x1C07 batches after 0x583A
-    Z->>C: 0x10E4 … 0x583A, 0x1C09 (28), 0x1C07, 0x1C09 (rest), 0x105B … 0x245F
+    I-->>Z: the second burst with the 0x1C09 / 0x1C07 / 0x1C0B batches after 0x583A
+    Z->>C: 0x10E4 … 0x583A, 0x1C09 (28), 0x1C07, 0x1C09 (rest), 0x1C0B, 0x105B … 0x245F
 ```
 
 ## `0x1C01`
@@ -32,7 +32,7 @@ sequenceDiagram
     Note over Z: in the world only; my_handle is ignored
     Z->>I: inform(own handle, handle)
     alt in sight and shown to the requester
-        I-->>Z: [0x1C06] for a player, [0x1C08] for an NPC
+        I-->>Z: [0x1C06] for a player, [0x1C08] for an NPC, [0x1C0A] for a ground item
         Z->>C: the appear packet
     else unknown, the requester itself, out of sight, hidden
         I-->>Z: []

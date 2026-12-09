@@ -43,12 +43,11 @@ defmodule Zone.Items do
   (`Clock.local_time/1`) once, when the instance is loaded.
 
   The builders (`box_packets/1`, `cell_change/3`, `equip_change/3`) rely on every `Instance` encoding: `new/2`
-  checked it. A flow that changes an attribute checks its range before it builds. The item flows of milestone 3 read
-  this struct in `Zone.Handler.t().items` and replace it after a successful `Persistence` call
-  (`docs/technical/flow-modules.md`, "Item flows") through `put/2`, `delete/3`, `put_cen/2` and `with_lot/2`.
-  `fresh_gm/2` builds a new instance for `&makeitem`; `free_slot/1` finds a cell among the 48 usable inventory cells.
-  `Zone.ItemMove` also uses `first_empty/3` and `stackable?/1`.
-  `Zone.ItemUse` uses `take_one/2` to update the same inventory state after a successful use.
+  checked it. A flow that changes an attribute checks its range before it builds.   (`docs/technical/flow-modules.md`, "Item flows") through `put/2`, `delete/3`, `put_cen/2` and `with_lot/2`.
+  `belong/1` gives the rules of an instance (drop, delete), and `stored/1` its guarded stored form. `fresh_gm/2`
+  builds a new instance for `&makeitem`; `free_slot/1` finds a cell among the 48 usable inventory cells.
+  `Zone.Drop` uses `belong/1`, `stored/1` and `delete/3`; `Zone.ItemMove` uses `first_empty/3` and `stackable?/1`;
+  `Zone.ItemUse` uses `take_one/2` after a successful use.
   """
 
   import Bitwise
@@ -468,6 +467,36 @@ defmodule Zone.Items do
     if size >= @chunk_bytes or length(current) >= @chunk_records,
       do: chunks(rest, [], 0, [Enum.reverse(current) | acc]),
       else: chunks(rest, current, size, acc)
+  end
+
+  @doc """
+  The effective `BelongTypeInfo` row of an instance: the row of its item's `bt_inx`; a row with `put_on_belonged` 1
+  restricts only a bound instance (attribute `bound`), an unbound one uses row 0 (Z04 §1.3). `:error` for an unknown
+  item or a dangling `bt_inx`.
+  """
+  @spec belong(Instance.t()) :: {:ok, GameData.BelongTypeInfo.t()} | :error
+  def belong(%Instance{} = instance) do
+    with {:ok, {info, _server}} <- GameData.item(instance.item_id),
+         {:ok, row} <- GameData.follow(info, :bt_inx) do
+      if row.put_on_belonged == 1 and not Map.get(instance.attr, :bound, false),
+        do: GameData.fetch(GameData.BelongTypeInfo, 0),
+        else: {:ok, row}
+    end
+  end
+
+  @doc "The stored form of an instance (`Persistence.item_instance()`): what an item operation of `Persistence` guards and writes."
+  @spec stored(Instance.t()) :: Persistence.item_instance()
+  def stored(%Instance{} = instance) do
+    %{
+      key: instance.key,
+      box: instance.box,
+      slot: instance.slot,
+      item_id: instance.item_id,
+      lot: instance.lot,
+      upgrade: instance.upgrade,
+      expires_at: instance.expires_at,
+      attributes: ItemAttr.to_stored(instance.attr).attributes
+    }
   end
 
   @doc "The location of a cell on the wire: `box <<< 10 ||| slot`."

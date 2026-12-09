@@ -78,17 +78,14 @@ defmodule Zone.Handler do
   (`Zone.GmCommand`, flow: `docs/technical/flows/gm-commands.md`; its item and money commands `&makeitem`,
   `&getmoney` and `&cleariv` are the first item flows and change `items`) and the NPC menu with the open NPC (the click
   `0x200A`, the answer `0x201D`, the end of trade `0x200B` in the world, and the range check of the open NPC on every
-  move and stop; `Zone.NpcMenu`, flow: `docs/technical/flows/npc-menu.md`) and the soul stones (the purchase `0x5001` /
-  `0x5002` and the use `0x5007` / `0x5009` in the world, the window through the NPC menu, and the queue timer
-  `{:timer, {:soul_stone, kind}}` armed with `Clock.send_after/3`; `Zone.SoulStone`, flow:
-  `docs/technical/flows/soul-stones.md`), the shop (`0x3003`, `0x3006`;
-  `Zone.ShopTrade`, flow: `docs/technical/flows/shop.md`), the rename item `0xB410`
-  (`Zone.RenameItem`, flow: `docs/technical/flows/character-rename.md`), item moves (`0x300B`, `0x300D`, refused in
-  the step `:loading`, checked against the item state in `:in_world`; `Zone.ItemMove`, flow:
-  `docs/technical/flows/item-move.md`) and item use (`0x3015` and `0x3019`; `Zone.ItemUse`, flow:
-  `docs/technical/flows/item-use.md`, with the field `cooldowns`: the use skill cooldowns, emptied at every `0x1803`)
-  live in their flow modules. A purchase the database cannot write answers `0x3004 {0x206}` and the connection
-  stays open. The handler dispatches
+  move and stop; `Zone.NpcMenu`, flow: `docs/technical/flows/npc-menu.md`), drop and destroy (`0x3007`, `0x3C02`;
+  `Zone.Drop`, flow: `docs/technical/flows/ground-items.md`), soul stones (`0x5001` / `0x5002`, `0x5007` / `0x5009`;
+  `Zone.SoulStone`, flow: `docs/technical/flows/soul-stones.md`), the shop (`0x3003`, `0x3006`;
+  `Zone.ShopTrade`, flow: `docs/technical/flows/shop.md`), the rename item (`0xB410`; `Zone.RenameItem`, flow:
+  `docs/technical/flows/character-rename.md`), item moves (`0x300B`, `0x300D`; `Zone.ItemMove`, flow:
+  `docs/technical/flows/item-move.md`) and item use (`0x3015`, `0x3019`; `Zone.ItemUse`, flow:
+  `docs/technical/flows/item-use.md`) live in their flow modules. A purchase the database cannot write answers
+  `0x3004 {0x206}` and the connection stays open. The handler dispatches
   by step and packet type to `packet/2` of the flow, runs a `{:perform, {tag, request}}` through `perform/1` of the
   flow and hands the tagged result to its `result/2`; it names no request and no result of a flow. A
   `{:error, :map_lost}` of any flow closes the connection with `map instance lost`, a `{:error, :map_timeout}` with
@@ -118,6 +115,7 @@ defmodule Zone.Handler do
   alias Proto.Packets.ItemBuyReq
   alias Proto.Packets.ItemChargedinvenopenReq
   alias Proto.Packets.ItemRelocReq
+  alias Proto.Packets.ItemDropReq
   alias Proto.Packets.ItemRewardinvenopenReq
   alias Proto.Packets.ItemSellReq
   alias Proto.Packets.ItemSplitReq
@@ -142,7 +140,19 @@ defmodule Zone.Handler do
 
   # The tags of the results of map instance calls that the handler answers itself on :map_lost, :map_timeout and
   # :removal_timeout.
-  @map_call_tags [:login_completed, :informed, :moved, :chatted, :map_change, :gm, :npc, :soul_stone, :shop, :item_use]
+  @map_call_tags [
+    :login_completed,
+    :informed,
+    :moved,
+    :chatted,
+    :map_change,
+    :gm,
+    :npc,
+    :drop,
+    :soul_stone,
+    :shop,
+    :item_use
+  ]
 
   @enforce_keys [:checksums]
   defstruct [
@@ -168,7 +178,7 @@ defmodule Zone.Handler do
           presence: :none | Zone.Presence.t(),
           lost: :none | Zone.Presence.t(),
           items: :none | Zone.Items.t(),
-          menu: :none | Zone.Link.menu(),
+          menu: :none | Zone.Link.menu() | Zone.Drop.menu(),
           npc: :none | Zone.NpcMenu.t(),
           stone_timers: Zone.SoulStone.timers(),
           cooldowns: Zone.ItemUse.cooldowns(),
@@ -253,6 +263,20 @@ defmodule Zone.Handler do
 
   def handle_packet(%__MODULE__{step: :in_world, presence: %Zone.Presence{}} = state, %ActNpcmenuopenAck{} = packet),
     do: Zone.NpcMenu.packet(state, packet)
+
+  # The drop flow (Zone.Drop): drop request, the answer to an item menu.
+  def handle_packet(
+        %__MODULE__{step: :in_world, presence: %Zone.Presence{}, items: %Zone.Items{}} = state,
+        %ItemDropReq{} = packet
+      ),
+      do: Zone.Drop.packet(state, packet)
+
+  def handle_packet(
+        %__MODULE__{step: :in_world, presence: %Zone.Presence{}, items: %Zone.Items{}, menu: {:item, _kind, _i, _at}} =
+          state,
+        %MenuServermenuAck{} = packet
+      ),
+      do: Zone.Drop.packet(state, packet)
 
   # The map change flow (Zone.Link): server menu answer, town portal; the gate click comes through Zone.NpcMenu.
 
@@ -425,6 +449,7 @@ defmodule Zone.Handler do
   def handle_info(state, {:rename_item, result}), do: Zone.RenameItem.result(state, result)
   def handle_info(state, {:item_use, result}), do: Zone.ItemUse.result(state, result)
   def handle_info(state, {:item_move, result}), do: Zone.ItemMove.result(state, result)
+  def handle_info(state, {:drop, result}), do: Zone.Drop.result(state, result)
 
   def handle_info(state, {:server_parameters, %{level: level, delay_s: delay}}),
     do: {state, [{:send, %MiscServerparameterAck{shout_level: level, shout_delay: delay}}]}
@@ -543,6 +568,7 @@ defmodule Zone.Handler do
   def perform({:rename_item, request}), do: {:rename_item, Zone.RenameItem.perform(request)}
   def perform({:item_use, request}), do: {:item_use, Zone.ItemUse.perform(request)}
   def perform({:item_move, request}), do: {:item_move, Zone.ItemMove.perform(request)}
+  def perform({:drop, request}), do: {:drop, Zone.Drop.perform(request)}
 
   def perform({:inform, p, handle}), do: {:informed, Zone.Presence.inform(p, handle)}
   def perform({:move, p, kind, from, to}), do: {:moved, Zone.Presence.move(p, kind, from, to)}

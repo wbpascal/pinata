@@ -1,22 +1,3 @@
-defmodule Replay.Unbuilt.BriefinfoDropeditemCmd do
-  @moduledoc "Stand-in for 0x1C0A NC_BRIEFINFO_DROPEDITEM_CMD (issue 191 defines the packet): a ground item appears."
-  use Proto.Packet, opcode: 0x1C0A
-
-  field :handle, :u16
-  field :item_id, :u16
-  field :x, :u32
-  field :y, :u32
-  field :drop_mob_handle, :u16
-  field :attr, :u8
-end
-
-defmodule Replay.Unbuilt.BriefinfoItemonfieldCmd do
-  @moduledoc "Stand-in for 0x1C0B NC_BRIEFINFO_ITEMONFIELD_CMD (issue 191): the ground items in sight at map entry."
-  use Proto.Packet, opcode: 0x1C0B
-
-  array :items, Replay.Unbuilt.BriefinfoDropeditemCmd, count: :u8
-end
-
 defmodule Replay.Unbuilt.ItemPickReq do
   @moduledoc "Stand-in for 0x3009 NC_ITEM_PICK_REQ (issue 192), client to server: pick up the ground item."
   use Proto.Packet, opcode: 0x3009
@@ -54,13 +35,11 @@ defmodule Replay.Unbuilt do
   `test/replay/harness_test.exs` fails while a stand-in and a registered packet share an opcode.
   """
 
-  alias Replay.Unbuilt.BriefinfoDropeditemCmd
-  alias Replay.Unbuilt.BriefinfoItemonfieldCmd
   alias Replay.Unbuilt.ItemPickReq
   alias Replay.Unbuilt.ItemSellItemInsertCmd
   alias Replay.Unbuilt.MenuOpenstorageCmd
 
   @doc "All stand-in modules."
   @spec all() :: [module()]
-  def all, do: [BriefinfoDropeditemCmd, BriefinfoItemonfieldCmd, ItemPickReq, ItemSellItemInsertCmd, MenuOpenstorageCmd]
+  def all, do: [ItemPickReq, ItemSellItemInsertCmd, MenuOpenstorageCmd]
 end

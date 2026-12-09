@@ -24,6 +24,42 @@ defmodule Proto.Packets.ItemEquipchangeCmd do
   field :item, :rest
 end
 
+defmodule Proto.Packets.ItemDropReq do
+  @moduledoc """
+  0x3007 NC_ITEM_DROP_REQ, client to server: drop the item of one cell. `slot` is a location (`box <<< 10 |||
+  slot`), `lot` the count the client wants to drop; `x` and `y` (official `loc`) are the point the client asks for
+  and are ignored: the server picks the spot.
+  """
+  use Proto.Packet, opcode: 0x3007
+  field :slot, :u16
+  field :lot, :u32
+  # official: loc.x
+  field :x, :u32
+  # official: loc.y
+  field :y, :u32
+end
+
+defmodule Proto.Packets.ItemDropAck do
+  @moduledoc "0x3008 NC_ITEM_DROP_ACK, server to client: the answer to `0x3007`; 0x301 is success, else an error code."
+  use Proto.Packet, opcode: 0x3008
+  field :error, :u16
+end
+
+defmodule Proto.Packets.ItemBreaksuccessCmd do
+  @moduledoc "0x3024 NC_ITEM_BREAKSUCCESS_CMD, server to client: the item was destroyed."
+  use Proto.Packet, opcode: 0x3024
+end
+
+defmodule Proto.Packets.ItemBreakfailCmd do
+  @moduledoc """
+  0x3025 NC_ITEM_BREAKFAIL_CMD, server to client: a drop or destroy menu was cancelled or failed; the original sends
+  0x1829 for every Cancel of an item menu.
+  """
+  use Proto.Packet, opcode: 0x3025
+  # official: err
+  field :error, :u16
+end
+
 defmodule Proto.Packets.ItemBuyReq do
   @moduledoc "0x3003 NC_ITEM_BUY_REQ, client to server: buy a lot of an item from the open merchant (`Zone.ShopTrade`)."
   use Proto.Packet, opcode: 0x3003

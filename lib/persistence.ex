@@ -373,6 +373,54 @@ defmodule Persistence do
   end
 
   @doc """
+  Deletes a character's item instance when it is dropped on the ground, with one `item_dropped` game log row.
+  The statement is guarded by key, owner, box, slot and lot; a stored row that differs returns `:mismatch`.
+  """
+  @spec drop_item(item_owner(), item_instance(), String.t()) :: :ok | {:error, :mismatch | :database}
+  def drop_item(owner, instance, map), do: delete_item("drop_item", :item_dropped, owner, instance, map)
+
+  @doc """
+  Deletes a character's destroyed item instance, with one `item_destroyed` game log row, guarded as `drop_item/3`.
+  """
+  @spec destroy_item(item_owner(), item_instance(), String.t()) :: :ok | {:error, :mismatch | :database}
+  def destroy_item(owner, instance, map), do: delete_item("destroy_item", :item_destroyed, owner, instance, map)
+
+  @doc """
+  Restores a dropped item under its original key after the map instance refuses it, with one `item_drop_returned`
+  game log row. An occupied cell or taken key returns `:mismatch`.
+  """
+  @spec return_dropped_item(item_owner(), item_instance(), String.t()) :: :ok | {:error, :mismatch | :database}
+  def return_dropped_item(owner, instance, map) do
+    new =
+      Map.merge(
+        owner,
+        Map.take(instance, [:key, :box, :slot, :item_id, :lot, :upgrade, :expires_at, :attributes])
+      )
+
+    log = fn _keys -> [ground_item_log(:item_drop_returned, owner, instance, map)] end
+    run_items("return_dropped_item", [{:create, new}], log)
+  end
+
+  defp delete_item(operation, type, owner, instance, map) do
+    expected = Map.merge(owner, Map.take(instance, [:key, :box, :slot, :lot]))
+    log = fn _keys -> [ground_item_log(type, owner, instance, map)] end
+    run_items(operation, [{:delete, expected}], log)
+  end
+
+  defp ground_item_log(type, owner, instance, map) do
+    {type,
+     %{
+       account_id: owner.account_id,
+       character_id: owner.character_id,
+       map: map,
+       item_key: instance.key,
+       item_id: instance.item_id,
+       count: instance.lot,
+       details: %{"box" => instance.box, "slot" => instance.slot}
+     }}
+  end
+
+  @doc """
   Creates a character with its starting items, skills and shortcuts in one transaction, with the game log row
   `character_created` and one row `item_created` per starting item. The items are written as item instances
   (`Persistence.ItemOperation`, ADR 0015); two starting items in one cell (only possible with bad game data) are

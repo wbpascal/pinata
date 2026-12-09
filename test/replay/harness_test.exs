@@ -207,7 +207,7 @@ defmodule Replay.HarnessTest do
     @moduledoc false
     @behaviour Net.Handler
 
-    @item %Replay.Unbuilt.BriefinfoDropeditemCmd{
+    @item %Proto.Packets.BriefinfoDropeditemCmd{
       handle: 10_600,
       item_id: 3001,
       x: 1,
@@ -224,7 +224,7 @@ defmodule Replay.HarnessTest do
     def handle_packet(state, %MiscSeedAck{seed: 1}), do: {state, [{:send, @item}]}
 
     def handle_packet(state, %MiscSeedAck{seed: 2}),
-      do: {state, [{:send, %Replay.Unbuilt.BriefinfoItemonfieldCmd{items: [@item]}}]}
+      do: {state, [{:send, %Proto.Packets.BriefinfoItemonfieldCmd{items: [@item]}}]}
 
     def handle_packet(state, %MiscSeedAck{seed: 3}), do: {state, [{:send, %Proto.Packets.MapLogoutCmd{handle: 10_600}}]}
   end

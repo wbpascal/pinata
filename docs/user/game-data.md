@@ -15,8 +15,8 @@ Files that are not listed here are not read yet, and changing them has no effect
 | `shn/BadNameFilter.shn` | names a new character may not have | | [reference](../technical/tables.md#badnamefilter) |
 | `shn/MapInfo.shn` | maps: start map of a new character, sight radius, shown name, `&linkto` point | | [reference](../technical/tables.md#mapinfo) |
 | `shn/ItemInfo.shn` | items: class, type, equipment slot, stack size, level, prices | add an item, change a price | [reference](../technical/tables.md#iteminfo) |
-| `shn/ItemInfoServer.shn` | the server half of every item; an item without a row here is unknown to the server | add an item | [reference](../technical/tables.md#iteminfoserver) |
-| `shn/BelongTypeInfo.shn` | what may be done with an item (drop, sell, store, trade, delete) | add an item | [reference](../technical/tables.md#belongtypeinfo) |
+| `shn/ItemInfoServer.shn` | the server half of every item; an item without a row here is unknown to the server | add an item, change how long a dropped item lies on the ground | [reference](../technical/tables.md#iteminfoserver) |
+| `shn/BelongTypeInfo.shn` | what may be done with an item (drop, sell, store, trade, delete) | add an item, forbid dropping or destroying an item | [reference](../technical/tables.md#belongtypeinfo) |
 | `shn/ItemMoney.shn` | goods the original sells for other items; the server refuses to sell them | put an item in a shop | [reference](../technical/tables.md#itemmoney) |
 | `shn/UseClassTypeInfo.shn` | which character classes may use an item | add an item | [reference](../technical/tables.md#useclasstypeinfo) |
 | `shn/ItemUseEffect.shn` | what using a consumable does: what a potion heals | change what a potion heals | [reference](../technical/tables.md#itemuseeffect) |
@@ -31,7 +31,7 @@ Files that are not listed here are not read yet, and changing them has no effect
 | `tables/DefaultCharacterData/QUEST.csv` | starting quests per class | | [reference](../technical/tables.md#chardefaultquest) |
 | `tables/DefaultCharacterData/SHORTCUT.csv` | starting shortcuts per class | | [reference](../technical/tables.md#chardefaultshortcut) |
 | `tables/TutorialCharacterData/DEFAULT_ITEM.csv` | items a character gets when it skips the tutorial, per class | change the tutorial weapon | [reference](../technical/tables.md#tutorialdefaultitem) |
-| `tables/World/Field/FieldList.csv` | the maps that run, chat and shout per map | | [reference](../technical/tables.md#fieldlist) |
+| `tables/World/Field/FieldList.csv` | the maps that run, chat and shout per map, whether items may be dropped on a map | allow or forbid drops on a map | [reference](../technical/tables.md#fieldlist) |
 | `tables/World/NPC/ShineNPC.csv` | NPCs on the maps | | [reference](../technical/tables.md#shinenpc) |
 | `tables/World/NPC/LinkTable.csv` | destinations of gates | | [reference](../technical/tables.md#linktable) |
 | `tables/NPCItemList` | the shop list of each merchant: one file or folder per merchant, named after its `MobName` | put an item in a shop | [reference](../technical/tables.md#npcitemlist) |
@@ -111,6 +111,41 @@ a buyer needs, and `MaxLot` caps the lot of one purchase.
 2. Start every node again.
 
 A character that skips the tutorial gets these items afterwards; characters that already skipped it keep what they have.
+
+### Allow or forbid drops on a map
+
+1. Set `CanItem` in the map's row of `tables/World/Field/FieldList.csv`: `1` lets players drop and destroy items on
+   the map, `0` forbids it. On a map with `0` the client is told that items cannot be dropped here (`0x30E`), and a
+   map that has no row in the file counts as `0`.
+2. No client file changes: `FieldList.csv` is a server table, not one of the 49 checked tables.
+3. Start every node again.
+
+### Change how long a dropped item lies on the ground
+
+1. In the item's row of `shn/ItemInfoServer.shn` (the row with the item's `ID`), set:
+   - `looting`: how long, in milliseconds, only the player who dropped the item may pick it up; after that everyone
+     may. `0` frees it at once.
+   - `Vanish`: how long, in milliseconds after the drop, the item lies on the ground before it vanishes. `0` makes it
+     vanish at the next tick of the map (every 100 ms while players are on it).
+
+   A negative value counts as `0`. The times count from the drop even while the map is empty, but the map checks them
+   only while players are on it: an item that is due while the map is empty vanishes when the next player enters.
+2. No client file changes: `ItemInfoServer.shn` is a server table, not one of the 49 checked tables.
+3. Start every node again.
+
+### Forbid dropping or destroying an item
+
+1. Find the item's `BT_Inx` in its row of `shn/ItemInfo.shn`; the rule is the row with that `BT_Inx` in
+   `shn/BelongTypeInfo.shn`. Every item with the same `BT_Inx` shares the rule, so to change one item alone give it a
+   `BT_Inx` of its own (a new row of `BelongTypeInfo.shn`, see "Add an item"; changing `ItemInfo.shn` means shipping
+   it to every client).
+2. Set the columns of that row (`0` allows, any other number forbids):
+   - `NoDrop` `0`, any `NoDelete`: the item may be dropped (only whole stacks, only items of the inventory).
+   - `NoDrop` `1`, `NoDelete` `0`: the item cannot be dropped; the drop opens the destroy menu instead.
+   - `NoDrop` `1`, `NoDelete` `1`: the item can be neither dropped nor destroyed; the client is told `0x30D`.
+3. A row with `PutOnBelonged` `1` applies only to bound items; an unbound item of that `BT_Inx` follows row `0`.
+4. No client file changes: `BelongTypeInfo.shn` is a server table, not one of the 49 checked tables.
+5. Start every node again.
 
 ### Change a soul stone price, heal or limit
 

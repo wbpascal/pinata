@@ -112,6 +112,33 @@ defmodule Proto.Packets.BriefinfoMobCmd do
   array :mobs, Proto.Packets.BriefinfoRegenmobCmd, count: :u8
 end
 
+defmodule Proto.Packets.BriefinfoDropeditemCmd do
+  @moduledoc """
+  0x1C0A NC_BRIEFINFO_DROPEDITEM_CMD, server to client (15 bytes): a ground item appears; also the element of
+  `0x1C0B`. `drop_mob_handle` is the object handle of the player or mob that dropped it. `attr` bit 3 (value 8) means
+  "you may pick this up" and is computed for each receiver.
+  """
+  use Proto.Packet, opcode: 0x1C0A
+  # official: handle
+  field :handle, :u16
+  # official: itemid
+  field :item_id, :u16
+  # official: location.x
+  field :x, :u32
+  # official: location.y
+  field :y, :u32
+  # official: dropmobhandle
+  field :drop_mob_handle, :u16
+  # official: attr
+  field :attr, :u8
+end
+
+defmodule Proto.Packets.BriefinfoItemonfieldCmd do
+  @moduledoc "0x1C0B NC_BRIEFINFO_ITEMONFIELD_CMD, server to client: the ground items in sight at map entry, at most 28 per packet."
+  use Proto.Packet, opcode: 0x1C0B
+  array :items, Proto.Packets.BriefinfoDropeditemCmd, count: :u8
+end
+
 defmodule Proto.Packets.BriefinfoBriefinfodeleteCmd do
   @moduledoc "0x1C0E NC_BRIEFINFO_BRIEFINFODELETE_CMD, server to client: the object left the receiver's sight."
   use Proto.Packet, opcode: 0x1C0E
