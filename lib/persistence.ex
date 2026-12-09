@@ -341,8 +341,8 @@ defmodule Persistence do
   Writes the final state of an auto-arrange (`Zone.Arrange`) in one transaction: every changed held item instance is
   deleted, gets its final lot, or gets its final slot (and lot). Rows that change their slot are parked first in the
   box 63 under their own slot (unique per row; the check of `slot` allows only -1 below zero), so that the unique
-  index of the cell holds on PostgreSQL and SQLite at every statement; then each parked row moves to its final cell. The game log rows of the steps (`item_merged`,
-  `item_lot_moved`, in the given order) are written in the same transaction; the arrange itself has no row.
+  index of the cell holds on PostgreSQL and SQLite at every statement; then each parked row moves to its final cell.
+  The game log rows of the steps (`item_merged`, `item_lot_moved`, in the given order) are written in the same transaction; the arrange itself has no row.
   `{:error, :mismatch}` when a stored row differs from the held one; nothing is written then.
   """
   @spec arrange_items(item_owner(), [arranged_item(), ...], [arrange_log()]) :: :ok | {:error, :mismatch | :database}

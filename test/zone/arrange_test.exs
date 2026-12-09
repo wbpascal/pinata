@@ -352,10 +352,11 @@ defmodule Zone.ArrangeTest do
   describe "the checks" do
     test "step :loading answers 0x30AA and writes nothing", t do
       {c, _p, state} = in_world!(t, scenario_55_seeds())
+      before = stored(c)
       {run, log} = arrange(%{state | step: :loading})
       assert Enum.map(run.sent, &hex/1) == ["4b30aa30"]
       assert log =~ "[debug] Zone: auto-arrange refused: character #{c.id}, not in the world, peer flow-test"
-      assert stored(c) == Enum.sort(Factory.item_instances({:character, c.id}))
+      assert stored(c) == before
       assert run.state == %{state | step: :loading}
       assert game_log() == []
     end
@@ -428,7 +429,7 @@ defmodule Zone.ArrangeTest do
     end
   end
 
-  test "a step that Zone.ItemMove refuses ends the run with 0x300C and the steps before it stay", t do
+  test "a step that Zone.ItemMove refuses ends the run with 0x300C", t do
     {c, _p, state} = in_world!(t, [{0, 250, 1}, {1, @potion, 5}])
     before = stored(c)
 

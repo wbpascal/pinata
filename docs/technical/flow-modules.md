@@ -104,7 +104,8 @@ GM commands (`&makeitem`, `&getmoney` and `&cleariv`, `Zone.GmCommand`,
 [`flows/item-move.md`](flows/item-move.md)) and item use (`Zone.ItemUse`, [`flows/item-use.md`](flows/item-use.md)).
 The auto-arrange (`Zone.Arrange`, `0x304A`, [`flows/auto-arrange.md`](flows/auto-arrange.md)) reads the live player for
 the dead check, simulates the original's steps with `Zone.ItemMove.operation/3` and `change/2` in memory and makes one
-`Persistence.arrange_items/3` call for the whole run. Rename items (`Zone.RenameItem`, `0xB410`, [`flows/character-rename.md`](flows/character-rename.md)) consume one
+`Persistence.arrange_items/3` call for the whole run. Rename items (`Zone.RenameItem`, `0xB410`,
+[`flows/character-rename.md`](flows/character-rename.md)) consume one
 item and grant the character's rename right. Item use reads the live player (map, level, class, HP and SP decide the
 checks) and heals on the map instance after the `use_item/1` write (`Zone.Presence.heal/3`). `Zone.Items` holds the
 shared item state, cell lookup and builders of `0x1047`, `0x3001` and `0x3002`; `take_one/2` updates the stack after
