@@ -4,6 +4,7 @@ defmodule Zone.LinkTest do
   # (docs/technical/flow-modules.md, "Testing a flow").
   use ExUnit.Case, async: false
   import TestDriver, only: [wait_until: 1]
+  import Ecto.Query
 
   alias Proto.Packets.ActNoticeCmd
   alias Proto.Packets.ActNpcclickCmd
@@ -73,6 +74,18 @@ defmodule Zone.LinkTest do
   end
 
   defp row(cid), do: Persistence.Repo.active().get!(Persistence.Character, cid)
+
+  # The game log rows of a character, in order.
+  defp stay(cid) do
+    Persistence.Repo.active().all(
+      from(g in Persistence.GameLog,
+        where: g.character_id == ^cid,
+        order_by: g.id,
+        select: {g.type, g.account_id, g.character_id, g.map, g.details}
+      )
+    )
+  end
+
   defp delete_row(cid), do: Persistence.Repo.active().query!("DELETE FROM characters WHERE id = #{cid}")
 
   defp move(map, handle, x, y),
@@ -245,6 +258,19 @@ defmodule Zone.LinkTest do
     assert log =~ "[warning] Zone: connection closed: map change failed: no session, peer flow-test"
     assert Zone.Presence.current(p) == {:error, :not_on_map}
     assert row(cid).logout_at != nil
+  end
+
+  test "no session: the stay ends with the game log row world_lost (no_session), no world_left", %{uid: uid} = t do
+    running_rouval01!()
+    Persistence.Repo.active().query!("DELETE FROM game_log")
+    {cid, _p, state} = in_world!(t, @town, %{}, dead_pid())
+
+    {%{closed?: true}, _log} = run(fn -> Zone.Link.packet(state, %MapTownportalReq{index: 1}) end)
+
+    assert stay(cid) == [
+             {"world_entered", uid, cid, "RouN", nil},
+             {"world_lost", uid, cid, "RouN", %{"reason" => "no_session"}}
+           ]
   end
 
   test "success to another map instance: the line, 0x19C1, then 0x180A; step :left", t do

@@ -67,7 +67,9 @@ defmodule Zone.MapInstance do
   see it now; nothing when the GM is not hidden) and `{:dimension, n}` (the exchange of `Zone.Sight.dimension/3`:
   `0x1805` to the players in sight under the old number, to the GM the `0x1C0E` of what it no longer sees and the
   appears of what it sees only now, the GM's appear to the players that see it under the new number). After `:show`
-  nothing announces the GM. `relocate/3` and every entry reset both.
+  nothing announces the GM. `relocate/3` and every entry reset both. `{:set_hp, n}` and `{:set_sp, n}` (`&sethp`,
+  `&setsp`) set the current HP / SP of the GM between 1 and its maximum (`Zone.Player.max_hp` / `max_sp`) and send
+  `0x240E` / `0x240F` to the GM only.
   `free_spot/1` draws a free point of the map for `&linkto` without argument.
 
   Items (flow: `docs/technical/flows/item-use.md`): `heal/4` raises the HP and SP of a player after an item use, up
@@ -120,6 +122,8 @@ defmodule Zone.MapInstance do
           | :hide
           | :show
           | {:dimension, integer()}
+          | {:set_hp, integer()}
+          | {:set_sp, integer()}
 
   @typedoc """
   Reply mode: the list is every packet for the caller's own connection. The connection sends it when it handles the
@@ -228,8 +232,10 @@ defmodule Zone.MapInstance do
   GM that is not hidden nothing; `{:dimension, n}` sets the new number (also when it is the same) and sends the
   exchange of `Zone.Sight.dimension/3`: `0x1805` to the players in sight under the old number, to the GM the
   `0x1C0E` of the objects it no longer sees and the appears of those it sees only now, the GM's appear to the
-  players that see it under the new number. The mover is stepped to the millisecond first and keeps running. A
-  player in mode 0 is ignored.
+  players that see it under the new number. `{:set_hp, n}` sets `character.hp` to `max(1, min(n, max_hp))`, counts
+  `hp_order` up by one (16 bits) and sends `0x240E {hp, order}` to the GM only; `{:set_sp, n}` sets `character.sp`
+  to `max(1, min(n, max_sp))` and sends `0x240F {sp}` to the GM only. The mover is stepped to the millisecond first
+  and keeps running. A player in mode 0 is ignored.
   """
   @spec action(pid(), 8000..9499, action()) :: in_mailbox() | {:error, :not_entered}
   def action(pid, handle, {:emote, id} = action) when id in 0..255, do: call(pid, {:action, handle, action})
@@ -244,6 +250,9 @@ defmodule Zone.MapInstance do
   def action(pid, handle, action) when action in [:hide, :show], do: call(pid, {:action, handle, action})
 
   def action(pid, handle, {:dimension, n} = action) when is_integer(n),
+    do: call(pid, {:action, handle, action})
+
+  def action(pid, handle, {kind, n} = action) when kind in [:set_hp, :set_sp] and is_integer(n),
     do: call(pid, {:action, handle, action})
 
   @doc """
@@ -701,6 +710,21 @@ defmodule Zone.MapInstance do
 
   defp act(state, player, {:dimension, n}) do
     {put_player(state, %{player | dimension: n}), Zone.Sight.dimension(view(state), player, n)}
+  end
+
+  # ac_Sethp FUN_0041c9d0 / ac_Setsp FUN_0041cad0 (Z11 §4.4): clamped to 1 .. max (never 0: no death before
+  # milestone 4). Z11 infers no packet; the capture shows 0x240E / 0x240F to the GM (capture-validation §20.3).
+  defp act(state, player, {:set_hp, n}) do
+    hp = max(1, min(n, player.max_hp))
+    order = Bitwise.band(player.hp_order + 1, 0xFFFF)
+    player = %{player | character: %{player.character | hp: hp}, hp_order: order}
+    {put_player(state, player), [{player, [%BatHpchangeCmd{hp: hp, order: order}]}]}
+  end
+
+  defp act(state, player, {:set_sp, n}) do
+    sp = max(1, min(n, player.max_sp))
+    player = %{player | character: %{player.character | sp: sp}}
+    {put_player(state, player), [{player, [%BatSpchangeCmd{sp: sp}]}]}
   end
 
   defp with_self(state, player, packet) do

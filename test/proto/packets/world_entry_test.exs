@@ -28,4 +28,13 @@ defmodule Proto.Packets.WorldEntryTest do
     assert IO.iodata_to_binary(Proto.encode(WorldManager.Placeholders.key_map())) == <<0x33, 0x70, 0, 0>>
     assert IO.iodata_to_binary(Proto.encode(WorldManager.Placeholders.game_option())) == <<0x34, 0x70, 0, 0>>
   end
+
+  test "0x1033 encodes the captured cen of capture 38, index 871" do
+    packet = %Proto.Packets.CharCenchangeCmd{cen: 99_999_634_624}
+
+    assert IO.iodata_to_binary(Proto.encode(packet)) ==
+             <<0x33, 0x10>> <> Base.decode16!("c054714817000000", case: :lower)
+
+    assert {:ok, ^packet} = Proto.decode(<<0x33, 0x10>> <> Base.decode16!("c054714817000000", case: :lower))
+  end
 end

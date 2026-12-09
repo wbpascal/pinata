@@ -229,6 +229,139 @@ defmodule Persistence do
     )
   end
 
+  @typedoc "The owner of the item instances of an item operation: the character, its account and world."
+  @type item_owner :: %{world_id: non_neg_integer(), account_id: pos_integer(), character_id: pos_integer()}
+  @typedoc "An item instance as the caller holds it: every write is guarded by these values."
+  @type held_item :: %{key: pos_integer(), box: 8 | 9, slot: integer(), lot: pos_integer()}
+  @type item_cell :: {box :: 8 | 9, slot :: non_neg_integer()}
+
+  @doc """
+  Moves a held item instance of the character to an empty cell (`Persistence.ItemOperation`, one `:change`), in one
+  transaction. A move inside one box writes no game log row. `{:error, :mismatch}` when the stored instance is not
+  the held one or the cell is taken; nothing is written then.
+  """
+  @spec move_item(item_owner(), held_item(), item_cell()) :: :ok | {:error, :mismatch | :database}
+  def move_item(owner, item, {box, slot}) do
+    run_items("move_item", [{:change, expected(owner, item), %{box: box, slot: slot}}], fn _keys -> [] end)
+  end
+
+  @doc """
+  Exchanges the cells of two held item instances of the character in one transaction, under the unique index of the
+  cell: the instance with the lower key is parked at slot -1 of its own box, the other moves to its cell, then the
+  first moves from slot -1 to the cell of the other. Writes no game log row.
+  """
+  @spec exchange_items(item_owner(), held_item(), held_item()) :: :ok | {:error, :mismatch | :database}
+  def exchange_items(owner, a, b) do
+    [low, high] = Enum.sort_by([a, b], & &1.key)
+
+    statements = [
+      {:change, expected(owner, low), %{slot: -1}},
+      {:change, expected(owner, high), %{box: low.box, slot: low.slot}},
+      {:change, expected(owner, %{low | slot: -1}), %{box: high.box, slot: high.slot}}
+    ]
+
+    run_items("exchange_items", statements, fn _keys -> [] end)
+  end
+
+  @doc """
+  Merges the held source stack into the held target stack of the same item in one transaction: the source is
+  deleted, the target gets the sum of the lots. Writes the game log row `item_merged` (the source key, its lot,
+  `into_key`).
+  """
+  @spec merge_items(item_owner(), held_item(), held_item(), non_neg_integer()) :: :ok | {:error, :mismatch | :database}
+  def merge_items(owner, source, target, item_id) do
+    statements =
+      by_key([
+        {source.key, {:delete, expected(owner, source)}},
+        {target.key, {:change, expected(owner, target), %{lot: source.lot + target.lot}}}
+      ])
+
+    log = fn _keys ->
+      [{:item_merged, item_log(owner, source.key, item_id, source.lot, %{"into_key" => target.key})}]
+    end
+
+    run_items("merge_items", statements, log)
+  end
+
+  @doc """
+  Moves `lot` of the held source stack onto the held target stack of the same item in one transaction (the
+  split-and-merge); `lot` is below the source's lot. Writes the game log row `item_lot_moved` (the source key, the
+  moved lot, `into_key`).
+  """
+  @spec move_item_lot(item_owner(), held_item(), held_item(), non_neg_integer(), pos_integer()) ::
+          :ok | {:error, :mismatch | :database}
+  def move_item_lot(owner, source, target, item_id, lot) when lot > 0 and lot < source.lot do
+    statements =
+      by_key([
+        {source.key, {:change, expected(owner, source), %{lot: source.lot - lot}}},
+        {target.key, {:change, expected(owner, target), %{lot: target.lot + lot}}}
+      ])
+
+    log = fn _keys -> [{:item_lot_moved, item_log(owner, source.key, item_id, lot, %{"into_key" => target.key})}] end
+    run_items("move_item_lot", statements, log)
+  end
+
+  @doc """
+  Splits `lot` off the held source stack into a new instance in an empty cell, in one transaction; `lot` is below the
+  source's lot. The new instance has upgrade 0, no end time and no stored attributes. Writes the game log row
+  `item_split` (the new key, the lot, `from_key`, `box`, `slot`) and returns the new key.
+  """
+  @spec split_item(item_owner(), held_item(), item_cell(), non_neg_integer(), pos_integer()) ::
+          {:ok, pos_integer()} | {:error, :mismatch | :database}
+  def split_item(owner, source, {box, slot}, item_id, lot) when lot > 0 and lot < source.lot do
+    new = %{box: box, slot: slot, item_id: item_id, lot: lot, upgrade: 0, expires_at: nil, attributes: %{}}
+
+    statements = [
+      {:change, expected(owner, source), %{lot: source.lot - lot}},
+      {:create, Map.merge(owner, new)}
+    ]
+
+    log = fn [key] ->
+      [{:item_split, item_log(owner, key, item_id, lot, %{"from_key" => source.key, "box" => box, "slot" => slot})}]
+    end
+
+    repo = Repo.active()
+    now = DateTime.from_unix!(Clock.system_time(:second))
+
+    transact(repo, "split_item", fn ->
+      case ItemOperation.run(repo, now, statements, log) do
+        {:ok, [key]} -> {:ok, key}
+        {:error, reason} -> {:error, reason}
+      end
+    end)
+  end
+
+  defp run_items(operation, statements, log) do
+    repo = Repo.active()
+    now = DateTime.from_unix!(Clock.system_time(:second))
+
+    result =
+      transact(repo, operation, fn ->
+        with {:ok, _keys} <- ItemOperation.run(repo, now, statements, log), do: {:ok, :done}
+      end)
+
+    case result do
+      {:ok, :done} -> :ok
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  defp expected(owner, held), do: Map.merge(owner, Map.take(held, [:key, :box, :slot, :lot]))
+
+  # The statements of two instances in ascending key order (Persistence.ItemOperation).
+  defp by_key(keyed), do: keyed |> Enum.sort_by(&elem(&1, 0)) |> Enum.map(&elem(&1, 1))
+
+  defp item_log(owner, key, item_id, count, details) do
+    %{
+      account_id: owner.account_id,
+      character_id: owner.character_id,
+      item_key: key,
+      item_id: item_id,
+      count: count,
+      details: details
+    }
+  end
+
   @doc """
   Creates a character with its starting items, skills and shortcuts in one transaction, with the game log row
   `character_created` and one row `item_created` per starting item. The items are written as item instances
@@ -552,6 +685,153 @@ defmodule Persistence do
     end
   end
 
+  @type new_item :: %{
+          slot: non_neg_integer(),
+          item_id: 0..0xFFFF,
+          lot: pos_integer(),
+          upgrade: 0..255,
+          expires_at: DateTime.t() | nil,
+          attributes: %{optional(String.t()) => term()}
+        }
+  @type destroyed_item :: %{key: pos_integer(), slot: integer(), item_id: 0..0xFFFF, lot: pos_integer()}
+
+  @doc """
+  `&makeitem`: stores a new item instance in a free inventory cell (box 9) of the GM's own character, with one game
+  log row `gm_item_created` (`actor_account_id` is the GM's account), in one transaction. An occupied cell or a
+  deleted character is `{:error, :mismatch}` (no log line: the caller closes the connection with its own line).
+  """
+  @spec gm_create_item(item_owner(), new_item()) :: {:ok, item_instance()} | {:error, :mismatch | :database}
+  def gm_create_item(owner, new) do
+    repo = Repo.active()
+    now = DateTime.from_unix!(Clock.system_time(:second))
+    owner = Map.take(owner, [:world_id, :account_id, :character_id])
+
+    transact(repo, "gm_create_item", fn ->
+      statement = {:create, Map.merge(owner, Map.put(new, :box, @inventory))}
+
+      log = fn [key] ->
+        [
+          {:gm_item_created,
+           %{
+             account_id: owner.account_id,
+             character_id: owner.character_id,
+             actor_account_id: owner.account_id,
+             item_key: key,
+             item_id: new.item_id,
+             count: new.lot,
+             details: %{"box" => @inventory, "slot" => new.slot}
+           }}
+        ]
+      end
+
+      case ItemOperation.run(repo, now, [statement], log) do
+        {:ok, [key]} ->
+          {:ok,
+           %{
+             key: key,
+             box: @inventory,
+             slot: new.slot,
+             item_id: new.item_id,
+             lot: new.lot,
+             upgrade: new.upgrade,
+             expires_at: truncate(new.expires_at),
+             attributes: new.attributes
+           }}
+
+        {:error, :mismatch} ->
+          {:error, :mismatch}
+
+        {:error, :database} ->
+          {:error, :database}
+      end
+    end)
+  end
+
+  defp truncate(nil), do: nil
+  defp truncate(%DateTime{} = t), do: DateTime.truncate(t, :second)
+
+  @doc """
+  `&getmoney`: raises the cen of the GM's own character from `expected` by `amount`, with one game log row
+  `gm_cen_added`, in one transaction. A different stored cen or a deleted character is `{:error, :mismatch}` (no log
+  line). Returns the new cen.
+  """
+  @spec gm_add_cen(item_owner(), non_neg_integer(), pos_integer()) ::
+          {:ok, non_neg_integer()} | {:error, :mismatch | :database}
+  def gm_add_cen(owner, expected, amount) when is_integer(amount) and amount > 0 do
+    repo = Repo.active()
+    now = DateTime.from_unix!(Clock.system_time(:second))
+    new = expected + amount
+
+    transact(repo, "gm_add_cen", fn ->
+      statement = {:cen, %{world_id: owner.world_id, character_id: owner.character_id, expected: expected, new: new}}
+
+      log = fn [] ->
+        [
+          {:gm_cen_added,
+           %{
+             account_id: owner.account_id,
+             character_id: owner.character_id,
+             actor_account_id: owner.account_id,
+             cen_delta: amount,
+             cen_after: new
+           }}
+        ]
+      end
+
+      case ItemOperation.run(repo, now, [statement], log) do
+        {:ok, []} -> {:ok, new}
+        {:error, :mismatch} -> {:error, :mismatch}
+        {:error, :database} -> {:error, :database}
+      end
+    end)
+  end
+
+  @doc """
+  `&cleariv`: deletes the given inventory instances (box 9) of the GM's own character, with one game log row
+  `gm_item_destroyed` per instance, in one transaction (statements in key order). An instance whose key, cell or lot
+  differs is `{:error, :mismatch}` and nothing is deleted (no log line). An empty list touches no database.
+  """
+  @spec gm_clear_inventory(item_owner(), [destroyed_item()]) :: :ok | {:error, :mismatch | :database}
+  def gm_clear_inventory(_owner, []), do: :ok
+
+  def gm_clear_inventory(owner, items) do
+    repo = Repo.active()
+    now = DateTime.from_unix!(Clock.system_time(:second))
+    owner = Map.take(owner, [:world_id, :account_id, :character_id])
+    items = Enum.sort_by(items, & &1.key)
+
+    case transact(repo, "gm_clear_inventory", fn -> clear_inventory(repo, now, owner, items) end) do
+      {:ok, :cleared} -> :ok
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  defp clear_inventory(repo, now, owner, items) do
+    statements =
+      for i <- items, do: {:delete, Map.merge(owner, %{key: i.key, box: @inventory, slot: i.slot, lot: i.lot})}
+
+    log = fn [] ->
+      for i <- items do
+        {:gm_item_destroyed,
+         %{
+           account_id: owner.account_id,
+           character_id: owner.character_id,
+           actor_account_id: owner.account_id,
+           item_key: i.key,
+           item_id: i.item_id,
+           count: i.lot,
+           details: %{"box" => @inventory, "slot" => i.slot}
+         }}
+      end
+    end
+
+    case ItemOperation.run(repo, now, statements, log) do
+      {:ok, []} -> {:ok, :cleared}
+      {:error, :mismatch} -> {:error, :mismatch}
+      {:error, :database} -> {:error, :database}
+    end
+  end
+
   @type save_kind :: :auto | {:leave, non_neg_integer()} | {:map_change, non_neg_integer()}
 
   @type saved_character :: %{
@@ -566,7 +846,8 @@ defmodule Persistence do
   Saves the map, position, HP and SP of a character in the world (Zone) and sets its KQ date (`kq_date`, the
   last save time the character list shows) to now. A leave (`{:leave, minutes}`) and the save of a map change that
   reconnects (`{:map_change, minutes}`) also add the play minutes and set the logout time; an auto-save (`:auto`)
-  does not. Only the leave writes a game log row (`world_left`). Other columns are not touched.
+  does not. Only the leave writes a game log row (`world_left`); a stay that ends without a leave save gets its row
+  from `record_world_lost/3`. Other columns are not touched.
   """
   @spec save_character(non_neg_integer(), pos_integer(), saved_character(), save_kind()) ::
           :ok | {:error, :not_found | :database}
@@ -612,6 +893,53 @@ defmodule Persistence do
         left = %{account_id: account_id, character_id: id, map: map, details: %{"play_minutes" => minutes}}
         with :ok <- GameLog.write(repo, :world_left, now, left), do: {:ok, :saved}
     end
+  end
+
+  @type lost_reason :: :entry_failed | :map_lost | :map_timeout | :not_on_map | :no_session | :ticket_dropped
+  @lost_reasons [:entry_failed, :map_lost, :map_timeout, :not_on_map, :no_session, :ticket_dropped]
+
+  @doc """
+  The end of a stay in the world that no leave save ended (the entry failed after the load, the map instance was
+  lost or did not answer, the map-login ticket of a map change was dropped unredeemed). Reads the account and the
+  stored map (`login_map`) of the live character and writes the game log row `world_lost` with the reason in
+  `details`, in one transaction. It changes no other table. With the game log switched off it does nothing. When
+  the character is not found it writes its own `error` line; a database failure gets the line of every operation.
+  """
+  @spec record_world_lost(non_neg_integer(), pos_integer(), lost_reason()) :: :ok | {:error, :not_found | :database}
+  def record_world_lost(world_id, id, reason) when reason in @lost_reasons do
+    if GameLog.enabled?(), do: world_lost(world_id, id, reason), else: :ok
+  end
+
+  defp world_lost(world_id, id, reason) do
+    repo = Repo.active()
+    now = DateTime.from_unix!(Clock.system_time(:second))
+
+    query =
+      from(c in Character.live(),
+        where: c.world_id == ^world_id and c.id == ^id,
+        select: {c.account_id, c.login_map}
+      )
+
+    result = transact(repo, "record_world_lost", fn -> write_lost(repo, repo.one(query), id, reason, now) end)
+
+    case result do
+      {:ok, :recorded} ->
+        :ok
+
+      {:error, :not_found} = not_found ->
+        Logger.error("Persistence: world_lost not written: character #{id} not found")
+        not_found
+
+      {:error, :database} = failed ->
+        failed
+    end
+  end
+
+  defp write_lost(_repo, nil, _id, _reason, _now), do: {:error, :not_found}
+
+  defp write_lost(repo, {account_id, map}, id, reason, now) do
+    lost = %{account_id: account_id, character_id: id, map: map, details: %{"reason" => Atom.to_string(reason)}}
+    with :ok <- GameLog.write(repo, :world_lost, now, lost), do: {:ok, :recorded}
   end
 
   @doc """

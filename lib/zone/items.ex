@@ -44,7 +44,10 @@ defmodule Zone.Items do
   The builders (`box_packets/1`, `cell_change/3`, `equip_change/3`) rely on every `Instance` encoding: `new/2`
   checked it. A flow that changes an attribute checks its range before it builds. The item flows of milestone 3 read
   this struct in `Zone.Handler.t().items` and replace it after a successful `Persistence` call
-  (`docs/technical/flow-modules.md`, "Item flows"); the first is the item use (`Zone.ItemUse`, `take_one/2`).
+  (`docs/technical/flow-modules.md`, "Item flows") through `put/2`, `delete/3`, `put_cen/2` and `with_lot/2`.
+  `fresh_gm/2` builds a new instance for `&makeitem`; `free_slot/1` finds a cell among the 48 usable inventory cells.
+  `Zone.ItemMove` also uses `first_empty/3` and `stackable?/1`.
+  `Zone.ItemUse` uses `take_one/2` to update the same inventory state after a successful use.
   """
 
   import Bitwise
@@ -67,6 +70,27 @@ defmodule Zone.Items do
   # it) or it holds 255 records (the count is one byte), as the original (Z12 §6.7).
   @chunk_bytes 8000
   @chunk_records 255
+
+  # The usable inventory: 48 cells, slots 0..47 (capture-validation §19.7, "the 48-cell inventory"). The further pages
+  # are charged items (milestone 9).
+  @inventory_cells 48
+
+  @max_cen 9_223_372_036_854_775_807
+
+  @lot_classes [:bytelot, :wordlot, :dwrdlot, :questitem, :recallscroll, :upsource, :upred, :upblue, :feed] ++
+                 [:upgold, :noeffect, :enchant, :activeskill]
+  # their fresh attribute needs tables or decisions of later milestones (riding table, card serials, furniture
+  # position, end times); a wrong attribute would stay in the database
+  @not_built_classes [:furniture, :decoration, :itemchest, :houseskin, :kqstep, :riding, :cosweapon, :cosshield] ++
+                       [:actionitem, :capsule, :closedcard, :opencard, :money, :pup]
+
+  @type fresh :: %{
+          item_id: 0..0xFFFF,
+          lot: pos_integer(),
+          upgrade: 0..255,
+          expires_at: nil,
+          attributes: %{optional(String.t()) => term()}
+        }
 
   @doc "Reads the item instances and the cen of a character (`Persistence.load_items/3`) into an item state."
   @spec load(non_neg_integer(), pos_integer(), pos_integer()) :: {:ok, t()} | {:error, :not_found | :database}
@@ -112,6 +136,117 @@ defmodule Zone.Items do
 
   defp instance(_row, _class), do: :invalid
 
+  @doc "The ID of the item with this `InxName` (byte-exact); of several rows with the name the last, as `Zone.Shop`."
+  @spec id_of(binary()) :: {:ok, integer()} | :error
+  def id_of(name) when is_binary(name) do
+    case GameData.lookup(GameData.ItemInfo, :inx_name, name) do
+      [] -> :error
+      rows -> {:ok, List.last(rows).id}
+    end
+  end
+
+  @doc """
+  The stored form of a freshly created instance of an item for `&makeitem`. `lot` is `:full` (`MaxLot`) or a number;
+  it counts only for a class with a lot and must lie in
+  `1 .. min(max(MaxLot, 1), wire maximum)`, else `{:error, {:lot, max}}`. The attribute by class: the lot classes the
+  default with the lot; weapons, armour, shields, boots and bracelets identified without options (`option_flag` 1);
+  amulets the same with the first upgrade option byte 1; a bind item with one empty portal; an amount item with
+  `MaxLot` as amount; skill scrolls, licences, coins and KQ items the default. The other classes need tables or
+  decisions of later milestones: `{:error, {:class_not_built, class}}`. No random option roll, upgrade 0, no end time.
+  """
+  @spec fresh_gm(integer(), :full | integer()) ::
+          {:ok, fresh()}
+          | {:error, :unknown_item | {:lot, max :: pos_integer()} | {:class_not_built, GameData.ItemInfo.class()}}
+  def fresh_gm(item_id, lot) do
+    case GameData.item(item_id) do
+      {:ok, {%{class: class, max_lot: max_lot}, _server}} ->
+        with {:ok, lot} <- fresh_lot(class, max_lot, lot),
+             {:ok, attr} <- fresh_attr(class, max_lot, lot) do
+          {:ok, _bytes} = ItemAttr.encode(attr)
+          stored = ItemAttr.to_stored(attr)
+
+          {:ok,
+           %{
+             item_id: item_id,
+             lot: stored.lot,
+             upgrade: stored.upgrade,
+             expires_at: nil,
+             attributes: stored.attributes
+           }}
+        end
+
+      :error ->
+        {:error, :unknown_item}
+    end
+  end
+
+  # -l counts only for a class with a lot; the lot of a class without one is ignored
+  defp fresh_lot(class, max_lot, lot) do
+    case ItemAttr.max_wire_lot(class) do
+      {:ok, wire} ->
+        max = min(max(max_lot, 1), wire)
+
+        case lot do
+          :full -> {:ok, max}
+          n when is_integer(n) and n in 1..max//1 -> {:ok, n}
+          n when is_integer(n) -> {:error, {:lot, max}}
+        end
+
+      :error ->
+        {:ok, :none}
+    end
+  end
+
+  defp fresh_attr(class, _max_lot, lot) when class in @lot_classes, do: {:ok, %{ItemAttr.default(class) | lot: lot}}
+
+  defp fresh_attr(class, _max_lot, _lot) when class in [:weapon, :armor, :shield, :boot, :bracelet],
+    do: {:ok, %{ItemAttr.default(class) | option_flag: 1}}
+
+  # captured: NormalEar117 (first upgrade option byte 1)
+  defp fresh_attr(:amulet, _max_lot, _lot),
+    do: {:ok, %{ItemAttr.default(:amulet) | option_flag: 1, upgrade_option: <<1, 0::size(24 * 8)>>}}
+
+  defp fresh_attr(:binditem, _max_lot, _lot),
+    do: {:ok, %{ItemAttr.default(:binditem) | portals: [{0xFFFF, 10_000, 10_000}]}}
+
+  defp fresh_attr(:amount, max_lot, _lot),
+    do: {:ok, %{ItemAttr.default(:amount) | amount: max_lot |> max(0) |> min(0xFFFF_FFFF)}}
+
+  defp fresh_attr(class, _max_lot, _lot) when class in [:skillscroll, :wtlicence, :gbcoin, :kq],
+    do: {:ok, ItemAttr.default(class)}
+
+  defp fresh_attr(class, _max_lot, _lot) when class in @not_built_classes, do: {:error, {:class_not_built, class}}
+
+  @doc "The lowest free cell of the usable inventory (box 9, slots 0 to 47); a skipped occupant keeps its cell."
+  @spec free_slot(t()) :: {:ok, 0..47} | :error
+  def free_slot(%__MODULE__{cells: cells}) do
+    case Enum.find(0..(@inventory_cells - 1), &(not Map.has_key?(cells, {9, &1}))) do
+      nil -> :error
+      slot -> {:ok, slot}
+    end
+  end
+
+  @doc """
+  Puts a stored instance (the result of a `Persistence` operation) into its cell, checked as `new/2` checks a loaded
+  one. Only a usable instance is stored; `:unknown` and `:invalid` leave the state unchanged.
+  """
+  @spec put_stored(t(), Persistence.item_instance()) :: {:ok, t(), Instance.t()} | {:error, :unknown | :invalid}
+  def put_stored(%__MODULE__{} = items, row) do
+    case occupant(row) do
+      %Instance{} = instance -> {:ok, %{items | cells: Map.put(items.cells, {row.box, row.slot}, instance)}, instance}
+      :unknown -> {:error, :unknown}
+      :invalid -> {:error, :invalid}
+    end
+  end
+
+  @doc "Sets the cen."
+  @spec put_cen(t(), non_neg_integer()) :: t()
+  def put_cen(%__MODULE__{} = items, cen) when is_integer(cen) and cen >= 0, do: %{items | cen: cen}
+
+  @doc "The largest cen a character holds: the largest value of the `bigint` column `characters.money` (issue 166)."
+  @spec max_cen() :: pos_integer()
+  def max_cen, do: @max_cen
+
   defp end_time(nil), do: nil
 
   defp end_time(%DateTime{} = expires_at),
@@ -127,6 +262,36 @@ defmodule Zone.Items do
       %{} -> {:error, :empty}
     end
   end
+
+  @doc "The item state with the instance in its cell (`{instance.box, instance.slot}`), replacing any occupant."
+  @spec put(t(), Instance.t()) :: t()
+  def put(%__MODULE__{cells: cells} = items, %Instance{box: box, slot: slot} = instance),
+    do: %{items | cells: Map.put(cells, {box, slot}, instance)}
+
+  @doc "The item state without an occupant in the cell."
+  @spec delete(t(), 8 | 9, integer()) :: t()
+  def delete(%__MODULE__{cells: cells} = items, box, slot), do: %{items | cells: Map.delete(cells, {box, slot})}
+
+  @doc """
+  The lowest slot in `0..size - 1` of the box without an occupant; `:error` when every one is occupied. An unknown or
+  unreadable instance occupies its cell.
+  """
+  @spec first_empty(t(), 8 | 9, pos_integer()) :: {:ok, non_neg_integer()} | :error
+  def first_empty(%__MODULE__{cells: cells}, box, size) do
+    case Enum.find(0..(size - 1)//1, &(not Map.has_key?(cells, {box, &1}))) do
+      nil -> :error
+      slot -> {:ok, slot}
+    end
+  end
+
+  @doc "Whether the instance is a stack: its attribute is a lot (the original's `IsLot`)."
+  @spec stackable?(Instance.t()) :: boolean()
+  def stackable?(%Instance{attr: attr}), do: is_struct(attr, ItemAttr.Lot)
+
+  @doc "The stackable instance with another lot (field and attribute)."
+  @spec with_lot(Instance.t(), pos_integer()) :: Instance.t()
+  def with_lot(%Instance{attr: %ItemAttr.Lot{} = attr} = instance, lot) when is_integer(lot) and lot > 0,
+    do: %{instance | lot: lot, attr: %{attr | lot: lot}}
 
   @doc "The instances of a box, in slot order."
   @spec instances(t(), 8 | 9) :: [Instance.t()]

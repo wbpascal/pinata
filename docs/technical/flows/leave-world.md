@@ -3,8 +3,8 @@
 How a character in the world is saved and removed from its map instance (`Zone.Handler`, `Zone.MapInstance`,
 `Persistence.save_character/4`, `Cluster.Sessions.leave_world/1`, `Cluster.Sessions.take_over/1`,
 `WorldManager.Handler`). There is one leave path in the Zone connection: remove the player from the map instance,
-then save it. Whatever ends the stay runs it, except a crashed map process (nothing to remove, nothing saved) and a
-killed Zone connection process (it cannot run code; the map instance removes the player on its `:DOWN`).
+then save it. Whatever ends the stay runs it, except a crashed map process (nothing to remove, nothing saved; the
+connection writes the game log row `world_lost`) and a killed Zone connection process (it cannot run code; the map instance removes the player on its `:DOWN`).
 
 ```mermaid
 sequenceDiagram
@@ -53,13 +53,13 @@ sequenceDiagram
         Note over Z: connection closed: map instance stopped
     else the map process crashes
         I-->>Z: :DOWN
-        Note over Z: connection closed: map instance lost (warning), nothing saved
+        Note over Z: connection closed: map instance lost (warning), nothing saved, world_lost
         Note over I: started again empty by Zone.MapSupervisor
     else the map instance does not answer a request in 5 s
         Note over Z: connection closed: map instance did not answer (warning)
         Z->>I: leave(handle)
         Z->>P: save_character(..., {:leave, minutes})
-        Note over Z: no answer to the leave in 5 s either: save at leave failed (error), nothing saved
+        Note over Z: no answer to the leave in 5 s either: save at leave failed (error), nothing saved, world_lost
         Note over Z: the request was the removal of a map change: Z saves the leave itself, writes left the world, then the close; no second leave(handle)
     end
 ```
@@ -67,15 +67,17 @@ sequenceDiagram
 A map instance stopped in order sends the snapshot of the player; the connection saves it (`Zone.Presence.leave_stopped/2`)
 before it closes, so `left the world: ...` comes before `connection closed: map instance stopped`. A map instance
 that is lost (the `:DOWN`, or any request of the connection that finds it dead, `Zone.Presence`) closes the
-connection with one `warning` line and saves nothing; a leave that finds it dead writes
-`save at leave failed: character <id>, map instance lost` and goes on as after any failed save at a leave.
+connection with one `warning` line, saves nothing and writes the game log row `world_lost` (`map_lost`; the
+connection keeps its presence in `lost` for `Zone.Handler.terminate/1`); a leave that finds it dead writes
+`save at leave failed: character <id>, map instance lost` and the row `world_lost` (`map_lost`) and goes on as after
+any failed save at a leave. A leave that finds the player gone from the map writes `world_lost` (`not_on_map`).
 
 A map instance that is alive but does not answer a request of the connection in 5 s (`{:error, :map_timeout}`)
 closes the connection with `connection closed: map instance did not answer` (`warning`). The connection keeps its
 presence, so the leave on the way out (`Zone.Presence.leave/1`, 5 s at most) removes the player and saves it if the
 map instance answers that call (`left the world: ...`). A leave that gets no answer in 5 s, whether on the way out
-or for `0x0C18 {1}`, writes `save at leave failed: character <id>, map instance did not answer` and saves nothing; it
-is not tried again: the removal stays in the map instance's mailbox, and the map instance's monitor of the
+or for `0x0C18 {1}`, writes `save at leave failed: character <id>, map instance did not answer` and the game log row
+`world_lost` (`map_timeout`) and saves nothing; it is not tried again: the removal stays in the map instance's mailbox, and the map instance's monitor of the
 connection removes the player when the connection ends.
 
 The removal of a map change is the exception (`{:error, {:removal_timeout, outcome}}`, `Zone.Presence`): the queued
@@ -112,9 +114,11 @@ connection writes `connection closed: listener stopped` and runs the leave path 
   session drives the leave.
 - **Between two maps.** `0x0C18 {1}` while the session holds an open map-login ticket and no Zone connection (after
   `0x180A`, or after `0x1003` before the Zone login) drops the ticket with one `info` line; the player is saved
-  already, so nothing else runs ([`map-change.md`](map-change.md)).
+  already, so nothing else runs ([`map-change.md`](map-change.md)). A dropped ticket of a map change (also at the
+  session's end and at a new `0x1001`) writes the game log row `world_lost` (`ticket_dropped`).
 - **Kicked.** A GM's `&kickout` reaches the session by character name: the session sends `0x0C17 {0x068B}`, drops
-  an open reservation, leaves the character group and tells its Zone connection, which closes with
+  an open reservation (a map-change reservation writes the game log row `world_lost`, `ticket_dropped`), leaves the
+  character group and tells its Zone connection, which closes with
   `connection closed: kicked` and runs the leave path (removed, saved). The session stays open until the client
   closes it with `0x0C18 {0}` (flow: [`gm-commands.md`](gm-commands.md)).
 - **Sight.** `0x1805` to the players in sight is sent where the map instance removes a player (`remove/2`), with issue
@@ -128,11 +132,11 @@ connection writes `connection closed: listener stopped` and runs the leave path 
 | auto-save, database | `error` from `Persistence` and `Zone: auto-save failed: character <id>, database failure` | the player stays |
 | auto-save, player not on the map | `error`, `Zone: auto-save failed: character <id>, not on the map` | none |
 | leave, row gone or database | `error`, `Zone: save at leave failed: character <id>, <reason>` | the player is removed anyway; `0x0C18 {1}` still goes on to the list |
-| leave, map instance dead | `error`, `Zone: save at leave failed: character <id>, map instance lost` | nothing saved since the last save; `0x0C18 {1}` still goes on to the list |
-| auto-save, map instance dead | `warning`, `Zone: connection closed: map instance lost` | the connection closes; nothing saved since the last save |
+| leave, map instance dead | `error`, `Zone: save at leave failed: character <id>, map instance lost` | nothing saved since the last save; game log row `world_lost`; `0x0C18 {1}` still goes on to the list |
+| auto-save, map instance dead | `warning`, `Zone: connection closed: map instance lost` | the connection closes; nothing saved since the last save; game log row `world_lost` |
 | any request (auto-save too) but the removal of a map change, map instance silent for 5 s | `warning`, `Zone: connection closed: map instance did not answer` | the connection closes; the leave on the way out saves the player if the map instance answers it |
 | map change, the removal silent for 5 s | `info`, `Zone: left the world: character <id>, map <map>`, then `warning`, `Zone: connection closed: map instance did not answer` | saved by the connection itself, the map instance is not asked again; after a reconnect change (`depart/2`) the `world_left` row carries 0 minutes (the save before the removal added them) |
-| leave, map instance silent for 5 s | `error`, `Zone: save at leave failed: character <id>, map instance did not answer` | nothing saved since the last save; `0x0C18 {1}` still goes on to the list |
+| leave, map instance silent for 5 s | `error`, `Zone: save at leave failed: character <id>, map instance did not answer` | nothing saved since the last save; game log row `world_lost`; `0x0C18 {1}` still goes on to the list |
 | leave, saved | `info`, `Zone: left the world: character <id>, map <map>` | |
 | `0x0C18 {1}` with an open map-login ticket and no Zone connection | `info`, `WorldManager: map-login ticket dropped: back to the character list` | the ticket is void; a later `0x1801` with it is refused (`no map-login ticket`) |
 | WorldManager: the Zone connection does not answer the leave in 5 s | `error`, `WorldManager: the Zone connection did not confirm the leave within 5 s` | the session keeps the Zone connection: `0x1001` answers `0x1002 {0x145}` until it ends; with a silent map instance it races the Zone line above (see below) |

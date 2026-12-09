@@ -72,6 +72,19 @@ defmodule Persistence.GameLogTest do
     )
   end
 
+  defp owner(id, c), do: %{world_id: 0, account_id: id, character_id: c.id}
+
+  defp potion(slot), do: %{slot: slot, item_id: 3500, lot: 10, upgrade: 0, expires_at: nil, attributes: %{}}
+
+  defp seed(c, slot, item_id, lot) do
+    :stored =
+      Factory.item_instance(%{owner: {:character, c.id}, box: 9, slot: slot, item_id: item_id, lot: lot, attr: nil})
+
+    repo().one!(
+      from(i in ItemInstance, where: i.character_id == ^c.id and i.box == 9 and i.slot == ^slot, select: i.id)
+    )
+  end
+
   defp log_off, do: Application.put_env(:pinata, :game_log_enabled, false)
 
   defp table_off do
@@ -96,6 +109,22 @@ defmodule Persistence.GameLogTest do
        map: "RouN"
      }}
   end
+
+  # a character with the stacks {slot, item_id, lot} in box 9; its owner and the held instances by slot
+  defp stacks(id, seeds) do
+    c = Factory.character(id, %{slot: 5, name: "Stacks"})
+
+    for {slot, item_id, lot} <- seeds do
+      Factory.item_instance(%{owner: {:character, c.id}, box: 9, slot: slot, item_id: item_id, lot: lot, attr: nil})
+    end
+
+    {:ok, %{instances: held}} = Persistence.load_items(c.world_id, id, c.id)
+    owner = %{world_id: c.world_id, account_id: id, character_id: c.id}
+    {c, owner, Map.new(held, &{&1.slot, Map.take(&1, [:key, :box, :slot, :lot])})}
+  end
+
+  @stacks [{0, 3500, 10}, {1, 3500, 6}, {2, 3500, 4}]
+  @stored Enum.map(@stacks, fn {slot, item_id, lot} -> {9, slot, item_id, lot} end)
 
   defp assert_failed(log, operation) do
     assert [_] = Regex.scan(~r/\[error\] Persistence: the database failed in #{operation}:/, log)
@@ -249,6 +278,136 @@ defmodule Persistence.GameLogTest do
       stored = repo().get!(Persistence.Character, c.id)
       assert {stored.login_map, stored.play_minutes, stored.logout_at} == {"Eld", 3, @logged_at}
     end
+
+    test "gm_create_item/2 writes gm_item_created with the GM's account as actor", %{id: id} do
+      c = Factory.character(id)
+      assert {:ok, made} = Persistence.gm_create_item(owner(id, c), potion(3))
+      key = repo().one!(from(i in ItemInstance, where: i.character_id == ^c.id, select: i.id))
+
+      assert made == %{
+               key: key,
+               box: 9,
+               slot: 3,
+               item_id: 3500,
+               lot: 10,
+               upgrade: 0,
+               expires_at: nil,
+               attributes: %{}
+             }
+
+      assert take(rows()) == [
+               row(%{
+                 type: "gm_item_created",
+                 account_id: id,
+                 character_id: c.id,
+                 actor_account_id: id,
+                 item_key: key,
+                 item_id: 3500,
+                 count: 10,
+                 details: %{"box" => 9, "slot" => 3}
+               })
+             ]
+
+      # an occupied cell: a mismatch, no row
+      assert {:error, :mismatch} = Persistence.gm_create_item(owner(id, c), potion(3))
+      assert length(rows()) == 1
+    end
+
+    test "gm_add_cen/3 writes gm_cen_added; a stale balance writes none", %{id: id} do
+      c = Factory.character(id, %{money: 500})
+      assert {:ok, 600} = Persistence.gm_add_cen(owner(id, c), 500, 100)
+
+      assert take(rows()) == [
+               row(%{
+                 type: "gm_cen_added",
+                 account_id: id,
+                 character_id: c.id,
+                 actor_account_id: id,
+                 cen_delta: 100,
+                 cen_after: 600
+               })
+             ]
+
+      assert Factory.cen(c.id) == 600
+      assert {:error, :mismatch} = Persistence.gm_add_cen(owner(id, c), 500, 100)
+      assert Factory.cen(c.id) == 600
+      assert length(rows()) == 1
+    end
+
+    test "gm_clear_inventory/2 writes gm_item_destroyed per item in key order; a stale lot deletes nothing",
+         %{id: id} do
+      c = Factory.character(id)
+      k1 = seed(c, 4, 3500, 7)
+      k2 = seed(c, 1, 3500, 9)
+      items = [%{key: k2, slot: 1, item_id: 3500, lot: 9}, %{key: k1, slot: 4, item_id: 3500, lot: 7}]
+
+      assert {:error, :mismatch} =
+               Persistence.gm_clear_inventory(owner(id, c), [%{key: k1, slot: 4, item_id: 3500, lot: 8} | tl(items)])
+
+      assert rows() == []
+      assert count(ItemInstance) == 2
+
+      assert :ok = Persistence.gm_clear_inventory(owner(id, c), items)
+      assert count(ItemInstance) == 0
+
+      expected = fn key, slot, lot ->
+        row(%{
+          type: "gm_item_destroyed",
+          account_id: id,
+          character_id: c.id,
+          actor_account_id: id,
+          item_key: key,
+          item_id: 3500,
+          count: lot,
+          details: %{"box" => 9, "slot" => slot}
+        })
+      end
+
+      assert take(rows()) == [expected.(k1, 4, 7), expected.(k2, 1, 9)]
+      assert :ok = Persistence.gm_clear_inventory(owner(id, c), [])
+    end
+
+    test "record_world_lost/3 writes world_lost with the stored map and the reason", %{id: id} do
+      c = Factory.character(id, %{login_map: "Eld"})
+      before = repo().get!(Persistence.Character, c.id)
+      assert :ok = Persistence.record_world_lost(0, c.id, :map_lost)
+
+      assert take(rows()) == [
+               row(%{
+                 type: "world_lost",
+                 account_id: id,
+                 character_id: c.id,
+                 map: "Eld",
+                 details: %{"reason" => "map_lost"}
+               })
+             ]
+
+      assert repo().get!(Persistence.Character, c.id) == before
+    end
+
+    test "record_world_lost/3 stores each reason as its text", %{id: id} do
+      c = Factory.character(id)
+      reasons = [:entry_failed, :map_lost, :map_timeout, :not_on_map, :no_session, :ticket_dropped]
+      for reason <- reasons, do: assert(:ok = Persistence.record_world_lost(0, c.id, reason))
+
+      assert Enum.map(rows(), &{&1.type, &1.details}) ==
+               Enum.map(reasons, &{"world_lost", %{"reason" => Atom.to_string(&1)}})
+    end
+
+    test "record_world_lost/3 for an unknown character writes no row and one error line", %{id: id} do
+      c = Factory.character(id)
+      missing = c.id + 100
+
+      log =
+        TestLog.capture(fn -> assert {:error, :not_found} = Persistence.record_world_lost(0, missing, :map_lost) end)
+
+      assert rows() == []
+
+      assert [_] =
+               Regex.scan(~r/\[error\] Persistence: world_lost not written: character #{missing} not found/, log)
+
+      assert length(Regex.scan(~r/\[error\]/, log)) == 1
+    end
   end
 
   describe "switched off" do
@@ -264,6 +423,35 @@ defmodule Persistence.GameLogTest do
       assert :ok = Persistence.use_item(used)
       {_key, used} = potion(Factory.character(id, %{slot: 3, name: "Last"}), 1)
       assert :ok = Persistence.use_item(used)
+      assert rows() == []
+    end
+
+    test "the GM item operations succeed and write no row", %{id: id} do
+      log_off()
+      c = Factory.character(id, %{money: 5})
+      assert {:ok, %{slot: 0}} = Persistence.gm_create_item(owner(id, c), potion(0))
+      assert {:ok, 10} = Persistence.gm_add_cen(owner(id, c), 5, 5)
+      key = repo().one!(from(i in ItemInstance, where: i.character_id == ^c.id, select: i.id))
+      assert :ok = Persistence.gm_clear_inventory(owner(id, c), [%{key: key, slot: 0, item_id: 3500, lot: 10}])
+      assert rows() == []
+      assert {count(ItemInstance), Factory.cen(c.id)} == {0, 10}
+    end
+
+    test "the item moves succeed and write no row", %{id: id} do
+      log_off()
+      {c, owner, %{0 => a, 1 => b, 2 => d}} = stacks(id, @stacks)
+      assert :ok = Persistence.merge_items(owner, d, b, 3500)
+      b = %{b | lot: 10}
+      assert :ok = Persistence.move_item_lot(owner, a, b, 3500, 3)
+      assert {:ok, _key} = Persistence.split_item(owner, %{a | lot: 7}, {9, 9}, 3500, 2)
+      assert Factory.item_instances({:character, c.id}) == [{9, 0, 3500, 5}, {9, 1, 3500, 13}, {9, 9, 3500, 2}]
+      assert rows() == []
+    end
+
+    test "record_world_lost/3 succeeds and writes no row", %{id: id} do
+      log_off()
+      c = Factory.character(id)
+      assert :ok = Persistence.record_world_lost(0, c.id, :map_lost)
       assert rows() == []
     end
   end
@@ -311,6 +499,32 @@ defmodule Persistence.GameLogTest do
       assert_failed(log, "load_character")
     end
 
+    test "gm_create_item/2", %{id: id} do
+      c = Factory.character(id)
+      table_off()
+      log = TestLog.capture(fn -> assert {:error, :database} = Persistence.gm_create_item(owner(id, c), potion(0)) end)
+      assert_failed(log, "gm_create_item")
+      assert count(ItemInstance) == 0
+    end
+
+    test "gm_add_cen/3", %{id: id} do
+      c = Factory.character(id, %{money: 5})
+      table_off()
+      log = TestLog.capture(fn -> assert {:error, :database} = Persistence.gm_add_cen(owner(id, c), 5, 100) end)
+      assert_failed(log, "gm_add_cen")
+      assert Factory.cen(c.id) == 5
+    end
+
+    test "gm_clear_inventory/2", %{id: id} do
+      c = Factory.character(id)
+      key = seed(c, 0, 3500, 10)
+      table_off()
+      items = [%{key: key, slot: 0, item_id: 3500, lot: 10}]
+      log = TestLog.capture(fn -> assert {:error, :database} = Persistence.gm_clear_inventory(owner(id, c), items) end)
+      assert_failed(log, "gm_clear_inventory")
+      assert count(ItemInstance) == 1
+    end
+
     test "save_character/4 with {:leave, minutes}", %{id: id} do
       c = Factory.character(id, %{login_map: "RouN"})
       table_off()
@@ -321,6 +535,38 @@ defmodule Persistence.GameLogTest do
       assert_failed(log, "save_character")
       stored = repo().get!(Persistence.Character, c.id)
       assert {stored.login_map, stored.play_minutes, stored.logout_at} == {"RouN", 0, nil}
+    end
+
+    test "merge_items/4", %{id: id} do
+      {c, owner, %{1 => b, 2 => d}} = stacks(id, @stacks)
+      table_off()
+      log = TestLog.capture(fn -> assert {:error, :database} = Persistence.merge_items(owner, d, b, 3500) end)
+      assert_failed(log, "merge_items")
+      assert Factory.item_instances({:character, c.id}) == @stored
+    end
+
+    test "move_item_lot/5", %{id: id} do
+      {c, owner, %{0 => a, 1 => b}} = stacks(id, @stacks)
+      table_off()
+      log = TestLog.capture(fn -> assert {:error, :database} = Persistence.move_item_lot(owner, a, b, 3500, 3) end)
+      assert_failed(log, "move_item_lot")
+      assert Factory.item_instances({:character, c.id}) == @stored
+    end
+
+    test "split_item/5", %{id: id} do
+      {c, owner, %{0 => a}} = stacks(id, @stacks)
+      table_off()
+      log = TestLog.capture(fn -> assert {:error, :database} = Persistence.split_item(owner, a, {9, 9}, 3500, 2) end)
+      assert_failed(log, "split_item")
+      assert Factory.item_instances({:character, c.id}) == @stored
+      assert count(ItemInstance) == 3
+    end
+
+    test "record_world_lost/3", %{id: id} do
+      c = Factory.character(id)
+      table_off()
+      log = TestLog.capture(fn -> assert {:error, :database} = Persistence.record_world_lost(0, c.id, :map_lost) end)
+      assert_failed(log, "record_world_lost")
     end
   end
 

@@ -33,7 +33,8 @@ defmodule WorldManager.Handler do
   the target map and position and the player struct; the new Zone connection redeems it like a first entry (wrong
   node: `:wrong_node`, the reservation stays) and gets the struct in its entry (`Cluster.Reservation.entry/3`). While
   it is open the session has no Zone connection. It has no timer and ends with the session, with the next `0x1001` or
-  with `0x0C18 {1}`.
+  with `0x0C18 {1}`. A reservation of kind `:map_change` that ends unredeemed (also by a kick) ends the stay in the
+  world: the session writes the game log row `world_lost` (`ticket_dropped`; at the session's end in `terminate/1`).
 
   `0x200C` whispers to a character by name (flow: `docs/technical/flows/whisper.md`). Only a session whose character
   is in the world (its map-login ticket was redeemed, until its next accepted `0x1001`) can whisper or be whispered
@@ -170,7 +171,9 @@ defmodule WorldManager.Handler do
         %__MODULE__{step: :open, reservation: %Cluster.Reservation{}} = state,
         %UserNormallogoutCmd{logout_type: 1}
       ),
-      do: {%{state | reservation: :none}, [{:log, :info, "map-login ticket dropped: back to the character list"}]}
+      do:
+        {%{state | reservation: :none},
+         [{:log, :info, "map-login ticket dropped: back to the character list"}] ++ dropped(state)}
 
   # As the original's "PlayingCharNo" refusal: the session already has a character in the world.
   def handle_packet(%__MODULE__{step: :open, zone: zone} = state, %CharLoginReq{}) when is_pid(zone),
@@ -186,7 +189,7 @@ defmodule WorldManager.Handler do
     leave = if is_binary(state.character), do: [{:perform, {:leave_world, state.world_no, state.character}}], else: []
 
     {%{state | tutorial: :none, reservation: :none, character: :none, burst_sent?: false},
-     leave ++ [{:perform, {:select_character, state.world_no, user_no, slot}}]}
+     leave ++ dropped(state) ++ [{:perform, {:select_character, state.world_no, user_no, slot}}]}
   end
 
   def handle_packet(%__MODULE__{step: :open, tutorial: %{}} = state, %CharTutorialPopupAck{is_skip: 0}),
@@ -394,6 +397,7 @@ defmodule WorldManager.Handler do
        ]}
 
   def handle_info(state, :left_world), do: {state, []}
+  def handle_info(state, :world_lost), do: {state, []}
 
   def handle_info(state, {:whisper_failed, code, receiver}),
     do: {state, [{:send, %ActWhisperfailAck{error: code, receiver: receiver}}]}
@@ -443,7 +447,7 @@ defmodule WorldManager.Handler do
        {:log, :info, "kicked: character #{inspect(name)}"},
        {:send, %UserConnectcutCmd{error: code}},
        {:perform, {:leave_world, state.world_no, name}}
-     ] ++ zone}
+     ] ++ dropped(state) ++ zone}
   end
 
   def handle_info(state, {:cluster, {:kick, _code}}), do: {state, []}
@@ -494,6 +498,15 @@ defmodule WorldManager.Handler do
   end
 
   def handle_call(state, {:reserve, _zone, _r}), do: {{:error, :no_session}, state, []}
+
+  # The session ends with an unredeemed map-change reservation: the stay in the world ends here.
+  @impl Net.Handler
+  def terminate(%__MODULE__{reservation: %Cluster.Reservation{kind: :map_change, character_id: id}, world_no: world_no}) do
+    _ = Persistence.record_world_lost(world_no, id, :ticket_dropped)
+    []
+  end
+
+  def terminate(_state), do: []
 
   @impl Net.Handler
   def perform({:create_token, user_no, user_name}),
@@ -585,6 +598,11 @@ defmodule WorldManager.Handler do
     :left_world
   end
 
+  def perform({:world_lost, world_no, id}) do
+    _ = Persistence.record_world_lost(world_no, id, :ticket_dropped)
+    :world_lost
+  end
+
   def perform({:kick_zone, pid}) do
     :ok = Cluster.Sessions.kicked(pid)
     :left_world
@@ -642,4 +660,10 @@ defmodule WorldManager.Handler do
   defp erase_code(:guild_master), do: 0xC7
   defp erase_code(:not_found), do: 0xC6
   defp erase_code(:database), do: 0xC6
+
+  # A map-change reservation that is dropped unredeemed ends the stay: the player is saved and off every map.
+  defp dropped(%__MODULE__{reservation: %Cluster.Reservation{kind: :map_change, character_id: id}, world_no: world_no}),
+    do: [{:perform, {:world_lost, world_no, id}}]
+
+  defp dropped(_state), do: []
 end

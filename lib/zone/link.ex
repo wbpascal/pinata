@@ -343,7 +343,7 @@ defmodule Zone.Link do
              zone.node,
              parked
            ),
-         {:ok, handle} <- Cluster.Sessions.reserve(session, reservation) do
+         {:ok, handle} <- reserved(presence, Cluster.Sessions.reserve(session, reservation)) do
       {:other,
        %MapLinkotherCmd{
          map_index: map_index,
@@ -354,6 +354,14 @@ defmodule Zone.Link do
          wm_handle: handle
        }}
     end
+  end
+
+  defp reserved(_presence, {:ok, handle}), do: {:ok, handle}
+
+  # the player is saved and off the map, and no ticket exists: the stay ends here
+  defp reserved(presence, {:error, :no_session} = refused) do
+    :ok = Zone.Presence.lost(presence, :no_session)
+    refused
   end
 
   # As the original (Z01 §7.1), no reconnect inside one zone: here the same FieldList machine number and both map
