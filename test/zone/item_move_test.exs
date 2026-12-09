@@ -258,7 +258,13 @@ defmodule Zone.ItemMoveTest do
 
   defp instance(slot, lot) do
     row = %{key: slot + 1, box: 9, slot: slot, item_id: 3500, lot: lot, upgrade: 0, expires_at: nil, attributes: %{}}
-    items = Items.new(%{world_id: 0, account_id: 1, character_id: 2}, %{cen: 0, instances: [row]})
+    items =
+      Items.new(%{world_id: 0, account_id: 1, character_id: 2}, %{
+        cen: 0,
+        hp_stones: 0,
+        sp_stones: 0,
+        instances: [row]
+      })
     {:ok, instance} = Items.fetch(items, 9, slot)
     instance
   end

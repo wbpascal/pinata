@@ -35,8 +35,6 @@ defmodule Zone.MapEntryTest do
         run_speed: 127,
         map_type: 0,
         equipment: Persistence.Equipment.new([]),
-        max_hp: character.hp,
-        max_sp: character.sp,
         address: "172.16.42.231",
         last_good: {6477, 9844},
         handle: 8000

@@ -47,8 +47,10 @@ defmodule Zone.ShopTradeTest do
   defp lot_attr(%ItemAttr.Lot{} = attr, lot), do: %{attr | lot: lot}
   defp lot_attr(attr, _lot), do: attr
 
-  defp items(instances, cen),
-    do: Enum.reduce(instances, Items.new(@owner, %{cen: cen, instances: []}), &Items.put(&2, &1))
+  defp items(instances, cen) do
+    initial = Items.new(@owner, %{cen: cen, hp_stones: 0, sp_stones: 0, instances: []})
+    Enum.reduce(instances, initial, &Items.put(&2, &1))
+  end
 
   defp full(items), do: Enum.reduce(0..47, items, &Items.put(&2, instance(&1, 751, 1)))
 

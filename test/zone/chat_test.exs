@@ -146,8 +146,6 @@ defmodule Zone.ChatTest do
       run_speed: 127,
       map_type: 0,
       equipment: Persistence.Equipment.new([]),
-      max_hp: character.hp,
-      max_sp: character.sp,
       address: "127.0.0.1",
       last_good: {6477, 9844},
       conn: :none

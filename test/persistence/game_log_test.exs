@@ -616,9 +616,9 @@ defmodule Persistence.GameLogTest do
       assert :ok = Persistence.sell_item(sale(owner(id, c), {931, 946}, 751, 1, %{key: key, slot: 0, lot: 1}))
       assert Factory.cen(c.id) == 946
 
-      r = Factory.character(id, %{slot: 6, name: "Ren"})
+      r = Factory.character(id, %{slot: 0, name: "Ren"})
       assert :ok = Persistence.grant_rename_right(owner(r), rename_item(r, 1), false)
-      assert :ok = Persistence.rename_character_by_right(0, id, 6, "Renamed")
+      assert :ok = Persistence.rename_character_by_right(0, id, 0, "Renamed")
       assert %{name: "Renamed", rename_right: false} = repo().get!(Persistence.Character, r.id)
 
       {_key, used} = potion(Factory.character(id, %{slot: 2, name: "Potion"}), 2)
