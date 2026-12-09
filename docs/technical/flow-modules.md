@@ -1,14 +1,14 @@
 # Flow modules of the Zone connection
 
 The rule for every request of the client on the Zone connection that is more than one packet in and one packet out:
-map changes, GM commands, NPC menus, ground-item drop and destroy, soul stones, merchant trade, inventory moves, item
-use and item renaming are built.
+map changes, GM commands, NPC menus, ground-item drop and destroy, soul stones, merchant trade, buy-back, inventory
+moves, item use and item renaming are built.
 
 ## What a flow is
 
 A flow is one request of the client on the Zone connection, from its packet to its answer: the check of the packet,
 the effect on the map instance, the cluster or the database, and the answer packets and log lines. Each flow lives in
-one module of the `Zone` part. Nine are built:
+one module of the `Zone` part. Ten are built:
 
 | Flow | Module | Tag | Diagram |
 |---|---|---|---|
@@ -18,6 +18,7 @@ one module of the `Zone` part. Nine are built:
 | drop and destroy of an item: `0x3007`, the answer `0x3C02` to an item menu | `Zone.Drop` | `:drop` | [`flows/ground-items.md`](flows/ground-items.md) |
 | soul stones: window `0x3C05`, purchase `0x5001` / `0x5002`, use `0x5007` / `0x5009`, the queue timer | `Zone.SoulStone` | `:soul_stone` | [`flows/soul-stones.md`](flows/soul-stones.md) |
 | shop: buy `0x3003`, sell `0x3006` | `Zone.ShopTrade` | `:shop` | [`flows/shop.md`](flows/shop.md) |
+| buy-back: `0x3059`, the list packets `0x305B` / `0x305C` / `0x305D` | `Zone.BuyBack` | `:buy_back` | [`flows/buy-back.md`](flows/buy-back.md) |
 | rename item: `0xB410` gives the rename right | `Zone.RenameItem` | `:rename_item` | [`flows/character-rename.md`](flows/character-rename.md) |
 | item use: `0x3015`, the abort `0x3019`, the potions and their cooldown | `Zone.ItemUse` | `:item_use` | [`flows/item-use.md`](flows/item-use.md) |
 | item moves: `0x300B`, `0x300D` | `Zone.ItemMove` | `:item_move` | [`flows/item-move.md`](flows/item-move.md) |
@@ -66,16 +67,18 @@ The handler names no request and no result of a flow.
   else. A flow does not call `Logger`; `Net.Connection` adds the part and the peer address.
 - A log line that goes with an answer comes before the send, so a reader of the answer finds the line written.
 - A flow changes only the state fields it owns, and its moduledoc names them (`Zone.Link`: `step`, `presence`,
-  `menu`, `npc` (cleared on every map change); `Zone.GmCommand`: none; `Zone.NpcMenu`: `npc`; `Zone.Drop`: `items`
+  `menu`, `npc` and `buy_back` (cleared on every map change); `Zone.GmCommand`: none; `Zone.NpcMenu`: `npc`; `Zone.Drop`: `items`
   and `menu`, which it shares with `Zone.Link` (one server menu per connection: an item menu is
   `{:item, kind, instance, opened_at}`, a gate menu the 3-tuple of `Zone.Link`); `Zone.SoulStone`: `stone_timers` and
   `items` after a successful write (it sets `npc` only through `Zone.NpcMenu.opened/4` and
-  `Zone.NpcMenu.result/2`); `Zone.ShopTrade`, `Zone.ItemMove` and `Zone.RenameItem`: `items`; `Zone.ItemUse`:
-  `items`, `cooldowns`).
+  `Zone.NpcMenu.result/2`); `Zone.ShopTrade`, `Zone.ItemMove` and `Zone.RenameItem`: `items`; `Zone.BuyBack`: `buy_back` and `items` after a
+  successful write; `Zone.ItemUse`: `items`, `cooldowns`).
 - One flow hands over to another only by returning the other's effect (`&linkto`: `Zone.GmCommand.packet/2` returns
   `Zone.Link.linkto/3`; the click on a Gate NPC: `Zone.NpcMenu.result/2` returns the result of `Zone.Link.click/3`,
   a pure function; the click on a soul stone merchant: `Zone.NpcMenu.result/2` returns the result of
-  `Zone.SoulStone.click/3`), never by calling its `perform/1`.
+  `Zone.SoulStone.click/3`; a sale: `Zone.ShopTrade.result/2` adds the effects of `Zone.BuyBack.sold/3`, and a shop
+  window: `Zone.NpcMenu.result/2` adds those of `Zone.BuyBack.opened/2`, both pure functions that change `buy_back`),
+  never by calling its `perform/1`.
 - No catch-all clause on the flow's own `result()`: it is a closed set of our own values.
 - `packet/2` covers every state the handler's dispatch clause lets through.
 - A refactoring of a flow keeps the packets a connection receives and their order; transcripts, masks, deferrals and
@@ -116,6 +119,10 @@ purchase database failure answers `0x3004 {0x206}` and keeps the connection open
 `Zone.Items` provides the shared item state, cell lookup, packet builders and item helpers: `fresh/2` for merchant
 attributes, `fresh_gm/2`, `free_slot/1`, `first_empty/1` and `first_empty/3`, `belong/2`, `fetch/3`, `put/2`,
 `put_stored/2`, `delete/3`, `take_one/2`, `with_lot/2` and `put_cen/2`. The inventory has 48 cells.
+The buy-back flow (`Zone.BuyBack`, [`flows/buy-back.md`](flows/buy-back.md)) keeps the list of sold instances in the
+handler and writes a buy-back with `Persistence.buy_back_item/1`; like the shop it checks the live player in
+`perform/1`. A buy-back the database cannot write, or whose stored state differs, closes the connection with one
+`error` line (the general rule above; only a purchase `0x3003` is the exception).
 The soul stone flow (`Zone.SoulStone`) also writes cen and the two soul stone counters in the item state, without
 changing an item instance.
 The drop and destroy flow (`Zone.Drop`, [`flows/ground-items.md`](flows/ground-items.md)) reads the item state,
@@ -128,7 +135,7 @@ the helpers used by the other item flows.
 
 A flow is tested through its own module, without sockets (`test/zone/link_test.exs`,
 `test/zone/gm_command_flow_test.exs`, `test/zone/npc_menu_test.exs`, `test/zone/drop_test.exs`,
-`test/zone/shop_trade_test.exs`,
+`test/zone/shop_trade_test.exs`, `test/zone/buy_back_test.exs`,
 `test/zone/soul_stone_test.exs`, `test/zone/rename_item_test.exs`, `test/zone/item_use_test.exs`,
 `test/zone/item_move_test.exs`). The test process is
 the connection: it enters a character into a map instance of world 200 (`Zone.Presence.enter/3`,
@@ -143,7 +150,7 @@ asserted on its own (`result/2` with a hand-built result).
 
 The socket tests (`test/map_change_test.exs`, `test/gm_command_test.exs`, `test/npc_menu_test.exs`,
 `test/drop_test.exs`,
-`test/soul_stone_test.exs`, `test/shop_test.exs`, `test/rename_right_test.exs`, `test/item_use_test.exs`,
+`test/soul_stone_test.exs`, `test/shop_test.exs`, `test/buy_back_test.exs`, `test/rename_right_test.exs`, `test/item_use_test.exs`,
 `test/item_move_test.exs`) and the
 replay tests stay for what other connections see and for the bytes on the wire.
 

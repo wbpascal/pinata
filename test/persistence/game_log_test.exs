@@ -153,6 +153,18 @@ defmodule Persistence.GameLogTest do
       instance: instance
     }
 
+  defp back(owner, {expected, new}, item_id, lot, sold_key, target),
+    do: %{
+      owner: owner,
+      cen: %{expected: expected, new: new},
+      map: "RouN",
+      merchant: "RouItemMctPey",
+      item_id: item_id,
+      lot: lot,
+      sold_key: sold_key,
+      target: target
+    }
+
   defp new_cell(slot), do: {:create, %{slot: slot, upgrade: 0, expires_at: nil, attributes: %{"option_flag" => 1}}}
 
   defp table_off do
@@ -448,6 +460,58 @@ defmodule Persistence.GameLogTest do
                  cen_delta: 18,
                  cen_after: 1021,
                  details: %{"box" => 9, "slot" => 1, "lot_left" => 5, "merchant" => "RouItemMctPey"}
+               })
+             ]
+    end
+
+    test "buy_back_item/1 writes item_bought_back, into a cell and onto a stack; a mismatch writes none", %{id: id} do
+      c = Factory.character(id, %{money: 100})
+      cell = {:create, %{key: 777, slot: 3, upgrade: 0, expires_at: nil, attributes: %{"option_flag" => 1}}}
+
+      assert {:error, :mismatch} = Persistence.buy_back_item(back(owner(id, c), {99, 90}, 751, 1, 777, cell))
+      assert rows() == []
+
+      assert {:ok, 777} = Persistence.buy_back_item(back(owner(id, c), {100, 85}, 751, 1, 777, cell))
+      stack = seed(c, 5, 3500, 4)
+      target = {:stack, %{key: stack, slot: 5, lot: 4}}
+      assert {:ok, ^stack} = Persistence.buy_back_item(back(owner(id, c), {85, 79}, 3500, 6, 9000, target))
+
+      assert take(rows()) == [
+               row(%{
+                 type: "item_bought_back",
+                 account_id: id,
+                 character_id: c.id,
+                 map: "RouN",
+                 item_key: 777,
+                 item_id: 751,
+                 count: 1,
+                 cen_delta: -15,
+                 cen_after: 85,
+                 details: %{
+                   "box" => 9,
+                   "slot" => 3,
+                   "lot_after" => 1,
+                   "merchant" => "RouItemMctPey",
+                   "sold_key" => 777
+                 }
+               }),
+               row(%{
+                 type: "item_bought_back",
+                 account_id: id,
+                 character_id: c.id,
+                 map: "RouN",
+                 item_key: stack,
+                 item_id: 3500,
+                 count: 6,
+                 cen_delta: -6,
+                 cen_after: 79,
+                 details: %{
+                   "box" => 9,
+                   "slot" => 5,
+                   "lot_after" => 10,
+                   "merchant" => "RouItemMctPey",
+                   "sold_key" => 9000
+                 }
                })
              ]
     end

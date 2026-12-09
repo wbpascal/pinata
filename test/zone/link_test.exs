@@ -371,6 +371,22 @@ defmodule Zone.LinkTest do
              )
   end
 
+  test "a map change starts a new buy-back list, in the own map instance and onto another map" do
+    entry = %{handle: 0, instance: :instance, keeps_key?: true}
+    state = %Zone.Handler{checksums: [], step: :in_world, buy_back: %{next: 1, entries: [entry]}}
+    p = %{character_id: 7, map: "RouN"}
+
+    assert {%{buy_back: back, step: :loading}, _} =
+             Zone.Link.result(state, {:linked, :gm, p, :none, {:same, :cmd}})
+
+    assert back == Zone.BuyBack.new()
+
+    assert {%{buy_back: back, step: :loading}, _} =
+             Zone.Link.result(state, {:linked, :gm, p, %{map: "RouVal01"}, {:moved, :presence, :cmd}})
+
+    assert back == Zone.BuyBack.new()
+  end
+
   test "a map instance that does not answer: every request is :map_timeout, the connection closes with one line and keeps its presence",
        %{map: map} = t do
     {_cid, p, state} = in_world!(t, @town)

@@ -864,6 +864,81 @@ defmodule Persistence do
     end)
   end
 
+  @type buy_back :: %{
+          owner: item_owner(),
+          cen: cen_change(),
+          map: String.t(),
+          merchant: String.t(),
+          item_id: 0..0xFFFF,
+          lot: pos_integer(),
+          sold_key: pos_integer(),
+          target:
+            {:create,
+             %{
+               optional(:key) => pos_integer(),
+               slot: 0..1023,
+               upgrade: 0..255,
+               expires_at: DateTime.t() | nil,
+               attributes: map()
+             }}
+            | {:stack, %{key: pos_integer(), slot: integer(), lot: pos_integer()}}
+        }
+
+  @doc """
+  A buy-back of a sold item: one transaction of guarded statements (`Persistence.ItemOperation`): the cen from its
+  expected balance, then the instance created in a free inventory cell (under its old key when the target carries
+  one) or the lot added to a stack with its expected lot, then one game log row `item_bought_back` (`details` hold
+  the key the item had when it was sold, `sold_key`). Returns the key of the created or grown instance.
+  `{:error, :mismatch}` when the stored state differs from the expected one (nothing is written, no log line);
+  `{:error, :database}` when the database failed.
+  """
+  @spec buy_back_item(buy_back()) :: {:ok, pos_integer()} | {:error, :mismatch | :database}
+  def buy_back_item(%{owner: owner, cen: cen} = back) do
+    repo = Repo.active()
+    now = DateTime.from_unix!(Clock.system_time(:second))
+
+    {statement, slot, lot_after} =
+      case back.target do
+        {:create, new} ->
+          fields = %{
+            box: @inventory,
+            slot: new.slot,
+            item_id: back.item_id,
+            lot: back.lot,
+            upgrade: new.upgrade,
+            expires_at: new.expires_at,
+            attributes: new.attributes
+          }
+
+          fields = if Map.has_key?(new, :key), do: Map.put(fields, :key, new.key), else: fields
+          {{:create, Map.merge(owner, fields)}, new.slot, back.lot}
+
+        {:stack, s} ->
+          expected = Map.merge(owner, %{key: s.key, box: @inventory, slot: s.slot, lot: s.lot})
+          {{:change, expected, %{lot: s.lot + back.lot}}, s.slot, s.lot + back.lot}
+      end
+
+    log = fn keys ->
+      [
+        {:item_bought_back,
+         trade_fields(back, item_key(back.target, keys), %{
+           "box" => @inventory,
+           "slot" => slot,
+           "lot_after" => lot_after,
+           "merchant" => back.merchant,
+           "sold_key" => back.sold_key
+         })}
+      ]
+    end
+
+    transact(repo, "buy_back_item", fn ->
+      case ItemOperation.run(repo, now, [cen_statement(owner, cen), statement], log) do
+        {:ok, keys} -> {:ok, item_key(back.target, keys)}
+        {:error, reason} -> {:error, reason}
+      end
+    end)
+  end
+
   @type used_item :: %{
           world_id: non_neg_integer(),
           account_id: pos_integer(),

@@ -5,7 +5,12 @@ defmodule Proto.Packets.ItemTest do
     CharCenchangeCmd,
     ItemBuyAck,
     ItemBuyReq,
+    ItemRepurchaseAck,
+    ItemRepurchaseReq,
     ItemSellAck,
+    ItemSellItemDeleteCmd,
+    ItemSellItemInsertCmd,
+    ItemSellItemListCmd,
     ItemSellReq,
     ItemUseabortCmd,
     ItemUseAck,
@@ -46,5 +51,35 @@ defmodule Proto.Packets.ItemTest do
     assert ItemUseabortCmd.encode(%ItemUseabortCmd{}) == <<>>
     assert {:ok, %ItemUsecompleteCmd{}} = ItemUsecompleteCmd.decode(<<>>)
     assert ItemUsecompleteCmd.encode(%ItemUsecompleteCmd{}) == <<>>
+  end
+
+  describe "the buy-back packets" do
+    test "0x3059 decodes, a wrong size is :bad_size" do
+      assert Proto.decode(<<0x59, 0x30, 1, 0>>) == {:ok, %ItemRepurchaseReq{handle: 1}}
+      assert Proto.decode(<<0x59, 0x30, 1>>) == {:error, :bad_size}
+      assert Proto.decode(<<0x59, 0x30, 1, 0, 0>>) == {:error, :bad_size}
+    end
+
+    test "0x305A, 0x305D encode" do
+      assert Proto.encode(%ItemRepurchaseAck{error: 0x3668}) == <<0x5A, 0x30, 0x68, 0x36>>
+      assert Proto.encode(%ItemSellItemDeleteCmd{handle: 1}) == <<0x5D, 0x30, 1, 0>>
+    end
+
+    test "0x305C is 105 payload bytes: the handle, the item, the attribute and zeros" do
+      attr = <<3>> <> <<0::800>>
+      bytes = Proto.encode(%ItemSellItemInsertCmd{handle: 7, item_id: 3500, attr: attr})
+      assert <<0x5C, 0x30, payload::binary>> = bytes
+      assert byte_size(payload) == 105
+      assert <<7, 0, 0xAC, 0x0D, 3, tail::binary>> = payload
+      assert tail == <<0::800>>
+      assert Proto.decode(bytes) == {:ok, %ItemSellItemInsertCmd{handle: 7, item_id: 3500, attr: attr}}
+    end
+
+    test "0x305B holds the count and the elements" do
+      one = <<5, 0, 0, 0xAC, 0x0D, 3>>
+      two = <<6, 1, 0, 0x10, 0x00, 1, 2>>
+
+      assert Proto.encode(%ItemSellItemListCmd{count: 2, items: one <> two}) == <<0x5B, 0x30, 2>> <> one <> two
+    end
   end
 end

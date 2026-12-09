@@ -32,6 +32,12 @@ defmodule ShopTest do
     Base.decode16!(hex, case: :lower)
   end
 
+  # a captured 0x305C with the stale bytes behind the attribute zeroed (P02-B16): 105 bytes
+  defp zeroed(payload) do
+    used = Replay.Items.sell_tail(payload)
+    binary_part(payload, 0, used) <> <<0::size((105 - used) * 8)>>
+  end
+
   defp send!(client, body) do
     {:ok, client} = TestClient.send_raw(client, body)
     client
@@ -101,12 +107,13 @@ defmodule ShopTest do
              <<0x04, 0x30, 0x01, 0x02>>
            ]
 
-    # the captured 0x305C of file lines 360 and 365 comes with issue 198
+    # the captured 0x305C of file lines 360 and 365, with the zero tail
     {bodies, zone} = zone |> send!(<<0x06, 0x30>> <> Base.decode16!("0101000000")) |> bodies!()
 
     assert bodies == [
              <<0x33, 0x10>> <> captured(@shop, 358, "0x1033"),
              <<0x01, 0x30>> <> captured(@shop, 359, "0x3001"),
+             <<0x5C, 0x30>> <> zeroed(captured(@shop, 360, "0x305C")),
              <<0x05, 0x30, 0x81, 0x03>>
            ]
 
@@ -115,6 +122,7 @@ defmodule ShopTest do
     assert bodies == [
              <<0x33, 0x10>> <> captured(@shop, 363, "0x1033"),
              <<0x01, 0x30>> <> captured(@shop, 364, "0x3001"),
+             <<0x5C, 0x30>> <> zeroed(captured(@shop, 365, "0x305C")),
              <<0x05, 0x30, 0x81, 0x03>>
            ]
 
@@ -135,6 +143,7 @@ defmodule ShopTest do
     assert bodies == [
              <<0x33, 0x10>> <> captured(@split, 3317, "0x1033"),
              <<0x01, 0x30>> <> captured(@split, 3318, "0x3001"),
+             <<0x5C, 0x30>> <> zeroed(captured(@split, 3319, "0x305C")),
              <<0x05, 0x30, 0x81, 0x03>>
            ]
 

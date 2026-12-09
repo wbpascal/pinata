@@ -196,7 +196,7 @@ defmodule Replay.HarnessTest do
       do: {state, [{:send, %Proto.Packets.CharClientItemCmd{count: 0, box: 15, flag: 1, items: <<>>}}]}
 
     def handle_packet(state, %MiscSeedAck{seed: 21}),
-      do: {state, [{:send, %Replay.Unbuilt.ItemSellItemInsertCmd{handle: 0, item_id: 3000, attr: <<1, 0::800>>}}]}
+      do: {state, [{:send, %Proto.Packets.ItemSellItemInsertCmd{handle: 0, item_id: 3000, attr: <<1, 0::800>>}}]}
 
     def handle_packet(state, %MiscSeedAck{seed: 22}),
       do: {state, [{:send, %Storage{head: <<0::64, 0x10, 2, 0, 0>>, stray: 0}}]}
