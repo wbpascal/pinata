@@ -33,12 +33,13 @@ defmodule Zone.Handler do
   connection ends for any reason but a kill (`terminate/1`): the client closed it, the session ended or was replaced,
   or the listener stopped. A map instance stopped in order sends a snapshot of the player; the connection saves it,
   then closes. A lost map instance (the `:DOWN`, or any request that finds it dead) closes the connection with
-  `map instance lost` and saves nothing; a leave that finds it dead writes
-  `save at leave failed: character <id>, map instance lost`. A map instance that is alive but does not answer a
-  request in 5 s closes the connection with `map instance did not answer` (`warning`); the connection keeps its
-  presence, so the leave of `terminate/1` removes and saves the player if the map instance answers that call, and
-  writes `save at leave failed: character <id>, map instance did not answer` if not. A map change whose removal of
-  the player got no answer (`Zone.Presence.removal_timeout/0`) is the exception: the connection saves the leave
+  `map instance lost`, saves nothing and writes the game log row `world_lost` (`map_lost`) in `terminate/1`; a leave
+  that finds it dead writes `save at leave failed: character <id>, map instance lost` and the row `world_lost`. A
+  map instance that is alive but does not answer a request in 5 s closes the connection with
+  `map instance did not answer` (`warning`); the connection keeps its presence, so the leave of `terminate/1`
+  removes and saves the player if the map instance answers that call, and writes
+  `save at leave failed: character <id>, map instance did not answer` and the game log row `world_lost` if not. A
+  map change whose removal of the player got no answer (`Zone.Presence.removal_timeout/0`) is the exception: the connection saves the leave
   itself, writes the leave line and closes with `map instance did not answer`. From `0x1803` on the player is auto-saved every
   10 minutes; a failed auto-save writes an `error` line and the player stays. `0x1071` and `0x1072` are accepted
   without effect: there are no logout timers.
@@ -132,6 +133,7 @@ defmodule Zone.Handler do
     session: :none,
     entry: :none,
     presence: :none,
+    lost: :none,
     items: :none,
     menu: :none,
     npc: :none,
@@ -144,6 +146,7 @@ defmodule Zone.Handler do
           session: :none | pid(),
           entry: :none | Cluster.Reservation.Entry.t(),
           presence: :none | Zone.Presence.t(),
+          lost: :none | Zone.Presence.t(),
           items: :none | Zone.Items.t(),
           menu: :none | Zone.Link.menu(),
           npc: :none | Zone.NpcMenu.t(),
@@ -417,6 +420,12 @@ defmodule Zone.Handler do
   def terminate(%__MODULE__{step: step, presence: %Zone.Presence{} = p}) when step in [:loading, :in_world],
     do: left(Zone.Presence.leave(p), p)
 
+  # the map instance died: terminate/1 writes the game log row world_lost of the stay
+  def terminate(%__MODULE__{lost: %Zone.Presence{} = p}) do
+    :ok = Zone.Presence.lost(p, :map_lost)
+    []
+  end
+
   def terminate(_state), do: []
 
   @impl Net.Handler
@@ -505,9 +514,12 @@ defmodule Zone.Handler do
   defp skipped_line(id, n, what),
     do: [{:log, :warning, "map login: character #{id}: #{n} item instances #{what} not sent"}]
 
-  # The one close for a dead map instance; terminate/1 then has nothing to leave.
+  # The one close for a dead map instance; terminate/1 then has nothing to leave, it writes the game log row
+  # world_lost of the presence kept in `lost` (none after a failed entry: Zone.Presence.enter/3 wrote it).
   defp lost(state),
-    do: {%{state | step: :left, presence: :none, menu: :none, npc: :none}, [{:close, :warning, "map instance lost"}]}
+    do:
+      {%{state | step: :left, presence: :none, lost: state.presence, menu: :none, npc: :none},
+       [{:close, :warning, "map instance lost"}]}
 
   # The one close for a map instance that is alive but did not answer: the state keeps the presence, so
   # terminate/1 asks once more (Zone.Presence.leave/1) and saves the player if the map instance answers.

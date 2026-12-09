@@ -653,7 +653,8 @@ defmodule Persistence do
   Saves the map, position, HP and SP of a character in the world (Zone) and sets its KQ date (`kq_date`, the
   last save time the character list shows) to now. A leave (`{:leave, minutes}`) and the save of a map change that
   reconnects (`{:map_change, minutes}`) also add the play minutes and set the logout time; an auto-save (`:auto`)
-  does not. Only the leave writes a game log row (`world_left`). Other columns are not touched.
+  does not. Only the leave writes a game log row (`world_left`); a stay that ends without a leave save gets its row
+  from `record_world_lost/3`. Other columns are not touched.
   """
   @spec save_character(non_neg_integer(), pos_integer(), saved_character(), save_kind()) ::
           :ok | {:error, :not_found | :database}
@@ -699,6 +700,53 @@ defmodule Persistence do
         left = %{account_id: account_id, character_id: id, map: map, details: %{"play_minutes" => minutes}}
         with :ok <- GameLog.write(repo, :world_left, now, left), do: {:ok, :saved}
     end
+  end
+
+  @type lost_reason :: :entry_failed | :map_lost | :map_timeout | :not_on_map | :no_session | :ticket_dropped
+  @lost_reasons [:entry_failed, :map_lost, :map_timeout, :not_on_map, :no_session, :ticket_dropped]
+
+  @doc """
+  The end of a stay in the world that no leave save ended (the entry failed after the load, the map instance was
+  lost or did not answer, the map-login ticket of a map change was dropped unredeemed). Reads the account and the
+  stored map (`login_map`) of the live character and writes the game log row `world_lost` with the reason in
+  `details`, in one transaction. It changes no other table. With the game log switched off it does nothing. When
+  the character is not found it writes its own `error` line; a database failure gets the line of every operation.
+  """
+  @spec record_world_lost(non_neg_integer(), pos_integer(), lost_reason()) :: :ok | {:error, :not_found | :database}
+  def record_world_lost(world_id, id, reason) when reason in @lost_reasons do
+    if GameLog.enabled?(), do: world_lost(world_id, id, reason), else: :ok
+  end
+
+  defp world_lost(world_id, id, reason) do
+    repo = Repo.active()
+    now = DateTime.from_unix!(Clock.system_time(:second))
+
+    query =
+      from(c in Character.live(),
+        where: c.world_id == ^world_id and c.id == ^id,
+        select: {c.account_id, c.login_map}
+      )
+
+    result = transact(repo, "record_world_lost", fn -> write_lost(repo, repo.one(query), id, reason, now) end)
+
+    case result do
+      {:ok, :recorded} ->
+        :ok
+
+      {:error, :not_found} = not_found ->
+        Logger.error("Persistence: world_lost not written: character #{id} not found")
+        not_found
+
+      {:error, :database} = failed ->
+        failed
+    end
+  end
+
+  defp write_lost(_repo, nil, _id, _reason, _now), do: {:error, :not_found}
+
+  defp write_lost(repo, {account_id, map}, id, reason, now) do
+    lost = %{account_id: account_id, character_id: id, map: map, details: %{"reason" => Atom.to_string(reason)}}
+    with :ok <- GameLog.write(repo, :world_lost, now, lost), do: {:ok, :recorded}
   end
 
   @doc """

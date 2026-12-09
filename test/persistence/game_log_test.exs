@@ -217,6 +217,48 @@ defmodule Persistence.GameLogTest do
       stored = repo().get!(Persistence.Character, c.id)
       assert {stored.login_map, stored.play_minutes, stored.logout_at} == {"Eld", 3, @logged_at}
     end
+
+    test "record_world_lost/3 writes world_lost with the stored map and the reason", %{id: id} do
+      c = Factory.character(id, %{login_map: "Eld"})
+      before = repo().get!(Persistence.Character, c.id)
+      assert :ok = Persistence.record_world_lost(0, c.id, :map_lost)
+
+      assert take(rows()) == [
+               row(%{
+                 type: "world_lost",
+                 account_id: id,
+                 character_id: c.id,
+                 map: "Eld",
+                 details: %{"reason" => "map_lost"}
+               })
+             ]
+
+      assert repo().get!(Persistence.Character, c.id) == before
+    end
+
+    test "record_world_lost/3 stores each reason as its text", %{id: id} do
+      c = Factory.character(id)
+      reasons = [:entry_failed, :map_lost, :map_timeout, :not_on_map, :no_session, :ticket_dropped]
+      for reason <- reasons, do: assert(:ok = Persistence.record_world_lost(0, c.id, reason))
+
+      assert Enum.map(rows(), &{&1.type, &1.details}) ==
+               Enum.map(reasons, &{"world_lost", %{"reason" => Atom.to_string(&1)}})
+    end
+
+    test "record_world_lost/3 for an unknown character writes no row and one error line", %{id: id} do
+      c = Factory.character(id)
+      missing = c.id + 100
+
+      log =
+        TestLog.capture(fn -> assert {:error, :not_found} = Persistence.record_world_lost(0, missing, :map_lost) end)
+
+      assert rows() == []
+
+      assert [_] =
+               Regex.scan(~r/\[error\] Persistence: world_lost not written: character #{missing} not found/, log)
+
+      assert length(Regex.scan(~r/\[error\]/, log)) == 1
+    end
   end
 
   describe "switched off" do
@@ -239,6 +281,13 @@ defmodule Persistence.GameLogTest do
       assert :ok = Persistence.move_item_lot(owner, a, b, 3500, 3)
       assert {:ok, _key} = Persistence.split_item(owner, %{a | lot: 7}, {9, 9}, 3500, 2)
       assert Factory.item_instances({:character, c.id}) == [{9, 0, 3500, 5}, {9, 1, 3500, 13}, {9, 9, 3500, 2}]
+      assert rows() == []
+    end
+
+    test "record_world_lost/3 succeeds and writes no row", %{id: id} do
+      log_off()
+      c = Factory.character(id)
+      assert :ok = Persistence.record_world_lost(0, c.id, :map_lost)
       assert rows() == []
     end
   end
@@ -312,6 +361,13 @@ defmodule Persistence.GameLogTest do
       assert_failed(log, "split_item")
       assert Factory.item_instances({:character, c.id}) == @stored
       assert count(ItemInstance) == 3
+    end
+
+    test "record_world_lost/3", %{id: id} do
+      c = Factory.character(id)
+      table_off()
+      log = TestLog.capture(fn -> assert {:error, :database} = Persistence.record_world_lost(0, c.id, :map_lost) end)
+      assert_failed(log, "record_world_lost")
     end
   end
 
