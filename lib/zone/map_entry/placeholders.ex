@@ -91,17 +91,18 @@ defmodule Zone.MapEntry.Placeholders do
   def quest_reset_time(%Zone.Player{}), do: [%QuestResetTimeClientCmd{year: 0, month: 0, week: 0, day: 0}]
 
   @doc """
-  Placeholder until milestone 4 (parameters): the parameter block of `0x1802`, the stored HP and SP as maximum,
-  everything else 0 (so also the stale `Wizdom` bytes of the original, Z07-B7).
+  Placeholder until milestone 4 (parameters): the parameter block of `0x1802`, the maxima of the player
+  (`Zone.Player.max_hp` / `max_sp`: HP and SP stored when the character was loaded on its first map entry and kept
+  across map changes), everything else 0 (so also the stale `Wizdom` bytes of the original, Z07-B7).
   """
   @spec parameters(Zone.Player.t()) :: CharParameterData.t()
-  def parameters(%Zone.Player{character: c}) do
+  def parameters(%Zone.Player{} = p) do
     %CharParameterData{
       prev_exp: 0,
       next_exp: 0,
       stats: <<0::size(128 * 8)>>,
-      max_hp: c.hp,
-      max_sp: c.sp,
+      max_hp: p.max_hp,
+      max_sp: p.max_sp,
       max_lp: 0,
       max_ap: 0,
       max_hp_stone: 0,
@@ -149,15 +150,16 @@ defmodule Zone.MapEntry.Placeholders do
 
   @doc """
   Placeholder until milestone 4 (parameters): the parameter refresh at the end of the `0x1803` answer. `0x1035`
-  with the 26 parameters of the original in its order, stored HP and SP for the flags 0x10 and 0x11 and 0 for the
-  others; then `0x240E` (HP, order 1), `0x240F` (SP) and `0x245F` (LP 0). The original sends them one tick later;
-  here they end the answer, in the same order on the wire. Milestone 4 decides about the tick.
+  with the 26 parameters of the original in its order, `Zone.Player.max_hp` and `max_sp` for flags 0x10 and 0x11
+  (MaxHP and MaxSP; Z12 §4) and 0 for the others; then `0x240E` (current HP, order 1), `0x240F` (current SP,
+  which `&sethp`, `&setsp` and potions can change) and `0x245F` (LP 0). The original sends them one tick later; here
+  they end the answer, in the same order on the wire. Milestone 4 decides about the tick.
   """
   @spec parameter_refresh(Zone.Player.t()) :: [struct()]
-  def parameter_refresh(%Zone.Player{character: c}) do
+  def parameter_refresh(%Zone.Player{character: c} = p) do
     params =
       for flag <- @refresh_flags do
-        %ParamChange{flag: flag, value: refresh_value(flag, c)}
+        %ParamChange{flag: flag, value: refresh_value(flag, p)}
       end
 
     [
@@ -176,9 +178,9 @@ defmodule Zone.MapEntry.Placeholders do
   @spec charged_inventory() :: ItemChargedinvenopenAck.t()
   def charged_inventory, do: %ItemChargedinvenopenAck{error: 0x1041, part_mark: 3, count: 0}
 
-  defp refresh_value(0x10, c), do: c.hp
-  defp refresh_value(0x11, c), do: c.sp
-  defp refresh_value(_flag, _c), do: 0
+  defp refresh_value(0x10, p), do: p.max_hp
+  defp refresh_value(0x11, p), do: p.max_sp
+  defp refresh_value(_flag, _p), do: 0
 
   defp id(%Zone.Player{character: c}), do: c.id
 end

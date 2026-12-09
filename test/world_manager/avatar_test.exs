@@ -25,6 +25,8 @@ defmodule WorldManager.AvatarTest do
       kq_date: ~U[2026-11-13 11:57:15Z],
       tutorial_state: 2,
       tutorial_step: 0,
+      rename_right: false,
+      rename_resets_relations: false,
       equipment: Persistence.Equipment.new([])
     }
 
@@ -33,6 +35,48 @@ defmodule WorldManager.AvatarTest do
     assert avatar.kq_date_sec == 15
     assert avatar.equip == List.duplicate(0xFFFF, 20)
     assert Proto.Packets.Avatar.__packet__().size == 130
+  end
+
+  describe "the rename right in CharIDChangeData" do
+    defp change_id(right, resets) do
+      character = %{
+        id: 2,
+        slot: 0,
+        name: "Test2",
+        level: 1,
+        login_map: "RouN",
+        race: 0,
+        class: 1,
+        gender: 0,
+        hair: 0,
+        hair_color: 0,
+        face: 0,
+        kq_map: "",
+        kq_x: 0,
+        kq_y: 0,
+        kq_date: ~U[2026-11-13 11:57:15Z],
+        tutorial_state: 2,
+        tutorial_step: 0,
+        rename_right: right,
+        rename_resets_relations: resets,
+        equipment: Persistence.Equipment.new([])
+      }
+
+      a = WorldManager.Avatar.from_character(character)
+      {a.need_change_id, a.change_id_init, a.change_id_row_no}
+    end
+
+    test "without the right" do
+      assert change_id(false, false) == {0, 0x64, 0}
+    end
+
+    test "with the right of the basic item" do
+      assert change_id(true, false) == {1, 0, 1}
+    end
+
+    test "with the right of the premium item" do
+      assert change_id(true, true) == {1, 1, 1}
+    end
   end
 
   describe "unknown_items/1" do

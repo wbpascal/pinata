@@ -140,6 +140,14 @@ defmodule Proto.Packets do
     0x3004 => Proto.Packets.ItemBuyAck,
     0x3005 => Proto.Packets.ItemSellAck,
     0x3006 => Proto.Packets.ItemSellReq,
+    0x300B => Proto.Packets.ItemRelocReq,
+    0x300C => Proto.Packets.ItemRelocAck,
+    0x300D => Proto.Packets.ItemSplitReq,
+    0x300E => Proto.Packets.ItemSplitAck,
+    0x3015 => Proto.Packets.ItemUseReq,
+    0x3016 => Proto.Packets.ItemUseAck,
+    0x3019 => Proto.Packets.ItemUseabortCmd,
+    0x301A => Proto.Packets.ItemUsecompleteCmd,
     0x3020 => Proto.Packets.ItemChargedinvenopenReq,
     0x3021 => Proto.Packets.ItemChargedinvenopenAck,
     0x302C => Proto.Packets.ItemRewardinvenopenReq,
@@ -167,7 +175,9 @@ defmodule Proto.Packets do
     0x9010 => Proto.Packets.ChargedBoothslotsizeCmd,
     0x9414 => Proto.Packets.HolyPromiseListCmd,
     0xB409 => Proto.Packets.UserConnectionChangeCharIdReq,
-    0xB40C => Proto.Packets.UserConnectionChangeCharIdAck
+    0xB40C => Proto.Packets.UserConnectionChangeCharIdAck,
+    0xB410 => Proto.Packets.UserConnectionChangeCharIdItemUseReq,
+    0xB413 => Proto.Packets.UserConnectionChangeCharIdItemUseAck
   }
 
   @doc "The module for an opcode."

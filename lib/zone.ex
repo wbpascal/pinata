@@ -34,6 +34,8 @@ defmodule Zone do
       GameData.BelongTypeInfo,
       GameData.ItemMoney,
       GameData.UseClassTypeInfo,
+      GameData.ItemUseEffect,
+      GameData.ActiveSkill,
       GameData.MobInfo,
       GameData.MapInfo,
       GameData.TownPortal,

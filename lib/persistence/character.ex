@@ -2,6 +2,8 @@ defmodule Persistence.Character do
   @moduledoc """
   Private to `Persistence`: the `characters` table. `name` and `name_key` are bytes; the key has ASCII letters
   lower-cased. `deleted_at` is set by the delete: a deleted character keeps its row and everything it owns.
+  `rename_right` is the rename right that a rename item sets and the rename on the character list spends;
+  `rename_resets_relations` is set with it by the premium item.
   """
 
   use Ecto.Schema
@@ -42,6 +44,8 @@ defmodule Persistence.Character do
     field :logout_at, :utc_datetime
     field :admin_level, :integer, default: 0
     field :deleted_at, :utc_datetime
+    field :rename_right, :boolean, default: false
+    field :rename_resets_relations, :boolean, default: false
   end
 
   @doc "The characters that are not deleted. Every query of `Persistence` on characters starts here, except the restore."
