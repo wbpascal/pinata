@@ -1112,6 +1112,7 @@ defmodule Zone.MapInstanceTest do
       assert :sys.get_state(start("Rou")).ground_items == %{}
     end
   end
+
   test "heal/4: clamped at max_hp and max_sp, 0x240E with the next order, nothing for a value at its maximum" do
     alias Proto.Packets.BatHpchangeCmd
     alias Proto.Packets.BatSpchangeCmd

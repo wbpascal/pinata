@@ -499,10 +499,6 @@ defmodule Zone.Items do
     }
   end
 
-  @doc "The item state without the cell `{box, slot}`."
-  @spec delete(t(), 8 | 9, integer()) :: t()
-  def delete(%__MODULE__{cells: cells} = items, box, slot), do: %{items | cells: Map.delete(cells, {box, slot})}
-
   @doc "The location of a cell on the wire: `box <<< 10 ||| slot`."
   @spec location(8 | 9, 0..1023) :: 0..0xFFFF
   def location(box, slot), do: box <<< 10 ||| slot

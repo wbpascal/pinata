@@ -1115,6 +1115,7 @@ defmodule Persistence do
       {:error, :database} -> {:error, :database}
     end
   end
+
   @type save_kind :: :auto | {:leave, non_neg_integer()} | {:map_change, non_neg_integer()}
 
   @type saved_character :: %{

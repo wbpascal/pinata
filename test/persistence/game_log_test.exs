@@ -130,6 +130,7 @@ defmodule Persistence.GameLogTest do
         count: 2,
         details: %{"box" => 9, "slot" => 4}
       })
+
   defp purchase(owner, {expected, new}, item_id, lot, target),
     do: %{
       owner: owner,
