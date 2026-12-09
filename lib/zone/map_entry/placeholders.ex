@@ -92,8 +92,8 @@ defmodule Zone.MapEntry.Placeholders do
 
   @doc """
   Placeholder until milestone 4 (parameters): the parameter block of `0x1802`, the maxima of the player
-  (`Zone.Player.max_hp` / `max_sp`: the HP and SP stored when the character entered the world), everything else 0
-  (so also the stale `Wizdom` bytes of the original, Z07-B7).
+  (`Zone.Player.max_hp` / `max_sp`: HP and SP stored when the character was loaded on its first map entry and kept
+  across map changes), everything else 0 (so also the stale `Wizdom` bytes of the original, Z07-B7).
   """
   @spec parameters(Zone.Player.t()) :: CharParameterData.t()
   def parameters(%Zone.Player{} = p) do
@@ -150,10 +150,10 @@ defmodule Zone.MapEntry.Placeholders do
 
   @doc """
   Placeholder until milestone 4 (parameters): the parameter refresh at the end of the `0x1803` answer. `0x1035`
-  with the 26 parameters of the original in its order, the maxima of the player (`Zone.Player.max_hp` / `max_sp`)
-  for the flags 0x10 and 0x11 and 0 for the others; then `0x240E` (current HP, order 1), `0x240F` (current SP) and
-  `0x245F` (LP 0). The original sends them one tick later;
-  here they end the answer, in the same order on the wire. Milestone 4 decides about the tick.
+  with the 26 parameters of the original in its order, `Zone.Player.max_hp` and `max_sp` for flags 0x10 and 0x11
+  (MaxHP and MaxSP; Z12 §4) and 0 for the others; then `0x240E` (current HP, order 1), `0x240F` (current SP,
+  which `&sethp`, `&setsp` and potions can change) and `0x245F` (LP 0). The original sends them one tick later; here
+  they end the answer, in the same order on the wire. Milestone 4 decides about the tick.
   """
   @spec parameter_refresh(Zone.Player.t()) :: [struct()]
   def parameter_refresh(%Zone.Player{character: c} = p) do

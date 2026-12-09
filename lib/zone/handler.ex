@@ -80,7 +80,9 @@ defmodule Zone.Handler do
   `0x200A`, the answer `0x201D`, the end of trade `0x200B` in the world, and the range check of the open NPC on every
   move and stop; `Zone.NpcMenu`, flow: `docs/technical/flows/npc-menu.md`) and the item moves (`0x300B`, `0x300D`, refused
   in the step `:loading`, checked against the item state in `:in_world`; `Zone.ItemMove`, flow:
-  `docs/technical/flows/item-move.md`) live in their flow modules. The handler dispatches
+  `docs/technical/flows/item-move.md`) and item use (`0x3015` and `0x3019`; `Zone.ItemUse`, flow:
+  `docs/technical/flows/item-use.md`, with the field `cooldowns`: the use skill cooldowns, emptied at every `0x1803`)
+  live in their flow modules. The handler dispatches
   by step and packet type to `packet/2` of the flow, runs a `{:perform, {tag, request}}` through `perform/1` of the
   flow and hands the tagged result to its `result/2`; it names no request and no result of a flow. A
   `{:error, :map_lost}` of any flow closes the connection with `map instance lost`, a `{:error, :map_timeout}` with
@@ -111,6 +113,8 @@ defmodule Zone.Handler do
   alias Proto.Packets.ItemRelocReq
   alias Proto.Packets.ItemRewardinvenopenReq
   alias Proto.Packets.ItemSplitReq
+  alias Proto.Packets.ItemUseabortCmd
+  alias Proto.Packets.ItemUseReq
   alias Proto.Packets.MapLogincompleteCmd
   alias Proto.Packets.MapLoginfailAck
   alias Proto.Packets.MapLoginReq
@@ -125,7 +129,7 @@ defmodule Zone.Handler do
 
   # The tags of the results of map instance calls that the handler answers itself on :map_lost, :map_timeout and
   # :removal_timeout.
-  @map_call_tags [:login_completed, :informed, :moved, :chatted, :map_change, :gm, :npc]
+  @map_call_tags [:login_completed, :informed, :moved, :chatted, :map_change, :gm, :npc, :item_use]
 
   @enforce_keys [:checksums]
   defstruct [
@@ -138,6 +142,7 @@ defmodule Zone.Handler do
     items: :none,
     menu: :none,
     npc: :none,
+    cooldowns: %{},
     auto_save?: false
   ]
 
@@ -151,6 +156,7 @@ defmodule Zone.Handler do
           items: :none | Zone.Items.t(),
           menu: :none | Zone.Link.menu(),
           npc: :none | Zone.NpcMenu.t(),
+          cooldowns: Zone.ItemUse.cooldowns(),
           auto_save?: boolean()
         }
 
@@ -275,6 +281,16 @@ defmodule Zone.Handler do
   def handle_packet(%__MODULE__{step: :in_world} = state, %ActChangemodeReq{mode: mode}),
     do: {state, [{:log, :info, "stance ignored: mode #{mode}"}]}
 
+  # The item use flow (Zone.ItemUse): use, abort.
+  def handle_packet(
+        %__MODULE__{step: :in_world, presence: %Zone.Presence{}, items: %Zone.Items{}} = state,
+        %ItemUseReq{} = packet
+      ),
+      do: Zone.ItemUse.packet(state, packet)
+
+  def handle_packet(%__MODULE__{step: :in_world} = state, %ItemUseabortCmd{} = packet),
+    do: Zone.ItemUse.packet(state, packet)
+
   def handle_packet(%__MODULE__{step: step} = state, %MiscServerparameterReq{}) when step in [:loading, :in_world],
     do: {state, [{:perform, :server_parameters}]}
 
@@ -343,8 +359,9 @@ defmodule Zone.Handler do
         {%{state | step: :left, presence: :none, menu: :none, npc: :none},
          left(outcome, p) ++ [{:close, :warning, "map instance did not answer"}]}
 
+  # the cooldowns of item use end at every 0x1803 (Zone.ItemUse)
   def handle_info(state, {:login_completed, {:ok, packets}}),
-    do: {%{state | step: :in_world, auto_save?: true}, for(p <- packets, do: {:send, p})}
+    do: {%{state | step: :in_world, auto_save?: true, cooldowns: %{}}, for(p <- packets, do: {:send, p})}
 
   def handle_info(state, {:login_completed, {:error, :not_entered}}),
     do: {state, [{:close, :warning, "map login complete failed: not on the map"}]}
@@ -357,6 +374,7 @@ defmodule Zone.Handler do
   def handle_info(state, {:map_change, result}), do: Zone.Link.result(state, result)
   def handle_info(state, {:gm, result}), do: Zone.GmCommand.result(state, result)
   def handle_info(state, {:npc, result}), do: Zone.NpcMenu.result(state, result)
+  def handle_info(state, {:item_use, result}), do: Zone.ItemUse.result(state, result)
   def handle_info(state, {:item_move, result}), do: Zone.ItemMove.result(state, result)
 
   def handle_info(state, {:server_parameters, %{level: level, delay_s: delay}}),
@@ -468,6 +486,7 @@ defmodule Zone.Handler do
   def perform({:map_change, request}), do: {:map_change, Zone.Link.perform(request)}
   def perform({:gm, request}), do: {:gm, Zone.GmCommand.perform(request)}
   def perform({:npc, request}), do: {:npc, Zone.NpcMenu.perform(request)}
+  def perform({:item_use, request}), do: {:item_use, Zone.ItemUse.perform(request)}
   def perform({:item_move, request}), do: {:item_move, Zone.ItemMove.perform(request)}
 
   def perform({:inform, p, handle}), do: {:informed, Zone.Presence.inform(p, handle)}

@@ -47,6 +47,7 @@ defmodule Zone.Items do
   (`docs/technical/flow-modules.md`, "Item flows") through `put/2`, `delete/3`, `put_cen/2` and `with_lot/2`.
   `fresh_gm/2` builds a new instance for `&makeitem`; `free_slot/1` finds a cell among the 48 usable inventory cells.
   `Zone.ItemMove` also uses `first_empty/3` and `stackable?/1`.
+  `Zone.ItemUse` uses `take_one/2` to update the same inventory state after a successful use.
   """
 
   import Bitwise
@@ -355,6 +356,20 @@ defmodule Zone.Items do
     if size >= @chunk_bytes or length(current) >= @chunk_records,
       do: chunks(rest, [], 0, [Enum.reverse(current) | acc]),
       else: chunks(rest, current, size, acc)
+  end
+
+  @doc """
+  One piece less of the instance in its cell: the new item state and the new content of the cell (`:empty` after
+  the last piece). The lot of a `Proto.Packets.ItemAttr.Lot` attribute goes down with it.
+  """
+  @spec take_one(t(), Instance.t()) :: {t(), :empty | Instance.t()}
+  def take_one(%__MODULE__{cells: cells} = items, %Instance{box: box, slot: slot, lot: 1}),
+    do: {%{items | cells: Map.delete(cells, {box, slot})}, :empty}
+
+  def take_one(%__MODULE__{cells: cells} = items, %Instance{box: box, slot: slot, lot: lot, attr: attr} = instance) do
+    attr = if is_struct(attr, ItemAttr.Lot), do: %{attr | lot: lot - 1}, else: attr
+    taken = %{instance | lot: lot - 1, attr: attr}
+    {%{items | cells: Map.put(cells, {box, slot}, taken)}, taken}
   end
 
   @doc "The location of a cell on the wire: `box <<< 10 ||| slot`."

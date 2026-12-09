@@ -33,8 +33,9 @@ defmodule Zone.MapInstance do
   its connection like all others, so their order holds.
 
   Delivery: each operation that answers its caller with packets names its mode in its spec. Reply mode
-  (`t:in_reply/0`: `login_complete/2`, `inform/3`, `chat/4`): the caller's packets come in the reply, and the
-  connection sends them when it handles the reply, ahead of packets pushed earlier that still wait in its mailbox.
+  (`t:in_reply/0`: `login_complete/2`, `inform/3`, `chat/4`, `heal/4`): the caller's packets come in the reply, and
+  the connection sends them when it handles the reply, ahead of packets pushed earlier that still wait in its
+  mailbox.
   Mailbox mode (`t:in_mailbox/0`: `move/5`, `stop/3`, `action/3`): the caller's packets are pushed to its connection
   before the reply, behind every packet pushed earlier, so their order with the packets of ticks holds. Both modes
   stay: merging them would change which packets can overtake which. Every other operation sends its caller no answer
@@ -70,6 +71,10 @@ defmodule Zone.MapInstance do
   `&setsp`) set the current HP / SP of the GM between 1 and its maximum (`Zone.Player.max_hp` / `max_sp`) and send
   `0x240E` / `0x240F` to the GM only.
   `free_spot/1` draws a free point of the map for `&linkto` without argument.
+
+  Items (flow: `docs/technical/flows/item-use.md`): `heal/4` raises the HP and SP of a player after an item use, up
+  to `max_hp` / `max_sp` of `Zone.Player`, and returns its `0x240E` / `0x240F`. The map instance holds no item
+  instance; the connection does (`Zone.Items`).
   """
 
   use GenServer
@@ -298,6 +303,17 @@ defmodule Zone.MapInstance do
   def relocate(pid, handle, {x, y} = point) when is_integer(x) and x >= 0 and is_integer(y) and y >= 0,
     do: call(pid, {:relocate, handle, point})
 
+  @doc """
+  Heals the player of the handle (any mode) by `hp` and `sp` (an item use, `Zone.ItemUse`): each value rises by the
+  gain up to `max_hp` / `max_sp` of `Zone.Player`; a value already at or above its maximum stays. Reply mode: the
+  packets for the caller are `0x240E` (the new HP, `hp_order` one higher, wrapping at 16 bits) when the HP changed,
+  then `0x240F` (the new SP) when the SP changed. Nothing goes to other players. `{:error, :not_entered}` for an
+  unknown handle.
+  """
+  @spec heal(pid(), 8000..9499, non_neg_integer(), non_neg_integer()) :: {:ok, in_reply()} | {:error, :not_entered}
+  def heal(pid, handle, hp, sp) when is_integer(hp) and hp >= 0 and is_integer(sp) and sp >= 0,
+    do: call(pid, {:heal, handle, hp, sp})
+
   # 5 s as GenServer.call/2; tests shorten it (as :auto_save_ms of Zone.Handler)
   defp call(pid, request), do: GenServer.call(pid, request, Application.get_env(:pinata, :map_call_ms, 5_000))
 
@@ -460,6 +476,25 @@ defmodule Zone.MapInstance do
       %{^handle => %Zone.Player{} = player} ->
         player = %{player | dimension: dimension, sub_layer: sub_layer}
         {:reply, :ok, put_in(state.players[handle], player)}
+
+      %{} ->
+        {:reply, {:error, :not_entered}, state}
+    end
+  end
+
+  def handle_call({:heal, handle, hp, sp}, _from, state) do
+    case state.players do
+      %{^handle => %Zone.Player{character: c} = player} ->
+        new_hp = raise_to(c.hp, hp, player.max_hp)
+        new_sp = raise_to(c.sp, sp, player.max_sp)
+        order = if new_hp != c.hp, do: rem(player.hp_order + 1, 0x10000), else: player.hp_order
+        player = %{player | character: %{c | hp: new_hp, sp: new_sp}, hp_order: order}
+
+        packets =
+          if(new_hp != c.hp, do: [%BatHpchangeCmd{hp: new_hp, order: order}], else: []) ++
+            if new_sp != c.sp, do: [%BatSpchangeCmd{sp: new_sp}], else: []
+
+        {:reply, {:ok, packets}, put_in(state.players[handle], player)}
 
       %{} ->
         {:reply, {:error, :not_entered}, state}
@@ -899,4 +934,8 @@ defmodule Zone.MapInstance do
   end
 
   defp start_ticking(state), do: state
+
+  # a heal: a value at or above its maximum stays, else it rises by the gain up to the maximum
+  defp raise_to(current, _gain, max) when current >= max, do: current
+  defp raise_to(current, gain, max), do: min(current + gain, max)
 end

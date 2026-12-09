@@ -23,9 +23,21 @@ The server is one Mix project, application `:pinata` ([ADR 0001](../adr/0001-sin
 | `Pinata.Otel` | library | start of OpenTelemetry and its `:telemetry` handlers ([`telemetry.md`](telemetry.md)) | `Pinata.Figures` |
 | `Pinata.Application` | application | starts the supervision tree | the parts, `Persistence`, `Cluster`, `Settings`, `GameData`, `Pinata.Figures`, `Pinata.Otel` |
 
-A part never uses another part. `Proto` and `Net` are built; each part starts a client listener. Login handles the login path and world select (see [`flows/login.md`](flows/login.md), [`flows/world-select.md`](flows/world-select.md)). WorldManager handles the hand-over login, character list, create/delete/rename and character login ([`flows/character-list.md`](flows/character-list.md), [`flows/character-create.md`](flows/character-create.md), [`flows/character-delete.md`](flows/character-delete.md), [`flows/character-rename.md`](flows/character-rename.md), [`flows/return-to-world-list.md`](flows/return-to-world-list.md)). Zone handles map login and entry ([`flows/enter-world.md`](flows/enter-world.md), [`flows/map-entry.md`](flows/map-entry.md)), movement, sight, actions, chat, leaving the world and map changes ([`flows/movement.md`](flows/movement.md), [`flows/sight.md`](flows/sight.md), [`flows/actions.md`](flows/actions.md), [`flows/chat.md`](flows/chat.md), [`flows/leave-world.md`](flows/leave-world.md), [`flows/map-change.md`](flows/map-change.md)). NPC menus, shops and inventory moves are handled by `Zone.NpcMenu`, `Zone.Shop` and `Zone.ItemMove` ([`flows/npc-menu.md`](flows/npc-menu.md), [`flows/item-move.md`](flows/item-move.md)); WorldManager handles whispers ([`flows/whisper.md`]).
-
-GM commands (`Zone.GmCommand`) include `&adminlevel`, `&hide`, `&show`, `&dimension`, `&linkto`, `&sethp`, `&setsp`, `&kickout`, `&makeitem`, `&getmoney` and `&cleariv` ([`flows/gm-commands.md`](flows/gm-commands.md)). Map instances relay player actions and update sight. `Persistence` owns `accounts`, `characters`, `item_instances`, `character_skills`, `character_shortcuts` and `game_log`; the other libraries are almost empty.
+A part never uses another part. `Proto` and `Net` are built; each part starts a client listener. Login handles the login
+path and world select ([`flows/login.md`](flows/login.md), [`flows/world-select.md`](flows/world-select.md)).
+WorldManager handles character list, creation, deletion, rename, return to world list and character login
+([`flows/character-list.md`](flows/character-list.md), [`flows/character-create.md`](flows/character-create.md),
+[`flows/character-delete.md`](flows/character-delete.md), [`flows/character-rename.md`](flows/character-rename.md),
+[`flows/return-to-world-list.md`](flows/return-to-world-list.md)). Zone handles map entry, movement, sight, actions,
+chat, leaving the world, map changes, GM commands, NPC menus, item use and inventory moves
+([`flows/enter-world.md`](flows/enter-world.md), [`flows/map-entry.md`](flows/map-entry.md),
+[`flows/movement.md`](flows/movement.md), [`flows/sight.md`](flows/sight.md), [`flows/actions.md`](flows/actions.md),
+[`flows/chat.md`](flows/chat.md), [`flows/leave-world.md`](flows/leave-world.md), [`flows/map-change.md`](flows/map-change.md),
+[`flows/gm-commands.md`](flows/gm-commands.md), [`flows/npc-menu.md`](flows/npc-menu.md),
+[`flows/item-use.md`](flows/item-use.md), [`flows/item-move.md`](flows/item-move.md)). Map instances relay player
+actions and update sight; WorldManager handles whispers ([`flows/whisper.md`](flows/whisper.md)). `Persistence` owns
+`accounts`, `characters`, `item_instances`, `character_skills`, `character_shortcuts` and `game_log`; the other
+libraries are almost empty.
 
 ADR 0001 calls the protocol library `Protocol`. Elixir already has a core module of that name, so the module is `Proto`.
 

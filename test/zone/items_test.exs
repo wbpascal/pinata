@@ -149,6 +149,19 @@ defmodule Zone.ItemsTest do
     assert [%{items: <<_size, 0x00, 0x24, 1250::little-16, ^bytes::binary>>}] = Items.box_packets(items)
   end
 
+  test "take_one/2: lot 13 becomes 12 in instance and attribute; lot 1 empties the cell" do
+    items = items([row(9, 0, 3500, %{lot: 13}), row(9, 2, 3500)])
+    {:ok, stack} = Items.fetch(items, 9, 0)
+    {:ok, last} = Items.fetch(items, 9, 2)
+
+    assert {items, %Instance{lot: 12, attr: %ItemAttr.Lot{lot: 12}} = taken} = Items.take_one(items, stack)
+    assert Items.fetch(items, 9, 0) == {:ok, taken}
+
+    assert {items, :empty} = Items.take_one(items, last)
+    assert Items.fetch(items, 9, 2) == {:error, :empty}
+    assert Items.fetch(items, 9, 0) == {:ok, taken}
+  end
+
   describe "fresh_gm/2, the GM item creation path" do
     # the 0x3001 item bytes (item ID, attribute) of the &makeitem answers of the captures
     @made [

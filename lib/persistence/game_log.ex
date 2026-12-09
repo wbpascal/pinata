@@ -17,6 +17,7 @@ defmodule Persistence.GameLog do
     :world_left,
     :world_lost,
     :item_created,
+    :item_used,
     :item_merged,
     :item_lot_moved,
     :item_split,
@@ -32,6 +33,7 @@ defmodule Persistence.GameLog do
           | :world_left
           | :world_lost
           | :item_created
+          | :item_used
           | :item_merged
           | :item_lot_moved
           | :item_split

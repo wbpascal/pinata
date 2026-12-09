@@ -197,6 +197,8 @@ A column that does not apply to an event type is null. Two indexes serve the usu
 | `world_left` | a character leaves the world: back to character select, quit, a lost connection, a second login, a stop of the server | `account_id`, `character_id`, `map` (the saved map), `details` `{"play_minutes": n}` |
 | `world_lost` | a stay in the world ends without a leave save: see the reasons below | `account_id`, `character_id`, `map` (the map of the character's last save, where it enters next), `details` `{"reason": r}` |
 | `item_created` | a character is created: one row per starting item; a character skips the tutorial: one row per tutorial item given | `account_id`, `character_id`, `item_key`, `item_id`, `count`, `details` `{"box": b, "slot": s}` |
+| `item_used` | a character uses an item (a potion), one row per use | `account_id`, `character_id`, `map`, `item_key`, `item_id`, `count` 1, `details` `{"lot_after": n}` (the lot left in the cell, 0 when the last piece was used) |
+
 | `gm_item_created` | a GM made an item with `&makeitem` | `account_id`, `character_id` (the GM's), `actor_account_id` (the GM's account), `item_key`, `item_id`, `count` (the lot), `details` `{"box": 9, "slot": s}` |
 | `gm_cen_added` | a GM added cen with `&getmoney` | `account_id`, `character_id`, `actor_account_id`, `cen_delta`, `cen_after` |
 | `gm_item_destroyed` | a GM emptied its inventory with `&cleariv`: one row per destroyed item | `account_id`, `character_id`, `actor_account_id`, `item_key`, `item_id`, `count` (the lot), `details` `{"box": 9, "slot": s}` |
@@ -219,7 +221,6 @@ The reasons of a `world_lost` row:
 | `not_on_map` | the leave found the character no longer on its map |
 | `no_session` | a map change saved the character and took it off the old map, then its WorldManager session was gone |
 | `ticket_dropped` | the client did not arrive on the new map after a map change, and the session ended, went back to character select, logged in a character again or was kicked |
-
 Example queries. Everything of one character:
 
 ```sql

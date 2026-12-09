@@ -92,6 +92,24 @@ defmodule Persistence.GameLogTest do
     on_exit(fn -> Persistence.Repo.active().query!("ALTER TABLE game_log_off RENAME TO game_log") end)
   end
 
+  # a potion of the character in inventory slot 3, its key and the use_item/1 argument
+  defp potion(c, lot) do
+    :stored = Factory.item_instance(%{owner: {:character, c.id}, box: 9, slot: 3, item_id: 3500, lot: lot, attr: nil})
+    key = repo().one!(from(i in ItemInstance, where: i.character_id == ^c.id and i.slot == 3, select: i.id))
+
+    {key,
+     %{
+       world_id: 0,
+       account_id: c.account_id,
+       character_id: c.id,
+       key: key,
+       slot: 3,
+       item_id: 3500,
+       lot: lot,
+       map: "RouN"
+     }}
+  end
+
   # a character with the stacks {slot, item_id, lot} in box 9; its owner and the held instances by slot
   defp stacks(id, seeds) do
     c = Factory.character(id, %{slot: 5, name: "Stacks"})
@@ -172,6 +190,36 @@ defmodule Persistence.GameLogTest do
       Factory.item(d.id, 12, 1250)
       assert {:ok, [^weapon]} = Persistence.skip_tutorial(0, id, 5, [weapon])
       assert length(rows()) == 1
+    end
+
+    test "use_item/1 writes item_used with the lot after the use; a mismatch writes none", %{id: id} do
+      c = Factory.character(id, %{slot: 4, name: "Potion"})
+      {key, used} = potion(c, 13)
+      assert {:error, :mismatch} = Persistence.use_item(%{used | lot: 12})
+      assert rows() == []
+
+      assert :ok = Persistence.use_item(used)
+
+      expected = %{
+        type: "item_used",
+        account_id: id,
+        character_id: c.id,
+        map: "RouN",
+        item_key: key,
+        item_id: 3500,
+        count: 1
+      }
+
+      assert take(rows()) == [row(Map.put(expected, :details, %{"lot_after" => 12}))]
+
+      d = Factory.character(id, %{slot: 5, name: "Last"})
+      {last, used} = potion(d, 1)
+      assert :ok = Persistence.use_item(used)
+
+      assert [_, row] = take(rows())
+
+      assert row ==
+               row(%{expected | character_id: d.id, item_key: last} |> Map.put(:details, %{"lot_after" => 0}))
     end
 
     test "delete_character/3 writes character_deleted; :not_found writes none", %{id: id} do
@@ -371,6 +419,10 @@ defmodule Persistence.GameLogTest do
       assert :ok = Persistence.delete_character(0, id, 2)
       Factory.character(id, %{slot: 4, name: "Tut", tutorial_state: 0})
       assert {:ok, []} = Persistence.skip_tutorial(0, id, 4, [%{box: 8, slot: 12, item_id: 1750, lot: 1}])
+      {_key, used} = potion(Factory.character(id, %{slot: 5, name: "Potion"}), 2)
+      assert :ok = Persistence.use_item(used)
+      {_key, used} = potion(Factory.character(id, %{slot: 3, name: "Last"}), 1)
+      assert :ok = Persistence.use_item(used)
       assert rows() == []
     end
 
@@ -421,6 +473,15 @@ defmodule Persistence.GameLogTest do
       assert_failed(log, "skip_tutorial")
       assert {:ok, [%{tutorial_state: 0}]} = Persistence.list_characters(0, id)
       assert count(ItemInstance) == 0
+    end
+
+    test "use_item/1", %{id: id} do
+      c = Factory.character(id, %{slot: 4, name: "Potion"})
+      {_key, used} = potion(c, 13)
+      table_off()
+      log = TestLog.capture(fn -> assert {:error, :database} = Persistence.use_item(used) end)
+      assert_failed(log, "use_item")
+      assert Factory.item_instances({:character, c.id}) == [{9, 3, 3500, 13}]
     end
 
     test "delete_character/3", %{id: id} do

@@ -27,10 +27,11 @@ defmodule Zone.Player do
 
   HP and SP (placeholder until milestone 4, which brings the real maxima): `max_hp` and `max_sp` are the HP and SP
   stored when the character was loaded (`new/5`), kept across map changes; `0x1802` and the flags 0x10 / 0x11 of
-  `0x1035` send them. `character.hp` / `character.sp` are the current values, which `&sethp` / `&setsp` change
-  between 1 and the maximum (`Zone.MapInstance.action/3`) and the saves store. After a relog the stored, possibly
-  lowered HP is the maximum again. `hp_order` is the `hpchangeorder` of the last `0x240E`: 1 after every arrival
-  (the entry burst sends order 1), every later `0x240E` sends the next value (16 bits, wrapping) and stores it.
+  `0x1035` send them. `character.hp` / `character.sp` are the current values: `&sethp` / `&setsp` change them
+  between 1 and the maximum (`Zone.MapInstance.action/3`), and potions heal up to those maxima
+  (`Zone.MapInstance.heal/4`). Saves store the current values; after a relog the stored HP and SP are the maxima
+  again. `hp_order` is the `hpchangeorder` of the last `0x240E` (Z09 §2.4): 1 after every arrival (the entry burst
+  sends order 1), every later `0x240E` sends the next value (16 bits, wrapping) and stores it.
 
   `chat` is the state of the chat spam filter and the shout delay (`Zone.Chat`): empty at every entry into a map
   instance, never stored.
@@ -40,6 +41,7 @@ defmodule Zone.Player do
   `{emoticon_id, emoticon_frame}` of `0x1C06`: `{0xFF, 0}` for a new player (the original's constructor), cleared to
   `{0xFF, 0xFFFF}` after `0x1803`, an accepted move, a jump and a stance change; `{id, 0}` after an emote `0x2020`,
   `{id, frame}` after an emote stop `0x2022`.
+
   """
 
   @enforce_keys [
@@ -145,7 +147,8 @@ defmodule Zone.Player do
 
   @doc """
   The reset every arrival on a point shares (`arrive/4`, `Zone.MapInstance.relocate/3`): the point, mode 0, HP change
-  order 1, dimension and sub-layer 0, no mover, no move, a fresh chat state. Handle, direction, stance and emote state are kept.
+  order 1, dimension and sub-layer 0, no mover, no move, a fresh chat state. Handle, maxima, direction, stance and
+  emote state are kept.
   """
   @spec reset(t(), Zone.Grid.point()) :: t()
   def reset(%__MODULE__{} = player, {x, y}) do

@@ -910,4 +910,37 @@ defmodule Zone.MapInstanceTest do
       assert log =~ "[info] Zone: map Rou: no free cell around (1600, 1600), placed at the regen point"
     end
   end
+
+  test "heal/4: clamped at max_hp and max_sp, 0x240E with the next order, nothing for a value at its maximum" do
+    alias Proto.Packets.BatHpchangeCmd
+    alias Proto.Packets.BatSpchangeCmd
+
+    pid = start("Rou")
+    h = standing(pid, {500, 500})
+    hurt = fn hp, sp -> :sys.replace_state(pid, &update_in(&1.players[h], fn p -> hurt(p, hp, sp) end)) end
+    :sys.replace_state(pid, &update_in(&1.players[h], fn p -> %{p | max_hp: 633, max_sp: 738} end))
+
+    hurt.(400, 738)
+    assert {:ok, [%BatHpchangeCmd{hp: 633, order: 2}]} = Zone.MapInstance.heal(pid, h, 250, 0)
+    hurt.(100, 700)
+
+    assert {:ok, [%BatHpchangeCmd{hp: 350, order: 3}, %BatSpchangeCmd{sp: 738}]} =
+             Zone.MapInstance.heal(pid, h, 250, 99)
+
+    assert {:ok, %{character: %{hp: 350, sp: 738}, hp_order: 3}} = Zone.MapInstance.player(pid, h)
+
+    hurt.(633, 500)
+    assert {:ok, [%BatSpchangeCmd{sp: 600}]} = Zone.MapInstance.heal(pid, h, 250, 100)
+    assert {:ok, []} = Zone.MapInstance.heal(pid, h, 0, 0)
+    assert {:ok, %{hp_order: 3}} = Zone.MapInstance.player(pid, h)
+
+    # above the maximum (no heal lowers a value)
+    hurt.(700, 800)
+    assert {:ok, []} = Zone.MapInstance.heal(pid, h, 99_999, 99_999)
+    assert {:ok, %{character: %{hp: 700, sp: 800}}} = Zone.MapInstance.player(pid, h)
+
+    assert {:error, :not_entered} = Zone.MapInstance.heal(pid, 9499, 1, 1)
+  end
+
+  defp hurt(p, hp, sp), do: %{p | character: %{p.character | hp: hp, sp: sp}}
 end
