@@ -434,7 +434,7 @@ defmodule Persistence.GameLogTest do
       assert :ok = Persistence.rename_character_by_right(0, id, 5, "Renamed")
       assert %{name: "Renamed", rename_right: false} = repo().get!(Persistence.Character, r.id)
 
-      {_key, used} = potion(Factory.character(id, %{slot: 6, name: "Potion"}), 2)
+      {_key, used} = potion(Factory.character(id, %{slot: 2, name: "Potion"}), 2)
       assert :ok = Persistence.use_item(used)
       {_key, used} = potion(Factory.character(id, %{slot: 3, name: "Last"}), 1)
       assert :ok = Persistence.use_item(used)
