@@ -91,7 +91,8 @@ defmodule Zone.Handler do
   lost`, a `{:error, :map_timeout}` with `map instance did not answer` (then `terminate/1` leaves and saves). A
   `{:error, {:removal_timeout, outcome}}` of a map change writes the line of the leave the connection saved itself, then
   closes with `map instance did not answer`; `terminate/1` then has nothing to leave. A kick of this connection's
-  character (`{:cluster, :kicked}` from the session) closes the connection; `terminate/1` saves the player. """
+  character (`{:cluster, :kicked}` from the session) closes the connection; `terminate/1` saves the player.
+  """
 
   @behaviour Net.Handler
 
