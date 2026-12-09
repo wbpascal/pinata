@@ -1,20 +1,21 @@
 # Flow modules of the Zone connection
 
 The rule for every request of the client on the Zone connection that is more than one packet in and one packet out:
-the map change, GM commands, NPC menu, rename item, item use and inventory moves are built; the other item flows of
-milestone 3 come next.
+map changes, GM commands, NPC menus, inventory moves, item use, rename items and merchant trade are built; other item
+flows of milestone 3 come next.
 
 ## What a flow is
 
 A flow is one request of the client on the Zone connection, from its packet to its answer: the check of the packet,
 the effect on the map instance, the cluster or the database, and the answer packets and log lines. Each flow lives in
-one module of the `Zone` part. Six are built:
+one module of the `Zone` part. Seven are built:
 
 | Flow | Module | Tag | Diagram |
 |---|---|---|---|
 | map change: gate menu, server menu answer, town portal, `&linkto` | `Zone.Link` | `:map_change` | [`flows/map-change.md`](flows/map-change.md) |
 | GM commands: the frame, `&adminlevel`, `&hide`, `&show`, `&dimension`, `&kickout`, `&sethp`, `&setsp`; the item flows `&makeitem`, `&getmoney`, `&cleariv` | `Zone.GmCommand` | `:gm` | [`flows/gm-commands.md`](flows/gm-commands.md) |
 | NPC menu and the open NPC: click `0x200A`, answer `0x201D`, end of trade `0x200B`, the shop windows | `Zone.NpcMenu` | `:npc` | [`flows/npc-menu.md`](flows/npc-menu.md) |
+| shop: buy `0x3003`, sell `0x3006` | `Zone.ShopTrade` | `:shop` | [`flows/shop.md`](flows/shop.md) |
 | rename item: `0xB410` gives the rename right | `Zone.RenameItem` | `:rename_item` | [`flows/character-rename.md`](flows/character-rename.md) |
 | item use: `0x3015`, the abort `0x3019`, the potions and their cooldown | `Zone.ItemUse` | `:item_use` | [`flows/item-use.md`](flows/item-use.md) |
 | item moves: `0x300B`, `0x300D` | `Zone.ItemMove` | `:item_move` | [`flows/item-move.md`](flows/item-move.md) |
@@ -63,8 +64,8 @@ The handler names no request and no result of a flow.
   else. A flow does not call `Logger`; `Net.Connection` adds the part and the peer address.
 - A log line that goes with an answer comes before the send, so a reader of the answer finds the line written.
 - A flow changes only the state fields it owns, and its moduledoc names them (`Zone.Link`: `step`, `presence`,
-  `menu`, `npc` (cleared on every map change); `Zone.GmCommand`: none; `Zone.NpcMenu`: `npc`; `Zone.ItemUse`: `items`,
-  `cooldowns`; `Zone.ItemMove` and `Zone.RenameItem`: `items`).
+  `menu`, `npc` (cleared on every map change); `Zone.GmCommand`: none; `Zone.NpcMenu`: `npc`; `Zone.ShopTrade`,
+  `Zone.ItemMove` and `Zone.RenameItem`: `items`; `Zone.ItemUse`: `items`, `cooldowns`).
 - One flow hands over to another only by returning the other's effect (`&linkto`: `Zone.GmCommand.packet/2` returns
   `Zone.Link.linkto/3`; the click on a Gate NPC: `Zone.NpcMenu.result/2` returns the result of `Zone.Link.click/3`,
   a pure function), never by calling its `perform/1`.
@@ -100,15 +101,21 @@ a successful use or rename-right grant. It constructs GM items with `fresh_gm/2`
 `put_stored/2`, `delete/3`, `put_cen/2` and `with_lot/2`. `Zone.ItemMove` also uses `fetch/3`, `first_empty/3` and
 `stackable?/1`. Item-move and rename-item flows that do not call the map instance are tested without one, building
 state from `Zone.Items.load/3` (`test/zone/item_move_test.exs`, `test/zone/rename_item_test.exs`).
+The shop (`Zone.ShopTrade`, [`flows/shop.md`](flows/shop.md)) checks the live player's mode and merchant range
+before the item state, so those checks run in `perform/1` through pure decisions on the request's item state. A
+purchase database failure answers `0x3004 {0x206}` and keeps the connection open (issue 165, point 7; scenario 21b).
+`Zone.Items` provides the shared item state, cell lookup, packet builders and item helpers: `fresh/2` for merchant
+attributes, `fresh_gm/2`, `free_slot/1`, `first_empty/1` and `first_empty/3`, `belong/2`, `fetch/3`, `put/2`,
+`put_stored/2`, `delete/3`, `take_one/2`, `with_lot/2` and `put_cen/2`. The inventory has 48 cells.
 
 ## Testing a flow
 
 A flow is tested through its own module, without sockets (`test/zone/link_test.exs`,
-`test/zone/gm_command_flow_test.exs`, `test/zone/npc_menu_test.exs`, `test/zone/rename_item_test.exs`,
-`test/zone/item_use_test.exs`, `test/zone/item_move_test.exs`). The test process is the connection: it enters a
-character into a map instance of world 200 (`Zone.Presence.enter/3`, `Zone.Presence.login_complete/1`) and builds the
-`%Zone.Handler{}` state. Item flows that read only the item state need no map instance; the rename-item and item-move
-tests build the state from `Zone.Items.load/3` alone.
+`test/zone/gm_command_flow_test.exs`, `test/zone/npc_menu_test.exs`, `test/zone/shop_trade_test.exs`,
+`test/zone/rename_item_test.exs`, `test/zone/item_use_test.exs`, `test/zone/item_move_test.exs`). The test process is
+the connection: it enters a character into a map instance of world 200 (`Zone.Presence.enter/3`,
+`Zone.Presence.login_complete/1`) and builds the `%Zone.Handler{}` state. Item flows that read only item state need no
+map instance; the rename-item and item-move tests build state from `Zone.Items.load/3` alone.
 `TestFlow.run/1` (`test/support/test_flow.ex`) takes what `packet/2` returned and carries the effects out as
 `Net.Connection` does: a send is collected, a log line is written as `Zone: <message>, peer flow-test`, a close as
 `Zone: connection closed: <reason>, peer flow-test` and ends the run, a perform goes through `Zone.Handler.perform/1`
@@ -117,8 +124,8 @@ lines (level, part, text). Every refusal gets its packets and its line, every ou
 asserted on its own (`result/2` with a hand-built result).
 
 The socket tests (`test/map_change_test.exs`, `test/gm_command_test.exs`, `test/npc_menu_test.exs`,
-`test/rename_right_test.exs`, `test/item_use_test.exs`, `test/item_move_test.exs`) and the replay tests stay for what
-other connections see and for the bytes on the wire.
+`test/shop_test.exs`, `test/rename_right_test.exs`, `test/item_use_test.exs`, `test/item_move_test.exs`) and the
+replay tests stay for what other connections see and for the bytes on the wire.
 
 ## Adding a flow
 

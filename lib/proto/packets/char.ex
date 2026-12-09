@@ -39,3 +39,10 @@ defmodule Proto.Packets.CharTutorialPopupAck do
   # official: bIsSkip
   field :is_skip, :u8
 end
+
+defmodule Proto.Packets.CharCenchangeCmd do
+  @moduledoc "0x1033 NC_CHAR_CENCHANGE_CMD, server to client: the new cen of the character."
+  use Proto.Packet, opcode: 0x1033
+  # official: cen
+  field :cen, :u64
+end

@@ -58,6 +58,16 @@ defmodule Zone.Items do
   alias Proto.Packets.ItemEquipchangeCmd
   alias Zone.Items.Instance
 
+  # the 48-cell inventory (capture-validation §19.7); extra inventory pages are not built
+  @inventory_size 48
+
+  # the classes whose fresh attribute needs tables or rules of a later milestone
+  @not_created [:riding, :cosweapon, :cosshield, :furniture, :pup, :capsule, :closedcard, :opencard]
+  # the classes that are created with their default attribute
+  @plain [:skillscroll, :wtlicence, :gbcoin, :kq, :money, :decoration, :houseskin, :actionitem, :itemchest]
+  # the classes with options: a fresh instance is identified, without options (option flag 1, as captured)
+  @identified [:weapon, :armor, :shield, :boot, :amulet, :bracelet]
+
   @enforce_keys [:owner, :cen, :cells]
   defstruct @enforce_keys
 
@@ -70,10 +80,6 @@ defmodule Zone.Items do
   # it) or it holds 255 records (the count is one byte), as the original (Z12 §6.7).
   @chunk_bytes 8000
   @chunk_records 255
-
-  # The usable inventory: 48 cells, slots 0..47 (capture-validation §19.7, "the 48-cell inventory"). The further pages
-  # are charged items (milestone 9).
-  @inventory_cells 48
 
   @max_cen 9_223_372_036_854_775_807
 
@@ -219,12 +225,7 @@ defmodule Zone.Items do
 
   @doc "The lowest free cell of the usable inventory (box 9, slots 0 to 47); a skipped occupant keeps its cell."
   @spec free_slot(t()) :: {:ok, 0..47} | :error
-  def free_slot(%__MODULE__{cells: cells}) do
-    case Enum.find(0..(@inventory_cells - 1), &(not Map.has_key?(cells, {9, &1}))) do
-      nil -> :error
-      slot -> {:ok, slot}
-    end
-  end
+  def free_slot(%__MODULE__{} = items), do: first_empty(items)
 
   @doc """
   Puts a stored instance (the result of a `Persistence` operation) into its cell, checked as `new/2` checks a loaded
@@ -313,6 +314,85 @@ defmodule Zone.Items do
   @spec instances(t(), 8 | 9) :: [Instance.t()]
   def instances(%__MODULE__{cells: cells}, box) do
     for({{^box, _slot}, %Instance{} = instance} <- cells, do: instance) |> Enum.sort_by(& &1.slot)
+  end
+
+  @doc "The number of cells of the inventory (box 9): slots 0 to 47."
+  @spec inventory_size() :: 48
+  def inventory_size, do: @inventory_size
+
+  @doc "The lowest inventory slot (box 9, 0 to 47) without an occupant; an unknown or unreadable instance keeps its cell."
+  @spec first_empty(t()) :: {:ok, 0..47} | :error
+  def first_empty(%__MODULE__{cells: cells}) do
+    case Enum.find(0..(@inventory_size - 1), &(not Map.has_key?(cells, {9, &1}))) do
+      nil -> :error
+      slot -> {:ok, slot}
+    end
+  end
+
+  @doc """
+  The attribute of a freshly created instance of the item with the lot (Z11 §4.3, `iac_itemcreate` with `-o`): the
+  one creation path (a shop purchase; `&makeitem` later). A stackable class gets the lot; a weapon, armor, shield,
+  boots, amulet or bracelet is identified without options; a bind item gets one empty portal; an amount item its
+  `MaxLot`. `:error` for the classes whose fresh values come from tables no milestone loads yet (mounts, costumes,
+  furniture, pets, capsules, cards) and for an attribute that does not encode.
+  """
+  @spec fresh(GameData.ItemInfo.t(), pos_integer()) :: {:ok, ItemAttr.t()} | :error
+  def fresh(%GameData.ItemInfo{class: class} = info, lot) do
+    with {:ok, attr} <- fresh_shop_attr(class, info, lot),
+         {:ok, _bytes} <- ItemAttr.encode(attr) do
+      {:ok, attr}
+    else
+      :error -> :error
+      {:error, :out_of_range} -> :error
+    end
+  end
+
+  defp fresh_shop_attr(class, _info, _lot) when class in @not_created, do: :error
+
+  defp fresh_shop_attr(class, _info, _lot) when class in @identified,
+    do: {:ok, %{ItemAttr.default(class) | option_flag: 1}}
+
+  defp fresh_shop_attr(:binditem, _info, _lot),
+    do: {:ok, %{ItemAttr.default(:binditem) | portals: [{0xFFFF, 10_000, 10_000}]}}
+
+  defp fresh_shop_attr(:amount, info, _lot), do: {:ok, %{ItemAttr.default(:amount) | amount: info.max_lot}}
+  defp fresh_shop_attr(class, _info, _lot) when class in @plain, do: {:ok, ItemAttr.default(class)}
+
+  defp fresh_shop_attr(class, _info, lot)
+       when class in [
+              :bytelot,
+              :wordlot,
+              :dwrdlot,
+              :questitem,
+              :recallscroll,
+              :upsource,
+              :upred,
+              :upblue,
+              :kqstep,
+              :feed,
+              :upgold,
+              :noeffect,
+              :enchant,
+              :activeskill
+            ],
+       do: {:ok, %{ItemAttr.default(class) | lot: lot}}
+
+  @doc """
+  The belong row that rules an instance (Z04 §1.3): the row of the item's `BT_Inx`, or row 0 when that row binds on
+  wearing (`PutOnBelonged` 1) and the instance is not bound. `:error` when the reference dangles or row 0 is missing.
+  """
+  @spec belong(Instance.t(), GameData.ItemInfo.t()) :: {:ok, GameData.BelongTypeInfo.t()} | :error
+  def belong(%Instance{attr: attr}, %GameData.ItemInfo{} = info) do
+    case GameData.follow(info, :bt_inx) do
+      {:ok, %GameData.BelongTypeInfo{put_on_belonged: 1}} = row ->
+        if Map.get(attr, :bound, false) == false, do: GameData.fetch(GameData.BelongTypeInfo, 0), else: row
+
+      {:ok, %GameData.BelongTypeInfo{}} = row ->
+        row
+
+      :error ->
+        :error
+    end
   end
 
   @doc "The counts of the skipped instances over both boxes: unknown items and unreadable instances."

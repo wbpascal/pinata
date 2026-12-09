@@ -643,6 +643,82 @@ defmodule Persistence do
     end
   end
 
+  @type cen_change :: %{expected: non_neg_integer(), new: non_neg_integer()}
+
+  @type purchase :: %{
+          owner: item_owner(),
+          cen: cen_change(),
+          map: String.t(),
+          merchant: String.t(),
+          item_id: 0..0xFFFF,
+          lot: pos_integer(),
+          target:
+            {:create, %{slot: 0..1023, upgrade: 0..255, expires_at: DateTime.t() | nil, attributes: map()}}
+            | {:stack, %{key: pos_integer(), slot: integer(), lot: pos_integer()}}
+        }
+
+  @type sale :: %{
+          owner: item_owner(),
+          cen: cen_change(),
+          map: String.t(),
+          merchant: String.t(),
+          item_id: 0..0xFFFF,
+          lot: pos_integer(),
+          instance: %{key: pos_integer(), slot: integer(), lot: pos_integer()}
+        }
+
+  @doc """
+  A purchase from a merchant: one transaction of guarded statements (`Persistence.ItemOperation`): the cen from its
+  expected balance, then a new instance in a free inventory cell or the lot added to a stack with its expected lot,
+  then one game log row `item_bought`. Returns the key of the new or grown instance. `{:error, :mismatch}` when the
+  stored state differs from the expected one (nothing is written, no log line); `{:error, :database}` when the
+  database failed.
+  """
+  @spec buy_item(purchase()) :: {:ok, pos_integer()} | {:error, :mismatch | :database}
+  def buy_item(%{owner: owner, cen: cen} = purchase) do
+    repo = Repo.active()
+    now = DateTime.from_unix!(Clock.system_time(:second))
+
+    {statement, slot, lot_after} =
+      case purchase.target do
+        {:create, new} ->
+          fields = %{
+            box: @inventory,
+            slot: new.slot,
+            item_id: purchase.item_id,
+            lot: purchase.lot,
+            upgrade: new.upgrade,
+            expires_at: new.expires_at,
+            attributes: new.attributes
+          }
+
+          {{:create, Map.merge(owner, fields)}, new.slot, purchase.lot}
+
+        {:stack, s} ->
+          expected = Map.merge(owner, %{key: s.key, box: @inventory, slot: s.slot, lot: s.lot})
+          {{:change, expected, %{lot: s.lot + purchase.lot}}, s.slot, s.lot + purchase.lot}
+      end
+
+    log = fn keys ->
+      [
+        {:item_bought,
+         trade_fields(purchase, item_key(purchase.target, keys), %{
+           "box" => @inventory,
+           "slot" => slot,
+           "lot_after" => lot_after,
+           "merchant" => purchase.merchant
+         })}
+      ]
+    end
+
+    transact(repo, "buy_item", fn ->
+      case ItemOperation.run(repo, now, [cen_statement(owner, cen), statement], log) do
+        {:ok, keys} -> {:ok, item_key(purchase.target, keys)}
+        {:error, reason} -> {:error, reason}
+      end
+    end)
+  end
+
   @type used_item :: %{
           world_id: non_neg_integer(),
           account_id: pos_integer(),
@@ -788,6 +864,65 @@ defmodule Persistence do
         {:error, :database} -> {:error, :database}
       end
     end)
+  end
+
+  @doc """
+  A sale to a merchant: one transaction of guarded statements (`Persistence.ItemOperation`): the cen from its expected
+  balance, then the instance with its expected lot deleted (the whole lot) or reduced (a part), then one game log row
+  `item_sold`. `{:error, :mismatch}` when the stored state differs from the expected one (nothing is written, no log
+  line); `{:error, :database}` when the database failed. A lot above the instance's raises `ArgumentError`.
+  """
+  @spec sell_item(sale()) :: :ok | {:error, :mismatch | :database}
+  def sell_item(%{owner: owner, cen: cen, instance: instance} = sale) do
+    if sale.lot > instance.lot, do: raise(ArgumentError, "the sold lot is above the lot of the instance")
+
+    repo = Repo.active()
+    now = DateTime.from_unix!(Clock.system_time(:second))
+    expected = Map.merge(owner, %{key: instance.key, box: @inventory, slot: instance.slot, lot: instance.lot})
+    left = instance.lot - sale.lot
+    statement = if left == 0, do: {:delete, expected}, else: {:change, expected, %{lot: left}}
+
+    log = fn _keys ->
+      [
+        {:item_sold,
+         trade_fields(sale, instance.key, %{
+           "box" => @inventory,
+           "slot" => instance.slot,
+           "lot_left" => left,
+           "merchant" => sale.merchant
+         })}
+      ]
+    end
+
+    result =
+      transact(repo, "sell_item", fn ->
+        case ItemOperation.run(repo, now, [cen_statement(owner, cen), statement], log) do
+          {:ok, _keys} -> {:ok, :sold}
+          {:error, reason} -> {:error, reason}
+        end
+      end)
+
+    with {:ok, :sold} <- result, do: :ok
+  end
+
+  defp cen_statement(owner, cen),
+    do: {:cen, %{world_id: owner.world_id, character_id: owner.character_id, expected: cen.expected, new: cen.new}}
+
+  defp item_key({:create, _new}, [key]), do: key
+  defp item_key({:stack, s}, []), do: s.key
+
+  defp trade_fields(trade, item_key, details) do
+    %{
+      account_id: trade.owner.account_id,
+      character_id: trade.owner.character_id,
+      map: trade.map,
+      item_key: item_key,
+      item_id: trade.item_id,
+      count: trade.lot,
+      cen_delta: trade.cen.new - trade.cen.expected,
+      cen_after: trade.cen.new,
+      details: details
+    }
   end
 
   @doc """

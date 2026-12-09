@@ -18,6 +18,12 @@ defmodule Zone.Shop do
   `problems/0` names, for the `warning` lines of `Zone.Maps` at start-up, every merchant (also on maps that do not
   run, once per `MobName`) without a shop list and every name of a shop list with no item. `ItemMerchantInfo`,
   `MarketIndex` and `City` are not loaded (issue 165, point 4).
+
+  `price/1` is what a merchant asks for one of a good (`Zone.ShopTrade`). Cen is the only currency: a good is sold
+  for its `BuyPrice` in cen, and refused, first match wins (the order of the original, Z04 §2.1), when it has a row in
+  `ItemMoney.shn` (paid with items), a `BuyGToken`, a `BuyFame` or a `BuyGBCoin` other than 0, or no `BuyPrice`. Of
+  the goods of the 2016 shop lists 513 are paid with items, 4 with guild tokens, 143 with fame, 4 with gamble coins
+  and 69 have no price. `sells?/2` tells whether an item is on the shop list of a merchant.
   """
 
   alias GameData.NpcItemList
@@ -27,6 +33,8 @@ defmodule Zone.Shop do
 
   @type kind :: :item | :weapon | :skill | :weapon_title
   @type good :: {slot :: 0..255, item_id :: non_neg_integer()}
+  @type refusal :: :item_money | :guild_token | :fame | :coin | :none
+  @type price :: {:cen, pos_integer()} | {:refused, refusal()}
 
   @columns [:column00, :column01, :column02, :column03, :column04, :column05]
 
@@ -45,6 +53,31 @@ defmodule Zone.Shop do
     case cells(mob_name) do
       :error -> :error
       {:ok, cells} -> {:ok, for({slot, _name, {:ok, id}} <- cells, do: {slot, id})}
+    end
+  end
+
+  @doc "Whether the item is on the shop list of the merchant of a mob name."
+  @spec sells?(binary(), non_neg_integer()) :: boolean()
+  def sells?(mob_name, item_id) do
+    case goods(mob_name) do
+      {:ok, goods} -> Enum.any?(goods, fn {_slot, id} -> id == item_id end)
+      :error -> false
+    end
+  end
+
+  @doc """
+  The price of one of a good: `{:cen, BuyPrice}`, or `{:refused, why}` for a good paid with items, guild tokens, fame
+  or gamble coins or without a price, checked in this order.
+  """
+  @spec price(GameData.ItemInfo.t()) :: price()
+  def price(%GameData.ItemInfo{} = info) do
+    cond do
+      match?({:ok, _row}, GameData.fetch(GameData.ItemMoney, info.inx_name)) -> {:refused, :item_money}
+      info.buy_g_token != 0 -> {:refused, :guild_token}
+      info.buy_fame != 0 -> {:refused, :fame}
+      info.buy_gb_coin != 0 -> {:refused, :coin}
+      info.buy_price <= 0 -> {:refused, :none}
+      true -> {:cen, info.buy_price}
     end
   end
 

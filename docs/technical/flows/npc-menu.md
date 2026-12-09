@@ -70,7 +70,8 @@ sequenceDiagram
    asked or open checks the live position; farther than 1000 units from where it opened clears it. There is no timer.
 
 A later flow that needs an open NPC (buy, sell, storage) passes `state.npc` in its request and calls
-`Zone.NpcMenu.open_in_range/2` with the live player in its `perform/1`; it matches the role of the result.
+`Zone.NpcMenu.open_in_range/2` with the live player in its `perform/1`; it matches the role of the result. The
+first is the shop ([`shop.md`](shop.md)).
 
 ## Roles
 

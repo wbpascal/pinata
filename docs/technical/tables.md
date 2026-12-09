@@ -119,6 +119,19 @@ Source: `shn/BelongTypeInfo.shn` (SHN file). Module: `GameData.BelongTypeInfo`. 
 | `no_trade` | `NoTrade` | integer |  |
 | `no_delete` | `NoDelete` | integer |  |
 
+## ItemMoney
+
+Schema of `ItemMoney.shn` (client data table, one of the 49 checked tables): one row per good that the original
+sells for other items. Only the good (`IM_ItemIDX`) is read; `IM_MoneyIDX` and `IM_MoneyLot` are not. Pinata sells
+for cen only and refuses these goods (issue 165, point 5; `Zone.Shop.price/1`). The column is not declared as a
+reference to `ItemInfo`, so that a name with no item cannot stop the start.
+
+Source: `shn/ItemMoney.shn` (SHN file). Module: `GameData.ItemMoney`. Key: `item`. Indexes: none.
+
+| Field | Column | Type | Reference |
+|---|---|---|---|
+| `item` | `IM_ItemIDX` | string |  |
+
 ## UseClassTypeInfo
 
 Schema of `UseClassTypeInfo.shn` (server data table): which character classes may use an item, by its
