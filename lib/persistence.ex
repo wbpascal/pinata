@@ -643,7 +643,6 @@ defmodule Persistence do
     end
   end
 
-  @type item_owner :: %{world_id: non_neg_integer(), account_id: pos_integer(), character_id: pos_integer()}
   @type cen_change :: %{expected: non_neg_integer(), new: non_neg_integer()}
 
   @type purchase :: %{
