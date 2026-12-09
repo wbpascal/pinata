@@ -41,8 +41,9 @@ sequenceDiagram
 first entry and the new connection of a map change); it writes nothing. The connection holds them as a `Zone.Items`
 in its handler state; the map instance gets only the equipment look (`Zone.Items.equipment/1`). The items are read
 before the character, so a failed read leaves no game log row. `load_character/3` writes the game log row
-`world_entered` in its transaction ([`persistence.md`](../persistence.md), "Game log"); a refused entry after it
-leaves the row without a `world_left` row.
+`world_entered` in its transaction ([`persistence.md`](../persistence.md), "Game log"); a failed entry after it
+writes the game log row `world_lost` (`entry_failed`, `Zone.Presence.enter/3`, `Persistence.record_world_lost/3`).
+The failed entry of the new connection of a map change does the same.
 
 ## First burst: `Zone.MapEntry.login/2`
 
