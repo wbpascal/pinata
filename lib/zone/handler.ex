@@ -84,8 +84,9 @@ defmodule Zone.Handler do
   shop (`0x3003`, `0x3006`; `Zone.ShopTrade`, flow: `docs/technical/flows/shop.md`), the rename item (`0xB410`;
   `Zone.RenameItem`, flow: `docs/technical/flows/character-rename.md`), item moves (`0x300B`, `0x300D`; `Zone.ItemMove`,
   flow: `docs/technical/flows/item-move.md`), item use (`0x3015`, `0x3019`; `Zone.ItemUse`, flow:
-  `docs/technical/flows/item-use.md`) and the auto-arrange (`0x304A`; `Zone.Arrange`, flow:
-  `docs/technical/flows/auto-arrange.md`) live in their flow modules. A purchase the database cannot write answers
+  `docs/technical/flows/item-use.md`), the auto-arrange (`0x304A`; `Zone.Arrange`, flow:
+  `docs/technical/flows/auto-arrange.md`) and equipment (`0x300F`, `0x3010`, `0x3012`; `Zone.Equip`, flow:
+  `docs/technical/flows/equipment.md`) live in their flow modules. A purchase the database cannot write answers
   `0x3004 {0x206}` and the connection stays open. The handler dispatches by step and packet type to `packet/2` of the
   flow, runs a `{:perform, {tag, request}}` through `perform/1` of the flow and hands the tagged result to its
   `result/2`; it names no request and no result of a flow. A `{:error, :map_lost}` of any flow closes the connection
@@ -118,7 +119,10 @@ defmodule Zone.Handler do
   alias Proto.Packets.ItemChargedinvenopenReq
   alias Proto.Packets.ItemRelocReq
   alias Proto.Packets.ItemDropReq
+  alias Proto.Packets.ItemEquipReq
   alias Proto.Packets.ItemPickReq
+  alias Proto.Packets.ItemRingequipReq
+  alias Proto.Packets.ItemUnequipReq
   alias Proto.Packets.ItemRewardinvenopenReq
   alias Proto.Packets.ItemSellReq
   alias Proto.Packets.ItemSplitReq
@@ -156,7 +160,8 @@ defmodule Zone.Handler do
     :soul_stone,
     :shop,
     :item_use,
-    :arrange
+    :arrange,
+    :equip
   ]
 
   @enforce_keys [:checksums]
@@ -387,6 +392,18 @@ defmodule Zone.Handler do
       when step in [:loading, :in_world],
       do: Zone.ItemMove.packet(state, packet)
 
+  # The equipment flow (Zone.Equip): equip, ring equip and unequip; refused while loading.
+  def handle_packet(%__MODULE__{step: :loading, items: %Zone.Items{}} = state, %module{} = packet)
+      when module in [ItemEquipReq, ItemRingequipReq, ItemUnequipReq],
+      do: Zone.Equip.packet(state, packet)
+
+  def handle_packet(
+        %__MODULE__{step: :in_world, presence: %Zone.Presence{}, items: %Zone.Items{}} = state,
+        %module{} = packet
+      )
+      when module in [ItemEquipReq, ItemRingequipReq, ItemUnequipReq],
+      do: Zone.Equip.packet(state, packet)
+
   # The auto-arrange (Zone.Arrange): refused while loading, checked against the live player in the world.
   def handle_packet(%__MODULE__{step: :loading, items: %Zone.Items{}} = state, %ItemAutoArrangeInvenReq{} = packet),
     do: Zone.Arrange.packet(state, packet)
@@ -476,6 +493,7 @@ defmodule Zone.Handler do
   def handle_info(state, {:arrange, result}), do: Zone.Arrange.result(state, result)
   def handle_info(state, {:drop, result}), do: Zone.Drop.result(state, result)
   def handle_info(state, {:pick_up, result}), do: Zone.PickUp.result(state, result)
+  def handle_info(state, {:equip, result}), do: Zone.Equip.result(state, result)
 
   def handle_info(state, {:server_parameters, %{level: level, delay_s: delay}}),
     do: {state, [{:send, %MiscServerparameterAck{shout_level: level, shout_delay: delay}}]}
@@ -597,6 +615,7 @@ defmodule Zone.Handler do
   def perform({:arrange, request}), do: {:arrange, Zone.Arrange.perform(request)}
   def perform({:drop, request}), do: {:drop, Zone.Drop.perform(request)}
   def perform({:pick_up, request}), do: {:pick_up, Zone.PickUp.perform(request)}
+  def perform({:equip, request}), do: {:equip, Zone.Equip.perform(request)}
 
   def perform({:inform, p, handle}), do: {:informed, Zone.Presence.inform(p, handle)}
   def perform({:move, p, kind, from, to}), do: {:moved, Zone.Presence.move(p, kind, from, to)}

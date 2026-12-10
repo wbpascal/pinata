@@ -8,7 +8,7 @@ moves, the auto-arrange, item use and item renaming are built.
 
 A flow is one request of the client on the Zone connection, from its packet to its answer: the check of the packet,
 the effect on the map instance, the cluster or the database, and the answer packets and log lines. Each flow lives in
-one module of the `Zone` part. Eleven are built:
+one module of the `Zone` part. Twelve are built:
 
 | Flow | Module | Tag | Diagram |
 |---|---|---|---|
@@ -23,6 +23,7 @@ one module of the `Zone` part. Eleven are built:
 | item use: `0x3015`, the abort `0x3019`, the potions and their cooldown | `Zone.ItemUse` | `:item_use` | [`flows/item-use.md`](flows/item-use.md) |
 | item moves: `0x300B`, `0x300D` | `Zone.ItemMove` | `:item_move` | [`flows/item-move.md`](flows/item-move.md) |
 | auto-arrange: `0x304A` | `Zone.Arrange` | `:arrange` | [`flows/auto-arrange.md`](flows/auto-arrange.md) |
+| equip, ring equip and unequip: `0x300F`, `0x3010`, `0x3012` | `Zone.Equip` | `:equip` | [`flows/equipment.md`](flows/equipment.md) |
 
 ## What a flow module holds
 
@@ -73,7 +74,7 @@ The handler names no request and no result of a flow.
   `{:item, kind, instance, opened_at}`, a gate menu the 3-tuple of `Zone.Link`); `Zone.SoulStone`: `stone_timers` and
   `items` after a successful write (it sets `npc` only through `Zone.NpcMenu.opened/4` and
   `Zone.NpcMenu.result/2`); `Zone.ShopTrade`, `Zone.ItemMove` and `Zone.RenameItem`: `items`; `Zone.ItemUse`:
-  `items`, `cooldowns`; `Zone.Arrange`: `items`, `arranged_at`; `Zone.PickUp`: `items`).
+  `items`, `cooldowns`; `Zone.Arrange`: `items`, `arranged_at`; `Zone.PickUp`: `items`; `Zone.Equip`: `items`).
 - One flow hands over to another only by returning the other's effect (`&linkto`: `Zone.GmCommand.packet/2` returns
   `Zone.Link.linkto/3`; the click on a Gate NPC: `Zone.NpcMenu.result/2` returns the result of `Zone.Link.click/3`,
   a pure function; the click on a soul stone merchant: `Zone.NpcMenu.result/2` returns the result of
@@ -107,7 +108,9 @@ The auto-arrange (`Zone.Arrange`, `0x304A`, [`flows/auto-arrange.md`](flows/auto
 the dead check, simulates the original's steps with `Zone.ItemMove.operation/3` and `change/2` in memory and makes one
 `Persistence.arrange_items/3` call for the whole run. Rename items (`Zone.RenameItem`, `0xB410`,
 [`flows/character-rename.md`](flows/character-rename.md)) consume one
-item and grant the character's rename right. Item use reads the live player (map, level, class, HP and SP decide the
+item and grant the character's rename right. Equip, ring equip and unequip (`Zone.Equip`, [`flows/equipment.md`](flows/equipment.md)) read the live player (level and
+class) in `perform/1`, make one `Persistence` call (`change_equipment/3`) and then give the map instance the new
+equipment look, which pushes the briefs to the players in sight. Item use reads the live player (map, level, class, HP and SP decide the
 checks) and heals on the map instance after the `use_item/1` write (`Zone.Presence.heal/3`). `Zone.Items` holds the
 shared item state, cell lookup and builders of `0x1047`, `0x3001` and `0x3002`; `take_one/2` updates the stack after
 a successful use or rename-right grant. It constructs GM items with `fresh_gm/2`, finds an inventory cell with
@@ -141,7 +144,7 @@ A flow is tested through its own module, without sockets (`test/zone/link_test.e
 `test/zone/gm_command_flow_test.exs`, `test/zone/npc_menu_test.exs`, `test/zone/drop_test.exs`,
 `test/zone/pick_up_test.exs`, `test/zone/shop_trade_test.exs`,
 `test/zone/soul_stone_test.exs`, `test/zone/rename_item_test.exs`, `test/zone/item_use_test.exs`,
-`test/zone/item_move_test.exs`, `test/zone/arrange_test.exs`). The test process is
+`test/zone/item_move_test.exs`, `test/zone/arrange_test.exs`, `test/zone/equip_test.exs`). The test process is
 the connection: it enters a character into a map instance of world 200 (`Zone.Presence.enter/3`,
 `Zone.Presence.login_complete/1`) and builds the `%Zone.Handler{}` state. Item flows that read only item state need no
 map instance; the rename-item and item-move tests build state from `Zone.Items.load/3` alone.

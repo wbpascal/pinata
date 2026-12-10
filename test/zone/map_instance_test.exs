@@ -1246,5 +1246,56 @@ defmodule Zone.MapInstanceTest do
     assert {:error, :not_entered} = Zone.MapInstance.heal(pid, 9499, 1, 1)
   end
 
+  test "equipment/4: the others in sight get the briefs, the player none, and everyone sees the new look" do
+    alias Proto.Packets.BriefinfoChangeweaponCmd
+    alias Proto.Packets.BriefinfoUnequipCmd
+
+    pid = start("Rou")
+    me = self()
+    watcher = spawn_link(fn -> relay_loop(me) end)
+    a = standing(pid, {500, 500}, self())
+    b = standing(pid, {600, 500}, watcher)
+    receive_all_relayed()
+
+    look = Persistence.Equipment.new([%{slot: 12, item_id: 352, upgrade: 0}])
+    changes = [{10, :empty}, {12, %{item_id: 352, upgrade: 0}}]
+    assert :ok = Zone.MapInstance.equipment(pid, a, look, changes)
+
+    assert_receive {:relayed,
+                    {:packets,
+                     [
+                       %BriefinfoUnequipCmd{handle: ^a, slot: 10},
+                       %BriefinfoChangeweaponCmd{handle: ^a, item: 352, slot: 12}
+                     ]}}
+
+    refute_receive {:cluster, _}, 50
+    assert {:ok, %{equipment: ^look}} = Zone.MapInstance.player(pid, a)
+
+    # an empty list of changes sends nothing
+    assert :ok = Zone.MapInstance.equipment(pid, a, Persistence.Equipment.new([]), [])
+    refute_receive {:relayed, _}, 50
+    refute_receive {:cluster, _}, 50
+    assert {:ok, %{equipment: %Persistence.Equipment{}}} = Zone.MapInstance.player(pid, a)
+
+    assert {:error, :not_entered} = Zone.MapInstance.equipment(pid, 9499, look, changes)
+    assert b != a
+  end
+
+  defp relay_loop(to) do
+    receive do
+      {:cluster, msg} -> send(to, {:relayed, msg})
+    end
+
+    relay_loop(to)
+  end
+
+  defp receive_all_relayed do
+    receive do
+      {:relayed, _} -> receive_all_relayed()
+    after
+      20 -> :ok
+    end
+  end
+
   defp hurt(p, hp, sp), do: %{p | character: %{p.character | hp: hp, sp: sp}}
 end

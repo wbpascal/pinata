@@ -16,7 +16,8 @@ defmodule GameData.ItemInfo do
   A dangling `bt_inx` or `use_class` (possible only with `data.strict_references = false`) makes `GameData.follow/2`
   return `:error` and the handler refuses the action; there is no fallback to belong row 11. The original's check of
   file position and row count against `ItemInfoServer` (Z27 §3.2) is not copied. `inx_name` repeats 17 times in the
-  2016 data; a reference by name takes the later row.
+  2016 data; a reference by name takes the later row. `weapon_type` is the kind of weapon: 0 is none, 16 the
+  invincible hammer; `Zone.Equip` compares it for the weapon skin rule.
   """
 
   @behaviour GameData.Schema
@@ -125,6 +126,7 @@ defmodule GameData.ItemInfo do
     :buy_fame,
     :buy_g_token,
     :buy_gb_coin,
+    :weapon_type,
     :bt_inx,
     :item_func,
     :item_use_skill
@@ -153,6 +155,7 @@ defmodule GameData.ItemInfo do
           buy_fame: integer(),
           buy_g_token: integer(),
           buy_gb_coin: integer(),
+          weapon_type: integer(),
           bt_inx: integer(),
           item_func: item_func(),
           item_use_skill: binary()
@@ -181,6 +184,7 @@ defmodule GameData.ItemInfo do
         buy_fame: {"BuyFame", :integer},
         buy_g_token: {"BuyGToken", :integer},
         buy_gb_coin: {"BuyGBCoin", :integer},
+        weapon_type: {"WeaponType", :integer},
         bt_inx: {"BT_Inx", :integer},
         item_func: {"ItemFunc", {:enum, @item_funcs}},
         item_use_skill: {"ItemUseSkill", :string}

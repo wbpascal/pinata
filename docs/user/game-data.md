@@ -16,6 +16,7 @@ Files that are not listed here are not read yet, and changing them has no effect
 | `shn/MapInfo.shn` | maps: start map of a new character, sight radius, shown name, `&linkto` point | | [reference](../technical/tables.md#mapinfo) |
 | `shn/ItemInfo.shn` | items: class, type, equipment slot, stack size, level, prices | add an item, change a price | [reference](../technical/tables.md#iteminfo) |
 | `shn/ItemInfoServer.shn` | the server half of every item; an item without a row here is unknown to the server | add an item, change how long a dropped item lies on the ground | [reference](../technical/tables.md#iteminfoserver) |
+| `shn/ItemServerEquipTypeInfo.shn` | which equipment slot an item goes into and which slots it also covers | add an item | [reference](../technical/tables.md#itemserverequiptypeinfo) |
 | `shn/ItemSort.shn` | the order of the item groups when a player sorts the inventory; `ItemSort_Index` of `shn/ItemInfoServer.shn` names the group of an item | change the order in which the inventory is sorted | [reference](../technical/tables.md#itemsort) |
 | `shn/BelongTypeInfo.shn` | what may be done with an item (drop, sell, store, trade, delete) | add an item, forbid dropping or destroying an item | [reference](../technical/tables.md#belongtypeinfo) |
 | `shn/ItemMoney.shn` | goods the original sells for other items; the server refuses to sell them | put an item in a shop | [reference](../technical/tables.md#itemmoney) |
@@ -91,9 +92,13 @@ Each use writes a game log row `item_used` (see [`operation.md`](operation.md), 
    action with the item is refused).
 4. `Class`, `Type`, `Equip` and `ItemFunc` must be values of their sets, listed in the
    [reference](../technical/tables.md#iteminfo); any other number stops the start.
-5. Ship the new `ItemInfo.shn` to every client: it is one of the 49 checked tables, and a client with another copy is
+5. An item to be worn needs `ISET_Index` in its `shn/ItemInfoServer.shn` row. It names a row of
+   `shn/ItemServerEquipTypeInfo.shn` with a 1 in the column of the slot the item goes into (a 2 marks a slot the item
+   also covers: a piece worn there comes off when the item is worn). Without such a row or a 1 the server refuses to
+   equip the item.
+6. Ship the new `ItemInfo.shn` to every client: it is one of the 49 checked tables, and a client with another copy is
    refused when it enters a map.
-6. Start every node again.
+7. Start every node again.
 
 ### Change a price
 

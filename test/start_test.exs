@@ -177,7 +177,13 @@ defmodule Pinata.StartTest do
   test "a missing item table stops the start and names the file", %{tmp_dir: tmp_dir} do
     use_file(tmp_dir, ports())
 
-    tables = ["shn/ItemInfo.shn", "shn/ItemInfoServer.shn", "shn/BelongTypeInfo.shn", "shn/UseClassTypeInfo.shn"]
+    tables = [
+      "shn/ItemInfo.shn",
+      "shn/ItemInfoServer.shn",
+      "shn/ItemServerEquipTypeInfo.shn",
+      "shn/BelongTypeInfo.shn",
+      "shn/UseClassTypeInfo.shn"
+    ]
 
     for rel <- tables ++ ["shn/ItemMoney.shn", "shn/ItemSort.shn", "shn/KQItem.shn"] do
       {path, off} = move_away(rel)

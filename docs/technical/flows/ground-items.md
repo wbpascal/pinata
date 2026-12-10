@@ -162,7 +162,7 @@ without `CanItem` even an empty cell answers `0x30E`.
 | 4 | not droppable (`BelongTypeInfo.NoDrop` of the effective row, `Zone.Items.belong/1`) and in box 8, or not deletable, or a dangling `bt_inx` | `0x3008 {0x30D}` |
 | 4 | not droppable but deletable, in the inventory, a server menu open | `0x3008 {0x13C1}` |
 | 4 | not droppable but deletable, in the inventory | the first destroy menu, `0x3008 {0x301}` |
-| – | droppable and worn (box 8) | `0x3008 {0x302}`, `debug` line (not built: issue 190) |
+| – | droppable and worn (box 8) | `0x3008 {0x302}`, `debug` line (not built: the equipment flow, [`equipment.md`](equipment.md), exists, a drop of a worn item stays refused) |
 | 5 | droppable and the cell's lot above the request's (whole stacks only) | `0x3008 {0x303}` |
 | 6 | droppable, a server menu open | `0x3008 {0x13C1}` |
 | 6 | droppable | the drop menu, `0x3008 {0x301}` |
@@ -220,7 +220,8 @@ slow one still creates the ground item.
 - **X02-B8 kept:** the pick-up limit of a kingdom quest item counts the inventory only and is answered `0x34A`, which
   the client shows as "Failed to obtain the item."
 - **`0x3014` goes to the viewers of the item**, not to the picker's party or everyone on the map.
-- **Not built:** dropping a worn item with its unequip (issue 190), `ii_DropLot` (a part of a stack), cen on the
+- **Not built:** dropping a worn item with its unequip (the equipment flow, [`equipment.md`](equipment.md), exists; the
+  drop of a worn item is not built), `ii_DropLot` (a part of a stack), cen on the
   ground, mob drops, the party, raid, dice and quest-only pick-up rules, the second-bind-item refusal `0x20D`, `0x34C`,
   the `MoveSpdRate` and `AbsoluteAttack` columns of `KQItem.shn`, the other `0x342` conditions of the pick-up (open
   menu bits, inventory lock, dead mode), the chest-content and minimon branches of destroy, `0x3C0F`, the

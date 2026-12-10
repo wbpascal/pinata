@@ -276,6 +276,83 @@ defmodule Persistence do
     run_items("exchange_items", statements, fn _keys -> [] end)
   end
 
+  @typedoc "One instance of an equipment change: the held instance, its item ID and the cell it goes to."
+  @type equipment_move :: %{held: held_item(), item_id: 0..0xFFFF, to: item_cell()}
+  @typedoc "The instance an equip binds: its key and its stored attributes with the bound flag."
+  @type equipment_bind :: :none | {key :: pos_integer(), attributes :: %{optional(String.t()) => term()}}
+
+  @doc """
+  Changes the equipment of the character in one transaction (`Zone.Equip`): every move puts one held instance into
+  the cell it goes to (an equip, the replaced piece, every conflicting piece, an unequip), and `bind` sets the
+  attributes of the instance an equip binds in the last statement of that instance.
+
+  Two moves form the exchange when each goes to the cell the other comes from; the caller passes at most one such
+  pair. Every other move goes to a cell that is empty and that no other move names. The statements run in ascending
+  key order of the moves (`Persistence.ItemOperation`); the exchange parks the pair's lower key at slot -1 of its
+  box, moves the higher key, then moves the lower key from slot -1.
+
+  Writes one game log row `item_moved` per move whose target box differs from its held box (the key, the item ID,
+  the lot, `from_box`, `from_slot`, `to_box`, `to_slot`); becoming bound writes no row. `{:error, :mismatch}` when a
+  stored instance is not the held one or a target cell is taken; nothing is written then.
+  """
+  @spec change_equipment(item_owner(), [equipment_move(), ...], equipment_bind()) ::
+          :ok | {:error, :mismatch | :database}
+  def change_equipment(owner, moves, bind) when moves != [] do
+    moves = Enum.sort_by(moves, & &1.held.key)
+    pair = equipment_pair(moves)
+    statements = Enum.flat_map(moves, &equipment_statements(owner, &1, pair, bind))
+
+    log = fn _keys ->
+      for %{held: held} = move <- moves, elem(move.to, 0) != held.box do
+        {to_box, to_slot} = move.to
+
+        {:item_moved,
+         item_log(owner, held.key, move.item_id, held.lot, %{
+           "from_box" => held.box,
+           "from_slot" => held.slot,
+           "to_box" => to_box,
+           "to_slot" => to_slot
+         })}
+      end
+    end
+
+    run_items("change_equipment", statements, log)
+  end
+
+  # the two moves that go to each other's cell: {lower key, higher key}, or :none
+  defp equipment_pair(moves) do
+    pairs =
+      for a <- moves,
+          b <- moves,
+          a.held.key < b.held.key,
+          a.to == {b.held.box, b.held.slot},
+          b.to == {a.held.box, a.held.slot},
+          do: {a, b}
+
+    case pairs do
+      [pair | _] -> pair
+      [] -> :none
+    end
+  end
+
+  defp equipment_statements(owner, move, {move, _high}, _bind),
+    do: [{:change, expected(owner, move.held), %{slot: -1}}]
+
+  defp equipment_statements(owner, move, {low, move}, bind) do
+    [
+      {:change, expected(owner, move.held), equipment_target(move, bind)},
+      {:change, expected(owner, %{low.held | slot: -1}), equipment_target(low, bind)}
+    ]
+  end
+
+  defp equipment_statements(owner, move, _pair, bind),
+    do: [{:change, expected(owner, move.held), equipment_target(move, bind)}]
+
+  defp equipment_target(%{held: held, to: {box, slot}}, {held_key, attributes}) when held_key == held.key,
+    do: %{box: box, slot: slot, attributes: attributes}
+
+  defp equipment_target(%{to: {box, slot}}, _bind), do: %{box: box, slot: slot}
+
   @doc """
   Merges the held source stack into the held target stack of the same item in one transaction: the source is
   deleted, the target gets the sum of the lots. Writes the game log row `item_merged` (the source key, its lot,

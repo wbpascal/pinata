@@ -63,7 +63,8 @@ An item whose `ItemInfoServer` row is missing is unknown to every handler: read 
 A dangling `bt_inx` or `use_class` (possible only with `data.strict_references = false`) makes `GameData.follow/2`
 return `:error` and the handler refuses the action; there is no fallback to belong row 11. The original's check of
 file position and row count against `ItemInfoServer` (Z27 §3.2) is not copied. `inx_name` repeats 17 times in the
-2016 data; a reference by name takes the later row.
+2016 data; a reference by name takes the later row. `weapon_type` is the kind of weapon: 0 is none, 16 the
+invincible hammer; `Zone.Equip` compares it for the weapon skin rule.
 
 Source: `shn/ItemInfo.shn` (SHN file). Module: `GameData.ItemInfo`. Key: `id`. Indexes: `inx_name`.
 
@@ -85,6 +86,7 @@ Source: `shn/ItemInfo.shn` (SHN file). Module: `GameData.ItemInfo`. Key: `id`. I
 | `buy_fame` | `BuyFame` | integer |  |
 | `buy_g_token` | `BuyGToken` | integer |  |
 | `buy_gb_coin` | `BuyGBCoin` | integer |  |
+| `weapon_type` | `WeaponType` | integer |  |
 | `bt_inx` | `BT_Inx` | integer | `BelongTypeInfo` (key) |
 | `item_func` | `ItemFunc` | enum: 0 `none`, 1 `endurekit_wc`, 2 `endurekit_f`, 3 `justrevival`, 4 `change_name`, 5 `change_relation`, 6 `puton_clear` |  |
 | `item_use_skill` | `ItemUseSkill` | string |  |
@@ -93,9 +95,10 @@ Source: `shn/ItemInfo.shn` (SHN file). Module: `GameData.ItemInfo`. Key: `id`. I
 
 Schema of `ItemInfoServer.shn` (server data table): the server half of an item row (Z27 §6.2). `GameData.ItemInfo`
 refers to it by `id`; an item without a row here is unknown to every handler (`GameData.item/1`). `vanish` and
-`looting` are times in milliseconds, `kq_item` marks an item of an instance (KQ). `item_sort` is the name of its
-`GameData.ItemSort` row (`ItemSort_Index`; the auto-arrange group, `GameData.item_sort_order/1`); a dangling name
-stops the start under `data.strict_references`, as the original's "Invalid ItemSort Index".
+`looting` are times in milliseconds, `kq_item` marks an item of an instance (KQ). `iset_index` names the row of
+`GameData.ItemServerEquipTypeInfo` (the equipment slot of the item); it is not a reference. `item_sort` is the name
+of its `GameData.ItemSort` row (`ItemSort_Index`; the auto-arrange group, `GameData.item_sort_order/1`); a dangling
+name stops the start under `data.strict_references`, as the original's "Invalid ItemSort Index".
 
 Source: `shn/ItemInfoServer.shn` (SHN file). Module: `GameData.ItemInfoServer`. Key: `id`. Indexes: none.
 
@@ -105,7 +108,53 @@ Source: `shn/ItemInfoServer.shn` (SHN file). Module: `GameData.ItemInfoServer`. 
 | `vanish` | `Vanish` | integer |  |
 | `looting` | `looting` | integer |  |
 | `kq_item` | `KQItem` | integer |  |
+| `iset_index` | `ISET_Index` | integer |  |
 | `item_sort` | `ItemSort_Index` | string | `ItemSort.index` (by name, the later row wins) |
+
+## ItemServerEquipTypeInfo
+
+Schema of `ItemServerEquipTypeInfo.shn` (server data table): which equipment slot an item goes into and which other
+slots it covers, by the `ISET_Index` of its `ItemInfoServer` row (Z18 §4.2). One column per equipment slot; read a
+slot with `mark/2` and the slots that have a column with `slots/0`.
+
+A column holds 0 (the item does not touch the slot), 1 (the item goes into this slot) or 2 (the item also covers
+this slot: a worn piece in it comes off when the item is worn). Slots 0 and 2 to 5 of `ItemEquipEnum` have no
+column.
+
+`GameData.ItemInfoServer.iset_index` is not a declared reference: a reference would make every node that loads
+`ItemInfoServer` (the WorldManager too) load this table. The original treats an index without a row as "no slot"
+(`iet_GetArray` returns null), and so does `Zone.Equip`.
+
+Source: `shn/ItemServerEquipTypeInfo.shn` (SHN file). Module: `GameData.ItemServerEquipTypeInfo`. Key: `iset_index`. Indexes: none.
+
+| Field | Column | Type | Reference |
+|---|---|---|---|
+| `iset_index` | `ISET_Index` | integer |  |
+| `neckles` | `Equ_Neckles` | integer |  |
+| `head` | `Equ_Head` | integer |  |
+| `ear` | `Equ_Ear` | integer |  |
+| `right_hand` | `Equ_RightHand` | integer |  |
+| `body` | `Equ_Body` | integer |  |
+| `left_hand` | `Equ_LeftHand` | integer |  |
+| `ring_a` | `Equ_RingA` | integer |  |
+| `pant` | `Equ_Pant` | integer |  |
+| `ring_b` | `Equ_RingB` | integer |  |
+| `boot` | `Equ_Boot` | integer |  |
+| `acc_boot` | `Equ_AccBoot` | integer |  |
+| `acc_pant` | `Equ_AccPant` | integer |  |
+| `acc_body` | `Equ_AccBody` | integer |  |
+| `acc_mouth` | `Equ_AccMouth` | integer |  |
+| `acc_eye` | `Equ_AccEye` | integer |  |
+| `acc_head` | `Equ_AccHead` | integer |  |
+| `acc_left_hand` | `Equ_AccLeftHand` | integer |  |
+| `acc_right_hand` | `Equ_AccRightHand` | integer |  |
+| `acc_back` | `Equ_AccBack` | integer |  |
+| `cos_eff` | `Equ_CosEff` | integer |  |
+| `acc_hip` | `Equ_AccHip` | integer |  |
+| `mini_mon` | `Equ_MiniMon` | integer |  |
+| `mini_mon_r` | `Equ_MiniMon_R` | integer |  |
+| `acc_shield` | `Equ_AccShield` | integer |  |
+| `bracelet` | `Equ_Bracelet` | integer |  |
 
 ## ItemSort
 

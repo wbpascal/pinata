@@ -100,7 +100,7 @@ defmodule GameDataTest do
 
   test "the tables of the Zone part load without warnings" do
     assert {:ok, tables, []} = GameData.Loader.parse(@dir, Zone.game_data(), true)
-    assert map_size(tables) == 21
+    assert map_size(tables) == 22
     assert {:ok, %{sight: 1600}} = GameData.fetch(GameData.MapInfo, "RouN")
 
     counts = %{
@@ -117,6 +117,7 @@ defmodule GameDataTest do
       GameData.ActionViewInfo => 105,
       GameData.ItemInfo => 14_989,
       GameData.ItemInfoServer => 14_989,
+      GameData.ItemServerEquipTypeInfo => 34,
       GameData.ItemSort => 59,
       GameData.BelongTypeInfo => 11,
       GameData.ItemMoney => 540,
@@ -128,6 +129,28 @@ defmodule GameDataTest do
 
     for {schema, count} <- counts, do: assert(map_size(tables[schema].rows) == count)
     assert {:ok, %GameData.KQItem{pickup_limit: 1}} = GameData.fetch(GameData.KQItem, "KQ_Ice01")
+  end
+
+  test "the equipment slot table and the columns that name it" do
+    assert length(GameData.all(GameData.ItemServerEquipTypeInfo)) == 34
+    assert length(GameData.ItemServerEquipTypeInfo.slots()) == 25
+
+    assert {:ok, row} = GameData.fetch(GameData.ItemServerEquipTypeInfo, 22)
+    assert GameData.ItemServerEquipTypeInfo.mark(row, 12) == 1
+    assert GameData.ItemServerEquipTypeInfo.mark(row, 10) == 2
+
+    assert {:ok, ring} = GameData.fetch(GameData.ItemServerEquipTypeInfo, 18)
+    assert GameData.ItemServerEquipTypeInfo.mark(ring, 15) == 1
+    assert GameData.ItemServerEquipTypeInfo.mark(ring, 16) == 1
+
+    assert {:ok, none} = GameData.fetch(GameData.ItemServerEquipTypeInfo, 0)
+    assert Enum.all?(GameData.ItemServerEquipTypeInfo.slots(), &(GameData.ItemServerEquipTypeInfo.mark(none, &1) != 1))
+    assert GameData.ItemServerEquipTypeInfo.mark(row, 0) == 0
+    assert GameData.ItemServerEquipTypeInfo.mark(row, 30) == 0
+
+    assert {:ok, {%{weapon_type: 1}, %{iset_index: 21}}} = GameData.item(250)
+    assert {:ok, {%{two_hand: 1, weapon_type: 4}, %{iset_index: 22}}} = GameData.item(352)
+    assert {:ok, {_info, %{iset_index: 19}}} = GameData.item(200)
   end
 
   test "item use tables" do
@@ -167,6 +190,7 @@ defmodule GameDataTest do
              vanish: 0,
              looting: 0,
              kq_item: 0,
+             iset_index: 0,
              item_sort: "NO_SUCH_GROUP"
            }) == :error
   end

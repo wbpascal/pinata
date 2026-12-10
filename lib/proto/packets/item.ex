@@ -212,6 +212,53 @@ defmodule Proto.Packets.ItemSplitAck do
   field :error, :u16
 end
 
+defmodule Proto.Packets.ItemEquipReq do
+  @moduledoc """
+  0x300F NC_ITEM_EQUIP_REQ, client to server: wear the item of inventory cell `slot` (box 9); the server chooses the
+  equipment slot (`Zone.Equip`).
+  """
+  use Proto.Packet, opcode: 0x300F
+  field :slot, :u8
+end
+
+defmodule Proto.Packets.ItemRingequipReq do
+  @moduledoc """
+  0x3010 NC_ITEM_RINGEQUIP_REQ, client to server: wear the ring of inventory cell `slot` (box 9) on the finger slot
+  `equip` (15 or 16, the client's choice; `Zone.Equip`).
+  """
+  use Proto.Packet, opcode: 0x3010
+  field :slot, :u8
+  field :equip, :u8
+end
+
+defmodule Proto.Packets.ItemEquipAck do
+  @moduledoc """
+  0x3011 NC_ITEM_EQUIP_ACK, server to client: the answer to `0x300F` and `0x3010`, and the success answer of
+  `0x3012` too (Z05-B2 kept); `0x281` is success.
+  """
+  use Proto.Packet, opcode: 0x3011
+  field :error, :u16
+end
+
+defmodule Proto.Packets.ItemUnequipReq do
+  @moduledoc """
+  0x3012 NC_ITEM_UNEQUIP_REQ, client to server: take off the item of equipment slot `equip` (`slotequip` of the
+  original) into the empty inventory cell `slot` (`slotinven`; `Zone.Equip`).
+  """
+  use Proto.Packet, opcode: 0x3012
+  field :equip, :u8
+  field :slot, :u8
+end
+
+defmodule Proto.Packets.ItemUnequipAck do
+  @moduledoc """
+  0x3013 NC_ITEM_UNEQUIP_ACK, server to client: the refusal of `0x3012`. The success code of the original (`0x2c1`)
+  is never sent: a success answers `0x3011 {0x281}`.
+  """
+  use Proto.Packet, opcode: 0x3013
+  field :error, :u16
+end
+
 defmodule Proto.Packets.ItemAutoArrangeInvenReq do
   @moduledoc "0x304A NC_ITEM_AUTO_ARRANGE_INVEN_REQ, empty, client to server: sort the inventory (`Zone.Arrange`)."
   use Proto.Packet, opcode: 0x304A

@@ -809,6 +809,14 @@ defmodule Persistence.GameLogTest do
       assert rows() == []
     end
 
+    test "change_equipment/3 succeeds and writes no row", %{id: id} do
+      log_off()
+      {c, owner, %{0 => a}} = stacks(id, @stacks)
+      assert :ok = Persistence.change_equipment(owner, [%{held: a, item_id: 3500, to: {8, 12}}], :none)
+      assert Factory.item_instances({:character, c.id}) == [{8, 12, 3500, 10}, {9, 1, 3500, 6}, {9, 2, 3500, 4}]
+      assert rows() == []
+    end
+
     test "arrange_items/3 succeeds and writes no row", %{id: id} do
       log_off()
       {c, owner, %{0 => a, 1 => b, 2 => d}} = stacks(id, @stacks)
@@ -1051,6 +1059,20 @@ defmodule Persistence.GameLogTest do
       assert_failed(log, "split_item")
       assert Factory.item_instances({:character, c.id}) == @stored
       assert count(ItemInstance) == 3
+    end
+
+    test "change_equipment/3", %{id: id} do
+      {c, owner, %{0 => a}} = stacks(id, @stacks)
+      table_off()
+
+      log =
+        TestLog.capture(fn ->
+          assert {:error, :database} =
+                   Persistence.change_equipment(owner, [%{held: a, item_id: 3500, to: {8, 12}}], :none)
+        end)
+
+      assert_failed(log, "change_equipment")
+      assert Factory.item_instances({:character, c.id}) == @stored
     end
 
     test "arrange_items/3", %{id: id} do

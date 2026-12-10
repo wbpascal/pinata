@@ -27,7 +27,8 @@ defmodule Zone.Drop do
 
   The map check comes first, so `packet/2` computes the verdict of checks 2 to 5 from the item state and `perform/1`
   runs the map check before it. A droppable worn item (box 8) is refused with `0x302` and a `debug` line: the unequip
-  that the original runs with the drop needs the equipment seam (issue 190). The request's `x` / `y` are never
+  that the original runs with the drop is not built (the equipment flow `Zone.Equip` exists, but a drop of a worn item
+  stays refused). The request's `x` / `y` are never
   read: the map instance picks the spot. Z04-B3 fixed: every refusal of this flow is a `0x3008`.
 
   The menus (titles of the original's `ScrString`): drop "Do you want to discard the item?"; destroy, first "If you

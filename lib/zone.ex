@@ -32,6 +32,7 @@ defmodule Zone do
       GameData.ClassParam,
       GameData.ItemInfo,
       GameData.ItemInfoServer,
+      GameData.ItemServerEquipTypeInfo,
       GameData.ItemSort,
       GameData.BelongTypeInfo,
       GameData.ItemMoney,
