@@ -8,7 +8,9 @@ defmodule GameData.ItemInfo do
   number of an `equip` value back. The prices are `buy_price` and `sell_price` in cen, and `buy_fame`,
   `buy_g_token`, `buy_gb_coin` for goods priced in something else. `item_use_skill` is the `InxName` of the
   `GameData.ActiveSkill` row whose delay is the cooldown of using the item (`Zone.ItemUse`); it is not a reference,
-  because `-` and names without a skill row occur.
+  because `-` and names without a skill row occur. `grade_type` is the number of the original's `GradeType` (0 normal,
+  1 named, 2 rare, 3 unique, 4 charge, 5 set, 6 legendary, 7 mythic), kept as a number so that a value outside the
+  set cannot stop the start; the auto-arrange ranks it (`Zone.Arrange`).
 
   An item whose `ItemInfoServer` row is missing is unknown to every handler: read an item with `GameData.item/1`.
   A dangling `bt_inx` or `use_class` (possible only with `data.strict_references = false`) makes `GameData.follow/2`
@@ -115,6 +117,7 @@ defmodule GameData.ItemInfo do
     :max_lot,
     :equip,
     :two_hand,
+    :grade_type,
     :demand_lv,
     :use_class,
     :buy_price,
@@ -143,6 +146,7 @@ defmodule GameData.ItemInfo do
           max_lot: integer(),
           equip: equip(),
           two_hand: integer(),
+          grade_type: integer(),
           demand_lv: integer(),
           use_class: integer(),
           buy_price: integer(),
@@ -171,6 +175,7 @@ defmodule GameData.ItemInfo do
         max_lot: {"MaxLot", :integer},
         equip: {"Equip", {:enum, @equips}},
         two_hand: {"TwoHand", :integer},
+        grade_type: {"ItemGradeType", :integer},
         demand_lv: {"DemandLv", :integer},
         use_class: {"UseClass", :integer},
         buy_price: {"BuyPrice", :integer},

@@ -245,6 +245,9 @@ defmodule Persistence do
   @type held_item :: %{key: pos_integer(), box: 8 | 9, slot: integer(), lot: pos_integer()}
   @type item_cell :: {box :: 8 | 9, slot :: non_neg_integer()}
 
+  # the box where `arrange_items/3` parks the rows that change their slot (a box that holds no item)
+  @parking_box 63
+
   @doc """
   Moves a held item instance of the character to an empty cell (`Persistence.ItemOperation`, one `:change`), in one
   transaction. A move inside one box writes no game log row. `{:error, :mismatch}` when the stored instance is not
@@ -388,6 +391,65 @@ defmodule Persistence do
     run_items("move_item_lot", statements, log)
   end
 
+  @typedoc """
+  A held item instance that an auto-arrange changed, with its final state: deleted (merged into another), or its
+  final slot and lot in the same box.
+  """
+  @type arranged_item :: %{
+          key: pos_integer(),
+          box: 8 | 9,
+          slot: integer(),
+          lot: pos_integer(),
+          to: :deleted | {slot :: non_neg_integer(), lot :: pos_integer()}
+        }
+  @typedoc """
+  A game log row of one step of an auto-arrange: a merge (`count` the source's lot) or a split-and-merge (`count` the
+  moved lot).
+  """
+  @type arrange_log :: %{
+          type: :item_merged | :item_lot_moved,
+          key: pos_integer(),
+          item_id: non_neg_integer(),
+          count: pos_integer(),
+          into_key: pos_integer()
+        }
+
+  @doc """
+  Writes the final state of an auto-arrange (`Zone.Arrange`) in one transaction: every changed held item instance is
+  deleted, gets its final lot, or gets its final slot (and lot). Rows that change their slot are parked first in the
+  box 63 under their own slot (unique per row; the check of `slot` allows only -1 below zero), so that the unique
+  index of the cell holds on PostgreSQL and SQLite at every statement; then each parked row moves to its final cell.
+  The game log rows of the steps (`item_merged`, `item_lot_moved`, in the given order) are written in the same transaction; the arrange itself has no row.
+  `{:error, :mismatch}` when a stored row differs from the held one; nothing is written then.
+  """
+  @spec arrange_items(item_owner(), [arranged_item(), ...], [arrange_log()]) :: :ok | {:error, :mismatch | :database}
+  def arrange_items(owner, items, logs) do
+    items = Enum.sort_by(items, & &1.key)
+
+    phase1 =
+      for item <- items do
+        case item.to do
+          :deleted -> {:delete, expected(owner, item)}
+          {slot, lot} when slot == item.slot -> {:change, expected(owner, item), %{lot: lot}}
+          {_slot, _lot} -> {:change, expected(owner, item), %{box: @parking_box}}
+        end
+      end
+
+    phase2 =
+      for %{to: {slot, lot}} = item <- items, slot != item.slot do
+        changes = if lot == item.lot, do: %{box: item.box, slot: slot}, else: %{box: item.box, slot: slot, lot: lot}
+        {:change, expected(owner, %{item | box: @parking_box}), changes}
+      end
+
+    log = fn _keys ->
+      for l <- logs do
+        {l.type, item_log(owner, l.key, l.item_id, l.count, %{"into_key" => l.into_key})}
+      end
+    end
+
+    run_items("arrange_items", phase1 ++ phase2, log)
+  end
+
   @doc """
   Splits `lot` off the held source stack into a new instance in an empty cell, in one transaction; `lot` is below the
   source's lot. The new instance has upgrade 0, no end time and no stored attributes. Writes the game log row
@@ -476,6 +538,37 @@ defmodule Persistence do
 
     log = fn _keys -> [ground_item_log(:item_drop_returned, owner, instance, map)] end
     run_items("return_dropped_item", [{:create, new}], log)
+  end
+
+  @typedoc "Where a picked-up item goes: its own row in the cell of the instance, or onto a held stack."
+  @type pick_target :: :cell | {:stack, held_item()}
+
+  @doc """
+  Stores a picked-up ground item in one transaction, with one `item_picked_up` game log row. `:cell` creates the row
+  under the instance's own key in its box and slot; `{:stack, held}` adds the instance's lot to the held stack and
+  creates no row (the instance's key ends; the log row names both keys). `{:error, :mismatch}` when, for `:cell`, the
+  cell or the key is taken, and for a stack, when the stored stack is not the held one; nothing is written then.
+  """
+  @spec pick_up_item(item_owner(), item_instance(), pick_target(), String.t()) ::
+          :ok | {:error, :mismatch | :database}
+  def pick_up_item(owner, instance, :cell, map) do
+    new =
+      Map.merge(
+        owner,
+        Map.take(instance, [:key, :box, :slot, :item_id, :lot, :upgrade, :expires_at, :attributes])
+      )
+
+    log = fn _keys -> [ground_item_log(:item_picked_up, owner, instance, map)] end
+    run_items("pick_up_item", [{:create, new}], log)
+  end
+
+  def pick_up_item(owner, instance, {:stack, held}, map) do
+    after_lot = held.lot + instance.lot
+    {type, row} = ground_item_log(:item_picked_up, owner, instance, map)
+
+    details = %{"into_key" => held.key, "box" => held.box, "slot" => held.slot, "lot_after" => after_lot}
+    log = fn _keys -> [{type, %{row | details: details}}] end
+    run_items("pick_up_item", [{:change, expected(owner, held), %{lot: after_lot}}], log)
   end
 
   defp delete_item(operation, type, owner, instance, map) do

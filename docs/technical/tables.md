@@ -55,7 +55,9 @@ Schema of `ItemInfo.shn` (client data table): one row per item (Z27 §6.1). Targ
 number of an `equip` value back. The prices are `buy_price` and `sell_price` in cen, and `buy_fame`,
 `buy_g_token`, `buy_gb_coin` for goods priced in something else. `item_use_skill` is the `InxName` of the
 `GameData.ActiveSkill` row whose delay is the cooldown of using the item (`Zone.ItemUse`); it is not a reference,
-because `-` and names without a skill row occur.
+because `-` and names without a skill row occur. `grade_type` is the number of the original's `GradeType` (0 normal,
+1 named, 2 rare, 3 unique, 4 charge, 5 set, 6 legendary, 7 mythic), kept as a number so that a value outside the
+set cannot stop the start; the auto-arrange ranks it (`Zone.Arrange`).
 
 An item whose `ItemInfoServer` row is missing is unknown to every handler: read an item with `GameData.item/1`.
 A dangling `bt_inx` or `use_class` (possible only with `data.strict_references = false`) makes `GameData.follow/2`
@@ -75,6 +77,7 @@ Source: `shn/ItemInfo.shn` (SHN file). Module: `GameData.ItemInfo`. Key: `id`. I
 | `max_lot` | `MaxLot` | integer |  |
 | `equip` | `Equip` | enum: 0 `none`, 1 `hat`, 2 `nouse03`, 3 `nouse01`, 4 `nouse02`, 5 `facetattoo`, 6 `necklace`, 7 `body`, 8 `bodyacc`, 9 `back`, 10 `lefthand`, 11 `lefthandacc`, 12 `righthand`, 13 `righthandacc`, 14 `bracelet`, 15 `leftring`, 16 `rightring`, 17 `coseff`, 18 `tail`, 19 `leg`, 20 `legacc`, 21 `shoes`, 22 `shoesacc`, 23 `earring`, 24 `mouth`, 25 `minimon`, 26 `eye`, 27 `hatacc`, 28 `minimon_r`, 29 `shieldacc` |  |
 | `two_hand` | `TwoHand` | integer |  |
+| `grade_type` | `ItemGradeType` | integer |  |
 | `demand_lv` | `DemandLv` | integer |  |
 | `use_class` | `UseClass` | integer | `UseClassTypeInfo` (key) |
 | `buy_price` | `BuyPrice` | integer |  |
@@ -93,7 +96,9 @@ Source: `shn/ItemInfo.shn` (SHN file). Module: `GameData.ItemInfo`. Key: `id`. I
 Schema of `ItemInfoServer.shn` (server data table): the server half of an item row (Z27 §6.2). `GameData.ItemInfo`
 refers to it by `id`; an item without a row here is unknown to every handler (`GameData.item/1`). `vanish` and
 `looting` are times in milliseconds, `kq_item` marks an item of an instance (KQ). `iset_index` names the row of
-`GameData.ItemServerEquipTypeInfo` (the equipment slot of the item); it is not a reference.
+`GameData.ItemServerEquipTypeInfo` (the equipment slot of the item); it is not a reference. `item_sort` is the name
+of its `GameData.ItemSort` row (`ItemSort_Index`; the auto-arrange group, `GameData.item_sort_order/1`); a dangling
+name stops the start under `data.strict_references`, as the original's "Invalid ItemSort Index".
 
 Source: `shn/ItemInfoServer.shn` (SHN file). Module: `GameData.ItemInfoServer`. Key: `id`. Indexes: none.
 
@@ -104,6 +109,7 @@ Source: `shn/ItemInfoServer.shn` (SHN file). Module: `GameData.ItemInfoServer`. 
 | `looting` | `looting` | integer |  |
 | `kq_item` | `KQItem` | integer |  |
 | `iset_index` | `ISET_Index` | integer |  |
+| `item_sort` | `ItemSort_Index` | string | `ItemSort.index` (by name, the later row wins) |
 
 ## ItemServerEquipTypeInfo
 
@@ -150,6 +156,19 @@ Source: `shn/ItemServerEquipTypeInfo.shn` (SHN file). Module: `GameData.ItemServ
 | `acc_shield` | `Equ_AccShield` | integer |  |
 | `bracelet` | `Equ_Bracelet` | integer |  |
 
+## ItemSort
+
+Schema of `ItemSort.shn` (server data table, 59 rows): the item groups in the order the auto-arrange sorts them
+(`Zone.Arrange`, issue 189). The 0-based row position is the original's `ItemSortOrder` (Z27 §3.4, §6.5); read it
+through `GameData.item_sort_order/1`. `ItemInfoServer.ItemSort_Index` refers to a row by name. Z27-B2 (the original
+cuts the row count to 8 bits) is not copied: 59 rows, no effect.
+
+Source: `shn/ItemSort.shn` (SHN file). Module: `GameData.ItemSort`. Key: the row number. Indexes: `index`.
+
+| Field | Column | Type | Reference |
+|---|---|---|---|
+| `index` | `ItemSort_Index` | string |  |
+
 ## BelongTypeInfo
 
 Schema of `BelongTypeInfo.shn` (server data table): what may be done with an item, by its `ItemInfo.bt_inx`
@@ -180,6 +199,21 @@ Source: `shn/ItemMoney.shn` (SHN file). Module: `GameData.ItemMoney`. Key: `item
 | Field | Column | Type | Reference |
 |---|---|---|---|
 | `item` | `IM_ItemIDX` | string |  |
+
+## KQItem
+
+Schema of `KQItem.shn` (server data table): one row per kingdom quest item with a pick-up limit. `pickup_limit` is
+the largest lot of the item that a character may hold in its inventory after a pick-up, 0 means no limit
+(`KQItemDataBox::kqidb_CanPickUp`, Z16 §2.6; `Zone.PickUp`, refusal `0x34A`). `item` names the `ItemInfo` row by
+`InxName`; the original exits on a row without an item. The columns `MoveSpdRate` and `AbsoluteAttack` are not read.
+The 2016 data has two rows (`KQ_InvincibleHammer`, `KQ_Ice01`, limit 1 each).
+
+Source: `shn/KQItem.shn` (SHN file). Module: `GameData.KQItem`. Key: `item`. Indexes: none.
+
+| Field | Column | Type | Reference |
+|---|---|---|---|
+| `item` | `ItemIndex` | string | `ItemInfo.inx_name` (by name, the later row wins) |
+| `pickup_limit` | `PickupLimit` | integer |  |
 
 ## UseClassTypeInfo
 

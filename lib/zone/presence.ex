@@ -35,14 +35,14 @@ defmodule Zone.Presence do
   `Zone.MapInstance.discard/3`, which is behind the enter in the target's mailbox and takes the late player out again.
 
   Delivery: `Zone.MapInstance` names the mode of each operation in its spec. In reply mode
-  (`t:Zone.MapInstance.in_reply/0`: `login_complete/1`, `inform/2`, `chat/3`, `drop/3`, `heal/3`) the packets for the
-  caller come in the reply. In mailbox mode (`t:Zone.MapInstance.in_mailbox/0`: `move/4`, `stop/2`, `action/2`) the
-  map instance sent
-  them to the connection before it replied; the one drain of this module takes them from the mailbox right after the
-  call, so they are sent before the connection reads its next frame. Both return `{:ok, packets}`.
+  (`t:Zone.MapInstance.in_reply/0`: `login_complete/1`, `inform/2`, `chat/3`, `drop/3`, `pick_up/3`, `heal/3`) the
+  packets for the caller come in the reply. In mailbox mode (`t:Zone.MapInstance.in_mailbox/0`: `move/4`, `stop/2`,
+  `action/2`) the map instance sent them to the connection before it replied; the one drain of this module takes them
+  from the mailbox right after the call, so they are sent before the connection reads its next frame. Both return `{:ok,
+  packets}`.
 
   Every function runs in the connection process (`Zone.Handler.perform/1`, which also runs `perform/1` of the flow
-  modules `Zone.Link`, `Zone.GmCommand`, `Zone.NpcMenu`, `Zone.Drop`, `Zone.SoulStone`, `Zone.ShopTrade`,
+  modules `Zone.Link`, `Zone.GmCommand`, `Zone.NpcMenu`, `Zone.Drop`, `Zone.PickUp`, `Zone.SoulStone`, `Zone.ShopTrade`,
   `Zone.RenameItem`, `Zone.ItemUse`, `Zone.ItemMove` and `Zone.Equip`, and `Zone.Handler.terminate/1`).
   """
 
@@ -192,6 +192,33 @@ defmodule Zone.Presence do
       {:error, reason} = unanswered when reason in [:map_lost, :map_timeout] -> unanswered
     end
   end
+
+  @type pick_refusal :: :not_on_map | :unknown | :not_pickable | :too_far | :no_right
+
+  @doc "The ground item the player may pick up, with the stepped player (`Zone.MapInstance.ground_item/3`)."
+  @spec ground_item(t(), non_neg_integer()) ::
+          {:ok, {Zone.GroundItem.t(), Zone.Player.t()}} | {:error, pick_refusal() | unanswered()}
+  def ground_item(%__MODULE__{} = p, item_handle) do
+    case guarded(fn -> Zone.MapInstance.ground_item(p.map, p.handle, item_handle) end) do
+      {:ok, {:ok, item, player}} -> {:ok, {item, player}}
+      {:ok, {:error, reason}} -> {:error, pick_refusal(reason)}
+      {:error, reason} = unanswered when reason in [:map_lost, :map_timeout] -> unanswered
+    end
+  end
+
+  @doc "Takes the ground item of the handle with the instance key out of the map instance; reply mode."
+  @spec pick_up(t(), non_neg_integer(), pos_integer()) ::
+          {:ok, [struct()]} | {:error, pick_refusal() | unanswered()}
+  def pick_up(%__MODULE__{} = p, item_handle, key) do
+    case guarded(fn -> Zone.MapInstance.pick_up(p.map, p.handle, item_handle, key) end) do
+      {:ok, {:ok, packets}} -> {:ok, packets}
+      {:ok, {:error, reason}} -> {:error, pick_refusal(reason)}
+      {:error, reason} = unanswered when reason in [:map_lost, :map_timeout] -> unanswered
+    end
+  end
+
+  defp pick_refusal(:not_entered), do: :not_on_map
+  defp pick_refusal(reason) when reason in [:unknown, :not_pickable, :too_far, :no_right], do: reason
 
   @doc "A walk or run request; mailbox mode."
   @spec move(t(), :walk | :run, Zone.Grid.point(), Zone.Grid.point()) :: {:ok, [struct()]} | {:error, unanswered()}

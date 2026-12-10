@@ -1,9 +1,10 @@
-# Flow: drop, destroy and ground items
+# Flow: drop, destroy, pick-up and ground items
 
 How a player drops an item of the inventory onto the map, how the map instance keeps it as a ground item until it
-vanishes, and how an item that may not be dropped is destroyed (`Zone.Handler`, `Zone.Flow`, `Zone.Drop`,
-`Zone.Items`, `Zone.Presence`, `Zone.MapInstance`, `Zone.GroundItem`, `Zone.Sight`, `Zone.Placement`, `Persistence`).
-Z04 §3.1, Z05 §3, Z09 §5.7 and §11; `capture-validation.md` §19, §30.4, §31.3 to §31.5.
+vanishes, how another player (or the dropper) picks it up, and how an item that may not be dropped is destroyed
+(`Zone.Handler`, `Zone.Flow`, `Zone.Drop`, `Zone.PickUp`, `Zone.Items`, `Zone.Presence`, `Zone.MapInstance`,
+`Zone.GroundItem`, `Zone.Sight`, `Zone.Placement`, `Persistence`).
+Z04 §3.1 and §3.3, Z05 §3, Z09 §5.7 and §11; `capture-validation.md` §19, §30.4, §31.3 to §31.5.
 
 `Zone.Drop` is the flow module ([`../flow-modules.md`](../flow-modules.md), tag `:drop`), the first item flow:
 `Zone.Drop.packet/2` checks `0x3007` against the item state of the connection and the answer `0x3C02` to an item
@@ -11,7 +12,9 @@ menu, `Zone.Drop.perform/1` runs the map check, the `Persistence` call and the c
 `Zone.Drop.result/2` sends the answers and changes the item state. The connection holds one server menu in its state
 field `menu` (shared with the gate menu of `Zone.Link`); an item menu is `{:item, kind, instance, opened_at}`. The
 map instance holds the ground items (`Zone.MapInstance`, "Ground items"; the sight rules: [`../sight.md`](../sight.md),
-"Ground items").
+"Ground items"). `Zone.PickUp` is the second flow module of this page (tag `:pick_up`): `packet/2` takes `0x3009`,
+`perform/1` asks the map instance twice and calls `Persistence` once, `result/2` sends the answers and puts the item
+into the item state.
 
 ```mermaid
 sequenceDiagram
@@ -68,6 +71,83 @@ sequenceDiagram
     M->>O: 0x1805 {handle}
 ```
 
+## Pick-up
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant Z as Zone connection
+    participant M as Map instance
+    participant D as Database
+    participant O as Other client in sight
+    C->>Z: 0x3009 {item handle}
+    Z->>M: ground_item(handle, item handle)
+    Note over M: not on the map, unknown, another dimension or not a ground item, farther than 125 units, no right
+    alt a refusal of the map instance
+        M-->>Z: the refusal
+        Z->>C: 0x300A {0xFFFF, 0, code, handle}
+    else the item may be picked up
+        M-->>Z: the ground item and the player
+        Note over Z: pick-up limit of the item, then room (a stack or an empty cell), on the item state
+        alt over the limit or no room
+            Z->>C: 0x300A {0xFFFF, 0, 0x34A / 0x346, 0xFFFF}
+        else
+            Z->>M: pick_up(handle, item handle, key)
+            Note over M: the same checks again, then the item is removed
+            alt the item is gone (lost race) or a check fails
+                M-->>Z: the refusal
+                Z->>C: 0x300A {0xFFFF, 0, 0x34B, item handle}
+            else taken
+                M->>O: 0x3014 {picker, item, lot}, 0x1805 {item handle}
+                M-->>Z: the picker's 0x1805
+                Z->>D: pick_up_item: the row under its key in the cell, or the lot added to the stack, game log item_picked_up
+                alt stored
+                    D-->>Z: :ok
+                    Z->>C: 0x3001 (the cell), 0x300A {item, lot, 0x341, 0xFFFF}, 0x1805 {item handle}
+                else the stored row differs or the database fails
+                    D-->>Z: {:error, reason}
+                    Note over Z: the connection closes with an error line; the item is not put back
+                end
+            end
+        end
+    end
+```
+
+## The checks of `0x3009`
+
+In the original's order (Z04 §3.3). A refusal is `0x300A {itemid 0xFFFF, lot 0, code, handle}` with one `debug` line;
+the item stays on the ground and the item state, the database and the game log are unchanged. Every code but `0x34B`
+carries the handle `0xFFFF`; `0x34B` echoes the requested handle, so that the client removes its stale drop.
+
+| # | Check | Read from | Code |
+|---|---|---|---|
+| 0 | the player is not on the map (the original's first `0x342` condition; open menu bits, inventory lock and dead mode are not built) | map instance, players | `0x342` |
+| 1 | no object with the handle, or the instance key of the take is not the one read | map instance, ground items | `0x34B` |
+| 2 | the handle of a player or an NPC, or the item is not shown to the player (`Zone.Sight.sees?/2`: another dimension) | map instance, players, NPCs | `0x343` |
+| 3 | farther than 125 units (dist² above 15 625; exactly 125 is allowed), the mover stepped to now | map instance, the player | `0x344` |
+| 4 | no pick-up right (`Zone.GroundItem.may_pick_up?/2`) | map instance, the item | `0x345` |
+| 5 | the item has a `KQItem` row with a `PickupLimit` above 0 and the inventory (box 9) holds more than the limit with the picked lot (X02-B8 kept: the client shows only "Failed to obtain the item.") | item state, `GameData.KQItem` | `0x34A` |
+| 6 | no stack that holds the lot and no empty cell | item state | `0x346` |
+
+Checks 0 to 4 run in the map instance's `ground_item/3`; `pick_up/4` runs them again at the take, so that of two
+players who click at once the loser gets `0x34B` from the take: the removal is the atomic step.
+
+**The target.** A stackable item goes onto the first instance of box 9 in slot order with the same item ID, itself a
+stack, whose lot plus the picked lot is at most `min(MaxLot, the wire limit of its class)`. Otherwise, and for every
+other item, the whole item goes into the first empty cell (slots 0 to 47). Never spread over stacks
+(`ShinePlayer_so_ply_PickupItem`). Into a cell the row is created again under its kept item key; onto a stack the lot
+is added and the picked key ends (`Persistence.pick_up_item/4`, game log `item_picked_up`).
+
+**Packets.** The picker gets `0x3001` (the cell: the new item, or the grown stack), `0x300A {item, lot, 0x341, 0xFFFF}`
+and `0x1805 {item handle}`, in this order. Every other viewer of the item (`Zone.Sight.viewers/2`) gets `0x3014
+{picker name, item, lot}` and `0x1805 {item handle}` in one delivery at the take, before the insert, as the original
+sends `0x3014` before its database answer.
+
+**A failed insert** (`:mismatch`, `:database`) closes the connection with one `error` line; the ground item stays
+removed and nothing is sent to the picker. A map instance that is dead or does not answer at either call is answered
+by the handler (`map instance lost`, `map instance did not answer`); a take that timed out may still run later and
+remove the item.
+
 ## The checks of `0x3007`
 
 In the original's order (Z04 §3.1). The map check runs in `perform/1` before the others take effect, so on a map
@@ -119,10 +199,12 @@ writes nothing.
 | `error` | `Zone: connection closed: item drop failed: character <id>, item key <key>: the stored item differs` | the stored row differs from the item state |
 | `error` | `Zone: connection closed: item drop failed: character <id>, item key <key>: database failure` | the database failed |
 | `error` | `Zone: connection closed: item drop failed: character <id>, item key <key>: not put back: <reason>` | the put-back failed: the item is lost, its `item_dropped` row names it |
+| `debug` | `Zone: item pick-up refused (0x<code>): character <id>: <reason>` | `0x3009` refused: `not on the map` (`0x342`), `no such ground item` (`0x34B`), `another dimension or not a ground item` (`0x343`), `farther than 125 units` (`0x344`), `no pick-up right` (`0x345`), `over the pick-up limit of the item` (`0x34A`), `inventory full` (`0x346`) |
+| `error` | `Zone: connection closed: item pick-up failed: character <id>, item key <key>: the stored item differs` / `… database failure` | the insert of a picked-up item failed; the item is lost, its `item_dropped` row names it |
 | `error` | `Zone: connection closed: item destroy failed: character <id>, item key <key>: <reason>` | the destroy found the row different or the database failed |
 
-A successful drop or destroy writes no server log line: the game log has the row. A map instance found dead after
-the delete closes the connection with `map instance lost`, one that does not answer with `map instance did not
+A successful drop, destroy or pick-up writes no server log line: the game log has the row. A map instance found dead
+after the delete closes the connection with `map instance lost`, one that does not answer with `map instance did not
 answer` (`Zone.Handler`); there is no put-back then: a dead instance lost the item with its `item_dropped` row, a
 slow one still creates the ground item.
 
@@ -135,8 +217,13 @@ slow one still creates the ground item.
 - **C01-B12 kept:** a Cancel answers `0x3025 {0x1829}`.
 - **No cell lock:** between the menu and the OK the cell is not locked; the OK runs only when the cell still holds
   exactly the instance of the menu.
-- **Not built:** pick-up `0x3009` (issue 192, which adds it to this file), dropping a worn item with its unequip
-  (the equipment flow, [`equipment.md`](equipment.md), exists; the drop of a worn item is not built), `ii_DropLot` (a part of a stack), cen on the ground, mob drops, the party, raid, dice and quest-only
-  pick-up rules, the second-bind-item refusal, the chest-content and minimon branches of destroy, `0x3C0F`, the
+- **X02-B8 kept:** the pick-up limit of a kingdom quest item counts the inventory only and is answered `0x34A`, which
+  the client shows as "Failed to obtain the item."
+- **`0x3014` goes to the viewers of the item**, not to the picker's party or everyone on the map.
+- **Not built:** dropping a worn item with its unequip (the equipment flow, [`equipment.md`](equipment.md), exists; the
+  drop of a worn item is not built), `ii_DropLot` (a part of a stack), cen on the
+  ground, mob drops, the party, raid, dice and quest-only pick-up rules, the second-bind-item refusal `0x20D`, `0x34C`,
+  the `MoveSpdRate` and `AbsoluteAttack` columns of `KQItem.shn`, the other `0x342` conditions of the pick-up (open
+  menu bits, inventory lock, dead mode), the chest-content and minimon branches of destroy, `0x3C0F`, the
   `0x1035` after a drop (milestone 4), the checks on state Pinata does not have (dead or riding mode, inventory lock,
   casting, KQ map).

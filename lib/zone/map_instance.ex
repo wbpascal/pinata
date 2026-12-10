@@ -33,10 +33,10 @@ defmodule Zone.MapInstance do
   good position (`0x2013` to the players in sight, `0x204A` to the player). Packets for the requesting player go to
   its connection like all others, so their order holds.
 
-  Delivery: each operation that answers its caller with packets names its mode in its spec. Reply mode
-  (`t:in_reply/0`: `login_complete/2`, `inform/3`, `chat/4`, `drop/4`, `heal/4`): the caller's packets come in the
-  reply, and the connection sends them when it handles the reply, ahead of packets pushed earlier that still wait in
-  its mailbox.
+  Delivery: each operation that answers its caller with packets names its mode in its spec. Reply mode (`t:in_reply/0`:
+  `login_complete/2`, `inform/3`, `chat/4`, `drop/4`, `pick_up/4`, `heal/4`): the caller's packets come in the reply,
+  and the connection sends them when it handles the reply, ahead of packets pushed earlier that still wait in its
+  mailbox.
   Mailbox mode (`t:in_mailbox/0`: `move/5`, `stop/3`, `action/3`): the caller's packets are pushed to its connection
   before the reply, behind every packet pushed earlier, so their order with the packets of ticks holds. Both modes
   stay: merging them would change which packets can overtake which. Every other operation sends its caller no answer
@@ -87,6 +87,10 @@ defmodule Zone.MapInstance do
   walks the ground items in ascending handle order: when the pick-up right ends (`right_until`) the right becomes
   `:all` and `0x1C0A` goes out again to every viewer; at `vanish_at` `0x1805` goes to every viewer and the item is
   removed. An overdue item is handled on the first tick after a player enters (the map ticks only with players).
+  `ground_item/3` reads the ground item that a player may pick up (the checks in order: no player in mode 1, no
+  such object, a player or NPC handle or another dimension, farther than 125 units, no pick-up right); `pick_up/4`
+  runs the same checks and removes the item when its instance key is the given one. The other viewers get `0x3014`
+  then `0x1805`; the picker's own `0x1805` comes in the reply.
   Ground items stay when their dropper leaves and die with the map instance; the dropped inventory item is
   game-logged, but the ground-item state itself is not persisted.
   Equipment (flow: `docs/technical/flows/equipment.md`): `equipment/4` sets the equipment look of a player after an
@@ -115,6 +119,7 @@ defmodule Zone.MapInstance do
   alias Proto.Packets.BatAbstateresetCmd
   alias Proto.Packets.BatHpchangeCmd
   alias Proto.Packets.BatSpchangeCmd
+  alias Proto.Packets.ItemSomeonepickCmd
   alias Proto.Packets.MapLogoutCmd
   alias Proto.Packets.MiscChatBlockSpamerBlocktimeCmd
   alias Proto.Packets.SoulstoneHpSomeoneuseCmd
@@ -133,6 +138,8 @@ defmodule Zone.MapInstance do
   # ground item handles, the original's pool of 3000 per zone (Z05 §3)
   @first_ground_handle 10_500
   @last_ground_handle 13_499
+  # a ground item is picked up within 125 units: dist² above 0x3D08 refuses (Z04 §3.3)
+  @pick_reach2 15_625
   # two ground items keep 25 units apart: so_collesioncheck refuses dist² < 25²
   @ground_spacing 25
   # a claimed position (from, loc) must lie within 200 units of the server position: dist² < 40 001 (Z02 §2)
@@ -340,6 +347,30 @@ defmodule Zone.MapInstance do
           {:ok, Zone.Player.t()} | {:error, :not_on_map | :no_free_cell}
   def relocate(pid, handle, {x, y} = point) when is_integer(x) and x >= 0 and is_integer(y) and y >= 0,
     do: call(pid, {:relocate, handle, point})
+
+  @typedoc "The refusals of `ground_item/3` and `pick_up/4`, in the order of the checks."
+  @type pick_refusal :: :not_entered | :unknown | :not_pickable | :too_far | :no_right
+
+  @doc """
+  Reads the ground item that the player of the handle (mode 1, mover stepped to now) may pick up and returns it with
+  the stepped player. The checks in order: no player in mode 1 `:not_entered`; no object with `item_handle`
+  `:unknown`; a player or NPC handle, or a ground item the player is not shown (`Zone.Sight.sees?/2`)
+  `:not_pickable`; farther than 125 units `:too_far`; no pick-up right `:no_right`. Nothing changes.
+  """
+  @spec ground_item(pid(), 8000..9499, non_neg_integer()) ::
+          {:ok, GroundItem.t(), Zone.Player.t()} | {:error, pick_refusal()}
+  def ground_item(pid, handle, item_handle) when is_integer(item_handle),
+    do: call(pid, {:ground_item, handle, item_handle})
+
+  @doc """
+  Takes the ground item of `item_handle` for the player of the handle: the checks of `ground_item/3`, then the item
+  is removed when its instance key is `key` (another key: `:unknown`). Every other viewer gets `0x3014` then
+  `0x1805`; the reply carries the picker's own `0x1805` (empty when the picker does not see the item). A refusal
+  changes nothing.
+  """
+  @spec pick_up(pid(), 8000..9499, non_neg_integer(), pos_integer()) :: {:ok, in_reply()} | {:error, pick_refusal()}
+  def pick_up(pid, handle, item_handle, key) when is_integer(item_handle) and is_integer(key),
+    do: call(pid, {:pick_up, handle, item_handle, key})
 
   @doc """
   Puts an item instance of the player of the handle (mode 1, mover stepped to now) on the ground as a ground item
@@ -556,6 +587,38 @@ defmodule Zone.MapInstance do
     end
   end
 
+  def handle_call({:ground_item, handle, item_handle}, _from, state) do
+    case pickable(state, handle, item_handle) do
+      {:ok, state, player, item} -> {:reply, {:ok, item, player}, state}
+      {:error, state, reason} -> {:reply, {:error, reason}, state}
+    end
+  end
+
+  def handle_call({:pick_up, handle, item_handle, key}, _from, state) do
+    case pickable(state, handle, item_handle) do
+      {:ok, state, player, %GroundItem{instance: %{key: ^key}} = item} ->
+        viewers = Zone.Sight.viewers(view(state), item)
+        state = remove_ground_item(state, item)
+        gone = %MapLogoutCmd{handle: item.handle}
+
+        picked = %ItemSomeonepickCmd{
+          picker: player.character.name,
+          item_id: item.instance.item_id,
+          lot: item.instance.lot
+        }
+
+        deliver(for v <- viewers, v.handle != handle, do: {v, [picked, gone]})
+        own = if Enum.any?(viewers, &(&1.handle == handle)), do: [gone], else: []
+        {:reply, {:ok, own}, state}
+
+      {:ok, state, _player, %GroundItem{}} ->
+        {:reply, {:error, :unknown}, state}
+
+      {:error, state, reason} ->
+        {:reply, {:error, reason}, state}
+    end
+  end
+
   def handle_call(:free_spot, _from, state), do: {:reply, free_spot(state.block_data, 100), state}
 
   def handle_call({:set_layer, handle, dimension, sub_layer}, _from, state) do
@@ -723,6 +786,41 @@ defmodule Zone.MapInstance do
 
       %{} ->
         :error
+    end
+  end
+
+  # the checks of a pick-up (ground_item/3); the state is the one stepped/2 returns, also on a refusal
+  defp pickable(state, handle, item_handle) do
+    case stepped(state, handle) do
+      {:ok, state, player} ->
+        case pick_check(state, player, item_handle) do
+          {:ok, item} -> {:ok, state, player, item}
+          {:error, reason} -> {:error, state, reason}
+        end
+
+      :error ->
+        {:error, state, :not_entered}
+    end
+  end
+
+  defp pick_check(state, player, item_handle) do
+    case state do
+      %{ground_items: %{^item_handle => %GroundItem{} = item}} ->
+        cond do
+          not Zone.Sight.sees?(player, item) -> {:error, :not_pickable}
+          dist2({player.x, player.y}, {item.x, item.y}) > @pick_reach2 -> {:error, :too_far}
+          not GroundItem.may_pick_up?(item, player) -> {:error, :no_right}
+          true -> {:ok, item}
+        end
+
+      %{players: %{^item_handle => _player}} ->
+        {:error, :not_pickable}
+
+      %{npc_index: %{^item_handle => _npc}} ->
+        {:error, :not_pickable}
+
+      %{} ->
+        {:error, :unknown}
     end
   end
 
@@ -1062,16 +1160,18 @@ defmodule Zone.MapInstance do
   defp vanish(state, %GroundItem{vanish_at: at} = item, now) when now >= at do
     gone = for v <- Zone.Sight.viewers(view(state), item), do: {v, [%MapLogoutCmd{handle: item.handle}]}
 
-    state = %{
+    {remove_ground_item(state, item), gone}
+  end
+
+  defp vanish(state, %GroundItem{}, _now), do: {state, []}
+
+  defp remove_ground_item(state, %GroundItem{} = item) do
+    %{
       state
       | ground_items: Map.delete(state.ground_items, item.handle),
         grid: Zone.Grid.delete(state.grid, item.handle, {item.x, item.y})
     }
-
-    {state, gone}
   end
-
-  defp vanish(state, %GroundItem{}, _now), do: {state, []}
 
   # shortcut: rejection sampling, not the quadtree of bd_FindEmptyCoord FUN_00438960 (Z09 §9.4); build the tree when
   # mob spawns need the same spots
