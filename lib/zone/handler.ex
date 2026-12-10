@@ -81,9 +81,10 @@ defmodule Zone.Handler do
   move and stop; `Zone.NpcMenu`, flow: `docs/technical/flows/npc-menu.md`), drop and destroy (`0x3007`, `0x3C02`;
   `Zone.Drop`, flow: `docs/technical/flows/ground-items.md`), pick-up (`0x3009`; `Zone.PickUp`, same flow page), soul
   stones (`0x5001` / `0x5002`, `0x5007` / `0x5009`; `Zone.SoulStone`, flow: `docs/technical/flows/soul-stones.md`), the
-  shop (`0x3003`, `0x3006`; `Zone.ShopTrade`, flow: `docs/technical/flows/shop.md`), the rename item (`0xB410`;
-  `Zone.RenameItem`, flow: `docs/technical/flows/character-rename.md`), item moves (`0x300B`, `0x300D`; `Zone.ItemMove`,
-  flow: `docs/technical/flows/item-move.md`), item use (`0x3015`, `0x3019`; `Zone.ItemUse`, flow:
+  shop (`0x3003`, `0x3006`; `Zone.ShopTrade`, flow: `docs/technical/flows/shop.md`), the buy-back (`0x3059`;
+  `Zone.BuyBack`, flow: `docs/technical/flows/buy-back.md`), the rename item (`0xB410`; `Zone.RenameItem`, flow:
+  `docs/technical/flows/character-rename.md`), item moves (`0x300B`, `0x300D`; `Zone.ItemMove`, flow:
+  `docs/technical/flows/item-move.md`), item use (`0x3015`, `0x3019`; `Zone.ItemUse`, flow:
   `docs/technical/flows/item-use.md`), the auto-arrange (`0x304A`; `Zone.Arrange`, flow:
   `docs/technical/flows/auto-arrange.md`) and equipment (`0x300F`, `0x3010`, `0x3012`; `Zone.Equip`, flow:
   `docs/technical/flows/equipment.md`) live in their flow modules. A purchase the database cannot write answers
@@ -121,6 +122,7 @@ defmodule Zone.Handler do
   alias Proto.Packets.ItemDropReq
   alias Proto.Packets.ItemEquipReq
   alias Proto.Packets.ItemPickReq
+  alias Proto.Packets.ItemRepurchaseReq
   alias Proto.Packets.ItemRingequipReq
   alias Proto.Packets.ItemUnequipReq
   alias Proto.Packets.ItemRewardinvenopenReq
@@ -159,6 +161,7 @@ defmodule Zone.Handler do
     :pick_up,
     :soul_stone,
     :shop,
+    :buy_back,
     :item_use,
     :arrange,
     :equip
@@ -175,6 +178,7 @@ defmodule Zone.Handler do
     items: :none,
     menu: :none,
     npc: :none,
+    buy_back: %{next: 0, entries: []},
     stone_timers: %{hp: :none, sp: :none},
     cooldowns: %{},
     arranged_at: :none,
@@ -191,6 +195,7 @@ defmodule Zone.Handler do
           items: :none | Zone.Items.t(),
           menu: :none | Zone.Link.menu() | Zone.Drop.menu(),
           npc: :none | Zone.NpcMenu.t(),
+          buy_back: Zone.BuyBack.t(),
           stone_timers: Zone.SoulStone.timers(),
           cooldowns: Zone.ItemUse.cooldowns(),
           arranged_at: :none | integer(),
@@ -373,6 +378,13 @@ defmodule Zone.Handler do
       ),
       do: Zone.ShopTrade.packet(state, packet)
 
+  # The buy-back flow (Zone.BuyBack): the buy-back request; the list changes with the sales of Zone.ShopTrade.
+  def handle_packet(
+        %__MODULE__{step: :in_world, presence: %Zone.Presence{}, items: %Zone.Items{}} = state,
+        %ItemRepurchaseReq{} = packet
+      ),
+      do: Zone.BuyBack.packet(state, packet)
+
   # The rename item flow (Zone.RenameItem); in the loading step it answers 0x20B1.
   def handle_packet(%__MODULE__{step: :loading} = state, %UserConnectionChangeCharIdItemUseReq{} = packet),
     do: Zone.RenameItem.packet(state, packet)
@@ -487,6 +499,7 @@ defmodule Zone.Handler do
   def handle_info(state, {:npc, result}), do: Zone.NpcMenu.result(state, result)
   def handle_info(state, {:soul_stone, result}), do: Zone.SoulStone.result(state, result)
   def handle_info(state, {:shop, result}), do: Zone.ShopTrade.result(state, result)
+  def handle_info(state, {:buy_back, result}), do: Zone.BuyBack.result(state, result)
   def handle_info(state, {:rename_item, result}), do: Zone.RenameItem.result(state, result)
   def handle_info(state, {:item_use, result}), do: Zone.ItemUse.result(state, result)
   def handle_info(state, {:item_move, result}), do: Zone.ItemMove.result(state, result)
@@ -609,6 +622,7 @@ defmodule Zone.Handler do
   def perform({:npc, request}), do: {:npc, Zone.NpcMenu.perform(request)}
   def perform({:soul_stone, request}), do: {:soul_stone, Zone.SoulStone.perform(request)}
   def perform({:shop, request}), do: {:shop, Zone.ShopTrade.perform(request)}
+  def perform({:buy_back, request}), do: {:buy_back, Zone.BuyBack.perform(request)}
   def perform({:rename_item, request}), do: {:rename_item, Zone.RenameItem.perform(request)}
   def perform({:item_use, request}), do: {:item_use, Zone.ItemUse.perform(request)}
   def perform({:item_move, request}), do: {:item_move, Zone.ItemMove.perform(request)}

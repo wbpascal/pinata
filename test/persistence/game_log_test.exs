@@ -153,6 +153,18 @@ defmodule Persistence.GameLogTest do
       instance: instance
     }
 
+  defp back(owner, {expected, new}, item_id, lot, sold_key, target),
+    do: %{
+      owner: owner,
+      cen: %{expected: expected, new: new},
+      map: "RouN",
+      merchant: "RouItemMctPey",
+      item_id: item_id,
+      lot: lot,
+      sold_key: sold_key,
+      target: target
+    }
+
   defp new_cell(slot), do: {:create, %{slot: slot, upgrade: 0, expires_at: nil, attributes: %{"option_flag" => 1}}}
 
   defp table_off do
@@ -507,6 +519,58 @@ defmodule Persistence.GameLogTest do
              ]
     end
 
+    test "buy_back_item/1 writes item_bought_back, into a cell and onto a stack; a mismatch writes none", %{id: id} do
+      c = Factory.character(id, %{money: 100})
+      cell = {:create, %{key: 777, slot: 3, upgrade: 0, expires_at: nil, attributes: %{"option_flag" => 1}}}
+
+      assert {:error, :mismatch} = Persistence.buy_back_item(back(owner(id, c), {99, 90}, 751, 1, 777, cell))
+      assert rows() == []
+
+      assert {:ok, 777} = Persistence.buy_back_item(back(owner(id, c), {100, 85}, 751, 1, 777, cell))
+      stack = seed(c, 5, 3500, 4)
+      target = {:stack, %{key: stack, slot: 5, lot: 4}}
+      assert {:ok, ^stack} = Persistence.buy_back_item(back(owner(id, c), {85, 79}, 3500, 6, 9000, target))
+
+      assert take(rows()) == [
+               row(%{
+                 type: "item_bought_back",
+                 account_id: id,
+                 character_id: c.id,
+                 map: "RouN",
+                 item_key: 777,
+                 item_id: 751,
+                 count: 1,
+                 cen_delta: -15,
+                 cen_after: 85,
+                 details: %{
+                   "box" => 9,
+                   "slot" => 3,
+                   "lot_after" => 1,
+                   "merchant" => "RouItemMctPey",
+                   "sold_key" => 777
+                 }
+               }),
+               row(%{
+                 type: "item_bought_back",
+                 account_id: id,
+                 character_id: c.id,
+                 map: "RouN",
+                 item_key: stack,
+                 item_id: 3500,
+                 count: 6,
+                 cen_delta: -6,
+                 cen_after: 79,
+                 details: %{
+                   "box" => 9,
+                   "slot" => 5,
+                   "lot_after" => 10,
+                   "merchant" => "RouItemMctPey",
+                   "sold_key" => 9000
+                 }
+               })
+             ]
+    end
+
     test "gm_create_item/2 writes gm_item_created with the GM's account as actor", %{id: id} do
       c = Factory.character(id)
       assert {:ok, made} = Persistence.gm_create_item(owner(id, c), potion(3))
@@ -775,6 +839,20 @@ defmodule Persistence.GameLogTest do
       assert :ok = Persistence.sell_item(sale(owner(id, c), {931, 946}, 751, 1, %{key: key, slot: 0, lot: 1}))
       assert Factory.cen(c.id) == 946
 
+      assert {:ok, _} =
+               Persistence.buy_back_item(
+                 back(
+                   owner(id, c),
+                   {946, 931},
+                   751,
+                   1,
+                   key,
+                   {:create, %{key: key, slot: 0, upgrade: 0, expires_at: nil, attributes: %{"option_flag" => 1}}}
+                 )
+               )
+
+      assert Factory.cen(c.id) == 931
+
       r = Factory.character(id, %{slot: 0, name: "Ren"})
       assert :ok = Persistence.grant_rename_right(owner(r), rename_item(r, 1), false)
       assert :ok = Persistence.rename_character_by_right(0, id, 0, "Renamed")
@@ -1015,6 +1093,26 @@ defmodule Persistence.GameLogTest do
         end)
 
       assert [_, _] = Regex.scan(~r/\[error\] Persistence: the database failed in buy_item:/, log)
+      refute repo().in_transaction?()
+      assert Factory.cen(c.id) == 1000
+      assert Factory.item_instances({:character, c.id}) == [{9, 5, 3500, 4}]
+    end
+
+    test "buy_back_item/1", %{id: id} do
+      c = Factory.character(id, %{money: 1000})
+      stack = seed(c, 5, 3500, 4)
+      table_off()
+
+      log =
+        TestLog.capture(fn ->
+          assert {:error, :database} =
+                   Persistence.buy_back_item(back(owner(id, c), {1000, 931}, 751, 1, 77, new_cell(0)))
+
+          target = {:stack, %{key: stack, slot: 5, lot: 4}}
+          assert {:error, :database} = Persistence.buy_back_item(back(owner(id, c), {1000, 994}, 3500, 6, 77, target))
+        end)
+
+      assert [_, _] = Regex.scan(~r/\[error\] Persistence: the database failed in buy_back_item:/, log)
       refute repo().in_transaction?()
       assert Factory.cen(c.id) == 1000
       assert Factory.item_instances({:character, c.id}) == [{9, 5, 3500, 4}]

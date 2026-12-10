@@ -56,6 +56,18 @@ defmodule Persistence.ShopTest do
       instance: instance
     }
 
+  defp back(owner, expected, new, item_id, lot, sold_key, target),
+    do: %{
+      owner: owner,
+      cen: %{expected: expected, new: new},
+      map: "RouN",
+      merchant: "RouItemMctPey",
+      item_id: item_id,
+      lot: lot,
+      sold_key: sold_key,
+      target: target
+    }
+
   defp create(slot), do: {:create, %{slot: slot, upgrade: 0, expires_at: nil, attributes: %{"option_flag" => 1}}}
 
   test "buy_item/1 into a new cell: cen, the row with its stored attribute", %{c: c, owner: owner} do
@@ -90,6 +102,63 @@ defmodule Persistence.ShopTest do
 
     assert_raise ArgumentError, fn ->
       Persistence.sell_item(sale(owner, 1000, 1018, 3500, 3, %{key: key, slot: 0, lot: 2}))
+    end
+  end
+
+  test "buy_back_item/1 creates the instance under its old key", %{c: c, owner: owner} do
+    target = {:create, %{key: 4242, slot: 0, upgrade: 0, expires_at: nil, attributes: %{}}}
+    assert {:ok, 4242} = Persistence.buy_back_item(back(owner, 1000, 994, 3500, 6, 4242, target))
+    assert Factory.cen(c.id) == 994
+    assert Factory.item_instances({:character, c.id}) == [{9, 0, 3500, 6}]
+    assert repo().get!(ItemInstance, 4242).character_id == c.id
+  end
+
+  test "buy_back_item/1 creates the instance under a new key", %{c: c, owner: owner} do
+    target = {:create, %{slot: 2, upgrade: 0, expires_at: nil, attributes: %{}}}
+    assert {:ok, key} = Persistence.buy_back_item(back(owner, 1000, 994, 3500, 6, 4242, target))
+    assert key != 4242
+    assert repo().get!(ItemInstance, key).slot == 2
+    assert Factory.item_instances({:character, c.id}) == [{9, 2, 3500, 6}]
+  end
+
+  test "buy_back_item/1 onto a stack: the lot grows", %{c: c, owner: owner} do
+    key = seed(c, 2, 3500, 4)
+    stack = {:stack, %{key: key, slot: 2, lot: 4}}
+    assert {:ok, ^key} = Persistence.buy_back_item(back(owner, 1000, 994, 3500, 6, 4242, stack))
+    assert Factory.cen(c.id) == 994
+    assert Factory.item_instances({:character, c.id}) == [{9, 2, 3500, 10}]
+  end
+
+  describe "a mismatch of buy_back_item/1 changes nothing" do
+    test "a wrong expected cen", %{owner: owner} do
+      before = snapshot()
+      target = {:create, %{slot: 0, upgrade: 0, expires_at: nil, attributes: %{}}}
+      assert {:error, :mismatch} = Persistence.buy_back_item(back(owner, 999, 993, 3500, 6, 1, target))
+      assert snapshot() == before
+    end
+
+    test "an occupied cell", %{c: c, owner: owner} do
+      _ = seed(c, 0, 3000, 1)
+      before = snapshot()
+      target = {:create, %{slot: 0, upgrade: 0, expires_at: nil, attributes: %{}}}
+      assert {:error, :mismatch} = Persistence.buy_back_item(back(owner, 1000, 994, 3500, 6, 1, target))
+      assert snapshot() == before
+    end
+
+    test "a taken key", %{c: c, owner: owner} do
+      key = seed(c, 1, 3000, 1)
+      before = snapshot()
+      target = {:create, %{key: key, slot: 0, upgrade: 0, expires_at: nil, attributes: %{}}}
+      assert {:error, :mismatch} = Persistence.buy_back_item(back(owner, 1000, 994, 3500, 6, key, target))
+      assert snapshot() == before
+    end
+
+    test "a stack whose stored lot differs", %{c: c, owner: owner} do
+      key = seed(c, 2, 3500, 5)
+      before = snapshot()
+      stack = {:stack, %{key: key, slot: 2, lot: 4}}
+      assert {:error, :mismatch} = Persistence.buy_back_item(back(owner, 1000, 994, 3500, 6, 1, stack))
+      assert snapshot() == before
     end
   end
 

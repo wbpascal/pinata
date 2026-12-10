@@ -273,3 +273,60 @@ defmodule Proto.Packets.ItemAutoArrangeInvenAck do
   use Proto.Packet, opcode: 0x304B
   field :error, :u16
 end
+
+defmodule Proto.Packets.ItemRepurchaseReq do
+  @moduledoc """
+  0x3059 NC_ITEM_REPURCHASE_REQ, client to server: buy back the entry of the buy-back list with the handle
+  (`Zone.BuyBack`).
+  """
+  use Proto.Packet, opcode: 0x3059
+  # official: nHaldle
+  field :handle, :u16
+end
+
+defmodule Proto.Packets.ItemRepurchaseAck do
+  @moduledoc """
+  0x305A NC_ITEM_REPURCHASE_ACK, server to client: the answer to `0x3059`. Codes: `0x3668` bought back; `0x3669`
+  wrong mode, no open NPC or open merchant out of range; `0x366A` no entry with the handle or its item is unknown;
+  `0x366B` level below `BuyDemandLv`; `0x366C` not enough cen; `0x366D` inventory full; `0x3671` the open NPC keeps
+  no buy-back list.
+  """
+  use Proto.Packet, opcode: 0x305A
+  # official: nError
+  field :error, :u16
+end
+
+defmodule Proto.Packets.ItemSellItemListCmd do
+  @moduledoc """
+  0x305B NC_ITEM_SELL_ITEM_LIST_CMD, server to client: the buy-back list when an `Item` or `Weapon` shop opens.
+  `count` (official `NumOfSellItem`) is the number of entries; `items` holds one element per entry:
+  `<<4 + byte_size(attr), handle::little-16, item_id::little-16, attr::binary>>` (`nDataSize` counts the handle and
+  the item ID too). The layout is read from the reconstruction (Z31 §4.2); no capture holds this packet.
+  """
+  use Proto.Packet, opcode: 0x305B
+  # official: NumOfSellItem
+  field :count, :u8
+  field :items, :rest
+end
+
+defmodule Proto.Packets.ItemSellItemInsertCmd do
+  @moduledoc """
+  0x305C NC_ITEM_SELL_ITEM_INSERT_CMD, server to client: a new buy-back entry after a sale. The payload is always 105
+  bytes: the handle, the item ID and the encoded attribute (`Proto.Packets.ItemAttr.encode/1`), then zeros up to 101
+  bytes. The original sends the bytes behind the attribute as they were left in its shared send buffer (P02-B16:
+  fixed, the rebuild sends zeros).
+  """
+  use Proto.Packet, opcode: 0x305C
+  field :handle, :u16
+  field :item_id, :u16
+  field :attr, {:bytes, 101}
+end
+
+defmodule Proto.Packets.ItemSellItemDeleteCmd do
+  @moduledoc """
+  0x305D NC_ITEM_SELL_ITEM_DELETE_CMD, server to client: the buy-back entry with the handle is gone (bought back or
+  pushed out of the list).
+  """
+  use Proto.Packet, opcode: 0x305D
+  field :handle, :u16
+end

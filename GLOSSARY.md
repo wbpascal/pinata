@@ -334,7 +334,7 @@ To take cen out of the account storage onto a character. An item is moved out of
 _Avoid_: take out, retrieve
 
 **Buy-back list**:
-The item instances a player has sold to merchants and may still buy back at the price they were sold for. The oldest entry leaves when the list is full.
+The item instances a player has sold to merchants and may still buy back at the price they were sold for. The list holds 42 entries and the oldest entry leaves when it is full; it ends at a map change, at the logout and with the connection.
 _Avoid_: repurchase list, sell list, sold items
 
 ### Delivery

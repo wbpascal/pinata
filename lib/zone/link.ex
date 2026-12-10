@@ -24,12 +24,12 @@ defmodule Zone.Link do
 
   `Zone.Link` is the map change flow module of the Zone connection (`Zone.Flow`, rule:
   `docs/technical/flow-modules.md`). `Zone.Handler` dispatches to it and holds nothing of the flow; the flow changes
-  the state fields `step`, `presence` and `menu`, and clears `npc` (the open NPC of `Zone.NpcMenu`) on every map
-  change. `packet/2` checks the packet in the step the handler let through,
-  `perform/1` runs the request in the connection process (`t:request/0`), `result/2` turns its `t:result/0` into the
-  answer packets and the log line; `{:error, :map_lost}` and `{:error, :map_timeout}` are answered by the handler
-  (`map instance lost`, `map instance did not answer`), and so is `{:error, {:removal_timeout, outcome}}` (the leave
-  line of the connection's own leave, then `map instance did not answer`).
+  the state fields `step`, `presence` and `menu`, and clears `npc` (the open NPC of `Zone.NpcMenu`) and `buy_back`
+  (the buy-back list of `Zone.BuyBack`) on every map change. `packet/2` checks the packet in the step the handler let
+  through, `perform/1` runs the request in the connection process (`t:request/0`), `result/2` turns its `t:result/0`
+  into the answer packets and the log line; `{:error, :map_lost}` and `{:error, :map_timeout}` are answered by the
+  handler (`map instance lost`, `map instance did not answer`), and so is `{:error, {:removal_timeout, outcome}}` (the
+  leave line of the connection's own leave, then `map instance did not answer`).
 
   In the world, `0x200A` on a Gate NPC within 1000 units (checked by `Zone.NpcMenu`, which hands the click over to
   `click/3`) opens the menu `0x3C01` with the `LinkTable` destination; the answer `0x3C02 {0}` within 1000 units of where the menu opened runs the change, any other answer closes the menu.
@@ -213,12 +213,13 @@ defmodule Zone.Link do
        [map_change_line(from, dest) | ack(origin)] ++ [{:send, cmd}]}
 
   def result(state, {:linked, origin, _from, _dest, {:same, cmd}}),
-    do: {%{state | step: :loading, menu: :none, npc: :none}, ack(origin) ++ [{:send, cmd}]}
+    do:
+      {%{state | step: :loading, menu: :none, npc: :none, buy_back: Zone.BuyBack.new()}, ack(origin) ++ [{:send, cmd}]}
 
   # One connection, one auto-save timer: the next 0x1803 arms it again.
   def result(state, {:linked, origin, from, dest, {:moved, presence, cmd}}),
     do:
-      {%{state | step: :loading, presence: presence, menu: :none, npc: :none},
+      {%{state | step: :loading, presence: presence, menu: :none, npc: :none, buy_back: Zone.BuyBack.new()},
        [map_change_line(from, dest) | ack(origin)] ++ [{:send, cmd}]}
 
   # The player is saved and removed already; nothing to answer.

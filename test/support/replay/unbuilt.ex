@@ -1,12 +1,3 @@
-defmodule Replay.Unbuilt.ItemSellItemInsertCmd do
-  @moduledoc "Stand-in for 0x305C NC_ITEM_SELL_ITEM_INSERT_CMD (issue 198): a buy-back entry, always 105 bytes."
-  use Proto.Packet, opcode: 0x305C
-
-  field :handle, :u16
-  field :item_id, :u16
-  field :attr, {:bytes, 101}
-end
-
 defmodule Replay.Unbuilt.MenuOpenstorageCmd do
   @moduledoc """
   Stand-in for 0x3C08 NC_MENU_OPENSTORAGE_CMD (issue 200): the head of a storage page; the items and the stray byte
@@ -28,10 +19,9 @@ defmodule Replay.Unbuilt do
   `test/replay/harness_test.exs` fails while a stand-in and a registered packet share an opcode.
   """
 
-  alias Replay.Unbuilt.ItemSellItemInsertCmd
   alias Replay.Unbuilt.MenuOpenstorageCmd
 
   @doc "All stand-in modules."
   @spec all() :: [module()]
-  def all, do: [ItemSellItemInsertCmd, MenuOpenstorageCmd]
+  def all, do: [MenuOpenstorageCmd]
 end

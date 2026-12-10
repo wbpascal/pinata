@@ -54,6 +54,9 @@ sequenceDiagram
             D-->>Z: ok
             Z->>C: 0x1033 {cen}
             Z->>C: 0x3001 {cell, item or empty}
+            opt Item or Weapon merchant
+                Z->>C: 0x305C {buy-back entry}
+            end
             Z->>C: 0x3005 {0x381}
         else the database failed or the stored state differs
             D-->>Z: database / mismatch
@@ -104,7 +107,9 @@ for every other refusal.
 
 The belong row is the row of the item's `BT_Inx`, or row 0 when that row binds on wearing (`PutOnBelonged` 1) and
 the instance is not bound (`Zone.Items.belong/2`, Z04 §1.3). A sale pays `SellPrice` × lot and sends `0x1033`,
-`0x3001` (the cell with the rest of the lot, or empty) and `0x3005 {0x381}`.
+`0x3001` (the cell with the rest of the lot, or empty), `0x305C` (the buy-back entry, only at an `Item` or `Weapon`
+merchant) and `0x3005 {0x381}`. The sold instance enters the buy-back list of the connection
+([`buy-back.md`](buy-back.md)) at every merchant.
 
 ## Lot and target cell
 
@@ -139,8 +144,7 @@ purchase whose stored cen or cell differs from the item state closes the connect
 - Z04-B1 fixed: a sale without an open merchant answers `0x3005 {0x382}`; the original answered `0x3004 {0x203}`,
   which the client ignores.
 - No reservation or lock of the merchant or the item: the connection is the only writer of its item state.
-- The fame `0x106F` and the gamble coins `0xBC04` after a purchase are not sent (Pinata has neither); the buy-back
-  list `0x305C` after a sale comes with issue 198.
+- The fame `0x106F` and the gamble coins `0xBC04` after a purchase are not sent (Pinata has neither).
 - The lot is capped at `MaxLot` before the price check (the original checks the uncapped lot).
 - A lot 0 of a stackable good and a sale with lot 0 are refused (`0x203`, `0x383`); the original wrote a purchase
   or sale of nothing (Z04 §2.1, §2.4). A lot 0 of a good that does not stack buys one.
