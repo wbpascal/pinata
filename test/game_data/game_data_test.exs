@@ -5,7 +5,7 @@ defmodule GameDataTest do
 
   test "the tables of the WorldManager part load without warnings" do
     assert {:ok, tables, []} = GameData.Loader.parse(@dir, WorldManager.game_data(), true)
-    assert map_size(tables) == 16
+    assert map_size(tables) == 17
   end
 
   test "bad names" do
@@ -100,7 +100,7 @@ defmodule GameDataTest do
 
   test "the tables of the Zone part load without warnings" do
     assert {:ok, tables, []} = GameData.Loader.parse(@dir, Zone.game_data(), true)
-    assert map_size(tables) == 19
+    assert map_size(tables) == 22
     assert {:ok, %{sight: 1600}} = GameData.fetch(GameData.MapInfo, "RouN")
 
     counts = %{
@@ -117,14 +117,40 @@ defmodule GameDataTest do
       GameData.ActionViewInfo => 105,
       GameData.ItemInfo => 14_989,
       GameData.ItemInfoServer => 14_989,
+      GameData.ItemServerEquipTypeInfo => 34,
+      GameData.ItemSort => 59,
       GameData.BelongTypeInfo => 11,
       GameData.ItemMoney => 540,
+      GameData.KQItem => 2,
       GameData.UseClassTypeInfo => 39,
       GameData.ItemUseEffect => 240,
       GameData.ActiveSkill => 2791
     }
 
     for {schema, count} <- counts, do: assert(map_size(tables[schema].rows) == count)
+    assert {:ok, %GameData.KQItem{pickup_limit: 1}} = GameData.fetch(GameData.KQItem, "KQ_Ice01")
+  end
+
+  test "the equipment slot table and the columns that name it" do
+    assert length(GameData.all(GameData.ItemServerEquipTypeInfo)) == 34
+    assert length(GameData.ItemServerEquipTypeInfo.slots()) == 25
+
+    assert {:ok, row} = GameData.fetch(GameData.ItemServerEquipTypeInfo, 22)
+    assert GameData.ItemServerEquipTypeInfo.mark(row, 12) == 1
+    assert GameData.ItemServerEquipTypeInfo.mark(row, 10) == 2
+
+    assert {:ok, ring} = GameData.fetch(GameData.ItemServerEquipTypeInfo, 18)
+    assert GameData.ItemServerEquipTypeInfo.mark(ring, 15) == 1
+    assert GameData.ItemServerEquipTypeInfo.mark(ring, 16) == 1
+
+    assert {:ok, none} = GameData.fetch(GameData.ItemServerEquipTypeInfo, 0)
+    assert Enum.all?(GameData.ItemServerEquipTypeInfo.slots(), &(GameData.ItemServerEquipTypeInfo.mark(none, &1) != 1))
+    assert GameData.ItemServerEquipTypeInfo.mark(row, 0) == 0
+    assert GameData.ItemServerEquipTypeInfo.mark(row, 30) == 0
+
+    assert {:ok, {%{weapon_type: 1}, %{iset_index: 21}}} = GameData.item(250)
+    assert {:ok, {%{two_hand: 1, weapon_type: 4}, %{iset_index: 22}}} = GameData.item(352)
+    assert {:ok, {_info, %{iset_index: 19}}} = GameData.item(200)
   end
 
   test "item use tables" do
@@ -150,6 +176,25 @@ defmodule GameDataTest do
     assert [%{can_item: 1} | _] = GameData.lookup(GameData.FieldList, :map_id_client, "RouN")
   end
 
+  test "the ItemSortOrder of an item is the row position of its ItemSort_Index" do
+    for {id, order} <- [{3500, 3}, {250, 28}, {352, 30}, {200, 40}, {0, 44}, {400, 28}, {401, 28}] do
+      assert {:ok, {_info, server}} = GameData.item(id)
+      assert GameData.item_sort_order(server) == {:ok, order}
+    end
+
+    assert {:ok, {%{grade_type: 1}, _server}} = GameData.item(401)
+    assert {:ok, {%{grade_type: 0}, _server}} = GameData.item(400)
+
+    assert GameData.item_sort_order(%GameData.ItemInfoServer{
+             id: 0,
+             vanish: 0,
+             looting: 0,
+             kq_item: 0,
+             iset_index: 0,
+             item_sort: "NO_SUCH_GROUP"
+           }) == :error
+  end
+
   test "item tables" do
     assert {:ok, {info, server}} = GameData.item(0)
 
@@ -160,6 +205,7 @@ defmodule GameDataTest do
              max_lot: 1,
              equip: :shoes,
              two_hand: 0,
+             grade_type: 0,
              demand_lv: 2,
              use_class: 2,
              buy_price: 13,
@@ -169,7 +215,7 @@ defmodule GameDataTest do
              item_func: :none
            } = info
 
-    assert %GameData.ItemInfoServer{id: 0, vanish: 60_000, looting: 20_000, kq_item: 0} = server
+    assert %GameData.ItemInfoServer{id: 0, vanish: 60_000, looting: 20_000, kq_item: 0, item_sort: "IS_SHOES"} = server
     assert GameData.item(65_535) == :error
     assert GameData.ItemInfo.equip_slot(:shoes) == 21
     assert GameData.ItemInfo.equip_slot(:righthand) == 12

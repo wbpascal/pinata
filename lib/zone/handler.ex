@@ -79,20 +79,22 @@ defmodule Zone.Handler do
   `&getmoney` and `&cleariv` are the first item flows and change `items`) and the NPC menu with the open NPC (the click
   `0x200A`, the answer `0x201D`, the end of trade `0x200B` in the world, and the range check of the open NPC on every
   move and stop; `Zone.NpcMenu`, flow: `docs/technical/flows/npc-menu.md`), drop and destroy (`0x3007`, `0x3C02`;
-  `Zone.Drop`, flow: `docs/technical/flows/ground-items.md`), soul stones (`0x5001` / `0x5002`, `0x5007` / `0x5009`;
-  `Zone.SoulStone`, flow: `docs/technical/flows/soul-stones.md`), the shop (`0x3003`, `0x3006`;
-  `Zone.ShopTrade`, flow: `docs/technical/flows/shop.md`), the buy-back (`0x3059`; `Zone.BuyBack`, flow:
-  `docs/technical/flows/buy-back.md`), the rename item (`0xB410`; `Zone.RenameItem`, flow:
+  `Zone.Drop`, flow: `docs/technical/flows/ground-items.md`), pick-up (`0x3009`; `Zone.PickUp`, same flow page), soul
+  stones (`0x5001` / `0x5002`, `0x5007` / `0x5009`; `Zone.SoulStone`, flow: `docs/technical/flows/soul-stones.md`), the
+  shop (`0x3003`, `0x3006`; `Zone.ShopTrade`, flow: `docs/technical/flows/shop.md`), the buy-back (`0x3059`;
+  `Zone.BuyBack`, flow: `docs/technical/flows/buy-back.md`), the rename item (`0xB410`; `Zone.RenameItem`, flow:
   `docs/technical/flows/character-rename.md`), item moves (`0x300B`, `0x300D`; `Zone.ItemMove`, flow:
-  `docs/technical/flows/item-move.md`) and item use (`0x3015`, `0x3019`; `Zone.ItemUse`, flow:
-  `docs/technical/flows/item-use.md`) live in their flow modules. A purchase the database cannot write answers
-  `0x3004 {0x206}` and the connection stays open. The handler dispatches
-  by step and packet type to `packet/2` of the flow, runs a `{:perform, {tag, request}}` through `perform/1` of the
-  flow and hands the tagged result to its `result/2`; it names no request and no result of a flow. A
-  `{:error, :map_lost}` of any flow closes the connection with `map instance lost`, a `{:error, :map_timeout}` with
-  `map instance did not answer` (then `terminate/1` leaves and saves). A `{:error, {:removal_timeout, outcome}}` of a
-  map change writes the line of the leave the connection saved itself, then closes with `map instance did not answer`;
-  `terminate/1` then has nothing to leave. A kick of this connection's
+  `docs/technical/flows/item-move.md`), item use (`0x3015`, `0x3019`; `Zone.ItemUse`, flow:
+  `docs/technical/flows/item-use.md`), the auto-arrange (`0x304A`; `Zone.Arrange`, flow:
+  `docs/technical/flows/auto-arrange.md`) and equipment (`0x300F`, `0x3010`, `0x3012`; `Zone.Equip`, flow:
+  `docs/technical/flows/equipment.md`) live in their flow modules. A purchase the database cannot write answers
+  `0x3004 {0x206}` and the connection stays open. The handler dispatches by step and packet type to `packet/2` of the
+  flow, runs a `{:perform, {tag, request}}` through `perform/1` of the flow and hands the tagged result to its
+  `result/2`; it names no request and no result of a flow. A `{:error, :map_lost}` of any flow closes the connection
+  with `map instance lost`, a `{:error, :map_timeout}` with `map instance did not answer` (then `terminate/1` leaves
+  and saves). A `{:error, {:removal_timeout, outcome}}` of a map change writes the line of the leave the connection
+  saved itself, then closes with `map instance did not answer`; `terminate/1` then has nothing to leave. A kick of this
+  connection's
   character (`{:cluster, :kicked}` from the session) closes the connection; `terminate/1` saves the player.
   """
 
@@ -113,11 +115,16 @@ defmodule Zone.Handler do
   alias Proto.Packets.BriefinfoInformCmd
   alias Proto.Packets.CharLogoutcancelCmd
   alias Proto.Packets.CharLogoutreadyCmd
+  alias Proto.Packets.ItemAutoArrangeInvenReq
   alias Proto.Packets.ItemBuyReq
   alias Proto.Packets.ItemChargedinvenopenReq
   alias Proto.Packets.ItemRelocReq
   alias Proto.Packets.ItemDropReq
+  alias Proto.Packets.ItemEquipReq
+  alias Proto.Packets.ItemPickReq
   alias Proto.Packets.ItemRepurchaseReq
+  alias Proto.Packets.ItemRingequipReq
+  alias Proto.Packets.ItemUnequipReq
   alias Proto.Packets.ItemRewardinvenopenReq
   alias Proto.Packets.ItemSellReq
   alias Proto.Packets.ItemSplitReq
@@ -151,10 +158,13 @@ defmodule Zone.Handler do
     :gm,
     :npc,
     :drop,
+    :pick_up,
     :soul_stone,
     :shop,
     :buy_back,
-    :item_use
+    :item_use,
+    :arrange,
+    :equip
   ]
 
   @enforce_keys [:checksums]
@@ -171,6 +181,7 @@ defmodule Zone.Handler do
     buy_back: %{next: 0, entries: []},
     stone_timers: %{hp: :none, sp: :none},
     cooldowns: %{},
+    arranged_at: :none,
     auto_save?: false
   ]
 
@@ -187,6 +198,7 @@ defmodule Zone.Handler do
           buy_back: Zone.BuyBack.t(),
           stone_timers: Zone.SoulStone.timers(),
           cooldowns: Zone.ItemUse.cooldowns(),
+          arranged_at: :none | integer(),
           auto_save?: boolean()
         }
 
@@ -282,6 +294,13 @@ defmodule Zone.Handler do
         %MenuServermenuAck{} = packet
       ),
       do: Zone.Drop.packet(state, packet)
+
+  # The pick-up flow (Zone.PickUp).
+  def handle_packet(
+        %__MODULE__{step: :in_world, presence: %Zone.Presence{}, items: %Zone.Items{}} = state,
+        %ItemPickReq{} = packet
+      ),
+      do: Zone.PickUp.packet(state, packet)
 
   # The map change flow (Zone.Link): server menu answer, town portal; the gate click comes through Zone.NpcMenu.
 
@@ -385,6 +404,28 @@ defmodule Zone.Handler do
       when step in [:loading, :in_world],
       do: Zone.ItemMove.packet(state, packet)
 
+  # The equipment flow (Zone.Equip): equip, ring equip and unequip; refused while loading.
+  def handle_packet(%__MODULE__{step: :loading, items: %Zone.Items{}} = state, %module{} = packet)
+      when module in [ItemEquipReq, ItemRingequipReq, ItemUnequipReq],
+      do: Zone.Equip.packet(state, packet)
+
+  def handle_packet(
+        %__MODULE__{step: :in_world, presence: %Zone.Presence{}, items: %Zone.Items{}} = state,
+        %module{} = packet
+      )
+      when module in [ItemEquipReq, ItemRingequipReq, ItemUnequipReq],
+      do: Zone.Equip.packet(state, packet)
+
+  # The auto-arrange (Zone.Arrange): refused while loading, checked against the live player in the world.
+  def handle_packet(%__MODULE__{step: :loading, items: %Zone.Items{}} = state, %ItemAutoArrangeInvenReq{} = packet),
+    do: Zone.Arrange.packet(state, packet)
+
+  def handle_packet(
+        %__MODULE__{step: :in_world, presence: %Zone.Presence{}, items: %Zone.Items{}} = state,
+        %ItemAutoArrangeInvenReq{} = packet
+      ),
+      do: Zone.Arrange.packet(state, packet)
+
   def handle_packet(state, _packet), do: {state, []}
 
   @impl Net.Handler
@@ -462,7 +503,10 @@ defmodule Zone.Handler do
   def handle_info(state, {:rename_item, result}), do: Zone.RenameItem.result(state, result)
   def handle_info(state, {:item_use, result}), do: Zone.ItemUse.result(state, result)
   def handle_info(state, {:item_move, result}), do: Zone.ItemMove.result(state, result)
+  def handle_info(state, {:arrange, result}), do: Zone.Arrange.result(state, result)
   def handle_info(state, {:drop, result}), do: Zone.Drop.result(state, result)
+  def handle_info(state, {:pick_up, result}), do: Zone.PickUp.result(state, result)
+  def handle_info(state, {:equip, result}), do: Zone.Equip.result(state, result)
 
   def handle_info(state, {:server_parameters, %{level: level, delay_s: delay}}),
     do: {state, [{:send, %MiscServerparameterAck{shout_level: level, shout_delay: delay}}]}
@@ -582,7 +626,10 @@ defmodule Zone.Handler do
   def perform({:rename_item, request}), do: {:rename_item, Zone.RenameItem.perform(request)}
   def perform({:item_use, request}), do: {:item_use, Zone.ItemUse.perform(request)}
   def perform({:item_move, request}), do: {:item_move, Zone.ItemMove.perform(request)}
+  def perform({:arrange, request}), do: {:arrange, Zone.Arrange.perform(request)}
   def perform({:drop, request}), do: {:drop, Zone.Drop.perform(request)}
+  def perform({:pick_up, request}), do: {:pick_up, Zone.PickUp.perform(request)}
+  def perform({:equip, request}), do: {:equip, Zone.Equip.perform(request)}
 
   def perform({:inform, p, handle}), do: {:informed, Zone.Presence.inform(p, handle)}
   def perform({:move, p, kind, from, to}), do: {:moved, Zone.Presence.move(p, kind, from, to)}

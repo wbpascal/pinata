@@ -3,6 +3,8 @@ defmodule Proto.Packets.ItemTest do
 
   alias Proto.Packets.{
     CharCenchangeCmd,
+    ItemAutoArrangeInvenAck,
+    ItemAutoArrangeInvenReq,
     ItemBuyAck,
     ItemBuyReq,
     ItemRepurchaseAck,
@@ -81,5 +83,13 @@ defmodule Proto.Packets.ItemTest do
 
       assert Proto.encode(%ItemSellItemListCmd{count: 2, items: one <> two}) == <<0x5B, 0x30, 2>> <> one <> two
     end
+  end
+
+  # 26_12_04_53_items-bound-storage-arrange-equip-briefs, file lines 732 and 850 (capture-validation §30.2, §30.3)
+  test "the auto-arrange request is empty and its answers encode as captured" do
+    assert Proto.decode(<<0x4A, 0x30>>) == {:ok, %ItemAutoArrangeInvenReq{}}
+    assert ItemAutoArrangeInvenReq.encode(%ItemAutoArrangeInvenReq{}) == <<>>
+    assert Proto.encode(%ItemAutoArrangeInvenAck{error: 0x30A8}) == <<0x4B, 0x30, 0xA8, 0x30>>
+    assert Proto.encode(%ItemAutoArrangeInvenAck{error: 0x30A9}) == <<0x4B, 0x30, 0xA9, 0x30>>
   end
 end

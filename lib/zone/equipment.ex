@@ -4,6 +4,9 @@ defmodule Zone.Equipment do
   brief packet that shows it to a client (Z04 §1, Z18 §4.3). The class decides the packet: a weapon `0x1C05`, an
   armour or shield `0x1C03`, a decoration `0x1C02`, an amulet or bracelet nothing, anything else `0x1C04` (an empty
   slot).
+
+  `change_briefs/2` gives the briefs of a changed equipment (`Zone.Equip`): one per changed slot, a `0x1C04` for an
+  emptied slot.
   """
 
   alias Persistence.Equipment
@@ -13,6 +16,8 @@ defmodule Zone.Equipment do
   alias Proto.Packets.BriefinfoUnequipCmd
 
   @type class :: GameData.ItemInfo.class() | :unknown
+  @typedoc "The new content of one equipment slot, as others see it."
+  @type change :: {Equipment.slot(), :empty | Equipment.item()}
 
   # Every class that shows nothing special: the last clause of brief/3, without a catch-all on the closed set.
   @unequip_classes [
@@ -62,6 +67,18 @@ defmodule Zone.Equipment do
   @spec briefs(non_neg_integer(), Equipment.t()) :: [struct()]
   def briefs(handle, %Equipment{} = equipment),
     do: Enum.flat_map(Equipment.worn(equipment), &brief(handle, &1, class(&1.item_id)))
+
+  @doc """
+  The briefs of an equipment change, in the order of the changes: `{slot, :empty}` is a `0x1C04` for the slot, an item
+  is the brief of its class (`brief/3`; an amulet or bracelet shows nothing).
+  """
+  @spec change_briefs(non_neg_integer(), [change()]) :: [struct()]
+  def change_briefs(handle, changes) do
+    Enum.flat_map(changes, fn
+      {slot, :empty} -> [%BriefinfoUnequipCmd{handle: handle, slot: slot}]
+      {slot, %{item_id: id, upgrade: up}} -> brief(handle, %{slot: slot, item_id: id, upgrade: up}, class(id))
+    end)
+  end
 
   @doc "The brief packets that show one worn item of the given class."
   @spec brief(non_neg_integer(), Equipment.worn(), class()) :: [struct()]
