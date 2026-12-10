@@ -5,7 +5,7 @@ defmodule GameDataTest do
 
   test "the tables of the WorldManager part load without warnings" do
     assert {:ok, tables, []} = GameData.Loader.parse(@dir, WorldManager.game_data(), true)
-    assert map_size(tables) == 16
+    assert map_size(tables) == 17
   end
 
   test "bad names" do
@@ -100,7 +100,7 @@ defmodule GameDataTest do
 
   test "the tables of the Zone part load without warnings" do
     assert {:ok, tables, []} = GameData.Loader.parse(@dir, Zone.game_data(), true)
-    assert map_size(tables) == 19
+    assert map_size(tables) == 20
     assert {:ok, %{sight: 1600}} = GameData.fetch(GameData.MapInfo, "RouN")
 
     counts = %{
@@ -117,6 +117,7 @@ defmodule GameDataTest do
       GameData.ActionViewInfo => 105,
       GameData.ItemInfo => 14_989,
       GameData.ItemInfoServer => 14_989,
+      GameData.ItemSort => 59,
       GameData.BelongTypeInfo => 11,
       GameData.ItemMoney => 540,
       GameData.UseClassTypeInfo => 39,
@@ -150,6 +151,24 @@ defmodule GameDataTest do
     assert [%{can_item: 1} | _] = GameData.lookup(GameData.FieldList, :map_id_client, "RouN")
   end
 
+  test "the ItemSortOrder of an item is the row position of its ItemSort_Index" do
+    for {id, order} <- [{3500, 3}, {250, 28}, {352, 30}, {200, 40}, {0, 44}, {400, 28}, {401, 28}] do
+      assert {:ok, {_info, server}} = GameData.item(id)
+      assert GameData.item_sort_order(server) == {:ok, order}
+    end
+
+    assert {:ok, {%{grade_type: 1}, _server}} = GameData.item(401)
+    assert {:ok, {%{grade_type: 0}, _server}} = GameData.item(400)
+
+    assert GameData.item_sort_order(%GameData.ItemInfoServer{
+             id: 0,
+             vanish: 0,
+             looting: 0,
+             kq_item: 0,
+             item_sort: "NO_SUCH_GROUP"
+           }) == :error
+  end
+
   test "item tables" do
     assert {:ok, {info, server}} = GameData.item(0)
 
@@ -160,6 +179,7 @@ defmodule GameDataTest do
              max_lot: 1,
              equip: :shoes,
              two_hand: 0,
+             grade_type: 0,
              demand_lv: 2,
              use_class: 2,
              buy_price: 13,
@@ -169,7 +189,7 @@ defmodule GameDataTest do
              item_func: :none
            } = info
 
-    assert %GameData.ItemInfoServer{id: 0, vanish: 60_000, looting: 20_000, kq_item: 0} = server
+    assert %GameData.ItemInfoServer{id: 0, vanish: 60_000, looting: 20_000, kq_item: 0, item_sort: "IS_SHOES"} = server
     assert GameData.item(65_535) == :error
     assert GameData.ItemInfo.equip_slot(:shoes) == 21
     assert GameData.ItemInfo.equip_slot(:righthand) == 12

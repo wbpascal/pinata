@@ -169,3 +169,18 @@ defmodule Proto.Packets.ItemSplitAck do
   use Proto.Packet, opcode: 0x300E
   field :error, :u16
 end
+
+defmodule Proto.Packets.ItemAutoArrangeInvenReq do
+  @moduledoc "0x304A NC_ITEM_AUTO_ARRANGE_INVEN_REQ, empty, client to server: sort the inventory (`Zone.Arrange`)."
+  use Proto.Packet, opcode: 0x304A
+end
+
+defmodule Proto.Packets.ItemAutoArrangeInvenAck do
+  @moduledoc """
+  0x304B NC_ITEM_AUTO_ARRANGE_INVEN_ACK, server to client: the answer to `0x304A`. `0x30A8` arranged (sent before
+  the packets of the steps), `0x30A9` less than 5 s after the last request (the 2016 client has no text for it,
+  Z31-B29), `0x30AA` dead, not in the world or a server menu open. `0x30AB` and `0x30AC` are never sent.
+  """
+  use Proto.Packet, opcode: 0x304B
+  field :error, :u16
+end

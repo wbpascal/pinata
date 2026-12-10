@@ -17,6 +17,7 @@ defmodule GameData do
       MapInfo,
       ItemInfo,
       ItemInfoServer,
+      ItemSort,
       BelongTypeInfo,
       ItemMoney,
       UseClassTypeInfo,
@@ -164,6 +165,21 @@ defmodule GameData do
          do: {:ok, {info, server}}
   end
 
+  @doc """
+  The `ItemSortOrder` of an item: the 0-based position of the first `ItemSort` row whose `ItemSort_Index` is the
+  one of its `ItemInfoServer` row (byte for byte). `:error` without such a row (possible only with
+  `data.strict_references = false`). Raises when the table was not loaded.
+  """
+  @spec item_sort_order(GameData.ItemInfoServer.t()) :: {:ok, non_neg_integer()} | :error
+  def item_sort_order(%GameData.ItemInfoServer{item_sort: name}) do
+    rows = table(GameData.ItemSort).rows
+
+    case for({n, %GameData.ItemSort{index: ^name}} <- rows, do: n) do
+      [] -> :error
+      numbers -> {:ok, Enum.min(numbers) - 1}
+    end
+  end
+
   @doc "Every schema module, in the order of `docs/technical/tables.md`. A new schema module gets a line here."
   @spec schemas() :: [module()]
   def schemas do
@@ -173,6 +189,7 @@ defmodule GameData do
       GameData.MapInfo,
       GameData.ItemInfo,
       GameData.ItemInfoServer,
+      GameData.ItemSort,
       GameData.BelongTypeInfo,
       GameData.ItemMoney,
       GameData.UseClassTypeInfo,

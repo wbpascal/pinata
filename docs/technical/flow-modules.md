@@ -1,14 +1,14 @@
 # Flow modules of the Zone connection
 
 The rule for every request of the client on the Zone connection that is more than one packet in and one packet out:
-map changes, GM commands, NPC menus, ground-item drop and destroy, soul stones, merchant trade, inventory moves, item
-use and item renaming are built.
+map changes, GM commands, NPC menus, ground-item drop and destroy, soul stones, merchant trade, inventory moves, the
+auto-arrange, item use and item renaming are built.
 
 ## What a flow is
 
 A flow is one request of the client on the Zone connection, from its packet to its answer: the check of the packet,
 the effect on the map instance, the cluster or the database, and the answer packets and log lines. Each flow lives in
-one module of the `Zone` part. Nine are built:
+one module of the `Zone` part. Ten are built:
 
 | Flow | Module | Tag | Diagram |
 |---|---|---|---|
@@ -21,6 +21,7 @@ one module of the `Zone` part. Nine are built:
 | rename item: `0xB410` gives the rename right | `Zone.RenameItem` | `:rename_item` | [`flows/character-rename.md`](flows/character-rename.md) |
 | item use: `0x3015`, the abort `0x3019`, the potions and their cooldown | `Zone.ItemUse` | `:item_use` | [`flows/item-use.md`](flows/item-use.md) |
 | item moves: `0x300B`, `0x300D` | `Zone.ItemMove` | `:item_move` | [`flows/item-move.md`](flows/item-move.md) |
+| auto-arrange: `0x304A` | `Zone.Arrange` | `:arrange` | [`flows/auto-arrange.md`](flows/auto-arrange.md) |
 
 ## What a flow module holds
 
@@ -71,7 +72,7 @@ The handler names no request and no result of a flow.
   `{:item, kind, instance, opened_at}`, a gate menu the 3-tuple of `Zone.Link`); `Zone.SoulStone`: `stone_timers` and
   `items` after a successful write (it sets `npc` only through `Zone.NpcMenu.opened/4` and
   `Zone.NpcMenu.result/2`); `Zone.ShopTrade`, `Zone.ItemMove` and `Zone.RenameItem`: `items`; `Zone.ItemUse`:
-  `items`, `cooldowns`).
+  `items`, `cooldowns`; `Zone.Arrange`: `items`, `arranged_at`).
 - One flow hands over to another only by returning the other's effect (`&linkto`: `Zone.GmCommand.packet/2` returns
   `Zone.Link.linkto/3`; the click on a Gate NPC: `Zone.NpcMenu.result/2` returns the result of `Zone.Link.click/3`,
   a pure function; the click on a soul stone merchant: `Zone.NpcMenu.result/2` returns the result of
@@ -101,7 +102,10 @@ item flow follows the rule above with these additions:
 GM commands (`&makeitem`, `&getmoney` and `&cleariv`, `Zone.GmCommand`,
 [`flows/gm-commands.md`](flows/gm-commands.md)), inventory moves `0x300B` and `0x300D` (`Zone.ItemMove`,
 [`flows/item-move.md`](flows/item-move.md)) and item use (`Zone.ItemUse`, [`flows/item-use.md`](flows/item-use.md)).
-Rename items (`Zone.RenameItem`, `0xB410`, [`flows/character-rename.md`](flows/character-rename.md)) consume one
+The auto-arrange (`Zone.Arrange`, `0x304A`, [`flows/auto-arrange.md`](flows/auto-arrange.md)) reads the live player for
+the dead check, simulates the original's steps with `Zone.ItemMove.operation/3` and `change/2` in memory and makes one
+`Persistence.arrange_items/3` call for the whole run. Rename items (`Zone.RenameItem`, `0xB410`,
+[`flows/character-rename.md`](flows/character-rename.md)) consume one
 item and grant the character's rename right. Item use reads the live player (map, level, class, HP and SP decide the
 checks) and heals on the map instance after the `use_item/1` write (`Zone.Presence.heal/3`). `Zone.Items` holds the
 shared item state, cell lookup and builders of `0x1047`, `0x3001` and `0x3002`; `take_one/2` updates the stack after
@@ -130,7 +134,7 @@ A flow is tested through its own module, without sockets (`test/zone/link_test.e
 `test/zone/gm_command_flow_test.exs`, `test/zone/npc_menu_test.exs`, `test/zone/drop_test.exs`,
 `test/zone/shop_trade_test.exs`,
 `test/zone/soul_stone_test.exs`, `test/zone/rename_item_test.exs`, `test/zone/item_use_test.exs`,
-`test/zone/item_move_test.exs`). The test process is
+`test/zone/item_move_test.exs`, `test/zone/arrange_test.exs`). The test process is
 the connection: it enters a character into a map instance of world 200 (`Zone.Presence.enter/3`,
 `Zone.Presence.login_complete/1`) and builds the `%Zone.Handler{}` state. Item flows that read only item state need no
 map instance; the rename-item and item-move tests build state from `Zone.Items.load/3` alone.
@@ -147,7 +151,7 @@ asserted on its own (`result/2` with a hand-built result).
 The socket tests (`test/map_change_test.exs`, `test/gm_command_test.exs`, `test/npc_menu_test.exs`,
 `test/drop_test.exs`,
 `test/soul_stone_test.exs`, `test/shop_test.exs`, `test/rename_right_test.exs`, `test/item_use_test.exs`,
-`test/item_move_test.exs`) and the
+`test/item_move_test.exs`, `test/arrange_test.exs`) and the
 replay tests stay for what other connections see and for the bytes on the wire.
 
 ## Adding a flow

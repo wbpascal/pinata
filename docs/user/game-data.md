@@ -16,6 +16,7 @@ Files that are not listed here are not read yet, and changing them has no effect
 | `shn/MapInfo.shn` | maps: start map of a new character, sight radius, shown name, `&linkto` point | | [reference](../technical/tables.md#mapinfo) |
 | `shn/ItemInfo.shn` | items: class, type, equipment slot, stack size, level, prices | add an item, change a price | [reference](../technical/tables.md#iteminfo) |
 | `shn/ItemInfoServer.shn` | the server half of every item; an item without a row here is unknown to the server | add an item, change how long a dropped item lies on the ground | [reference](../technical/tables.md#iteminfoserver) |
+| `shn/ItemSort.shn` | the order of the item groups when a player sorts the inventory; `ItemSort_Index` of `shn/ItemInfoServer.shn` names the group of an item | change the order in which the inventory is sorted | [reference](../technical/tables.md#itemsort) |
 | `shn/BelongTypeInfo.shn` | what may be done with an item (drop, sell, store, trade, delete) | add an item, forbid dropping or destroying an item | [reference](../technical/tables.md#belongtypeinfo) |
 | `shn/ItemMoney.shn` | goods the original sells for other items; the server refuses to sell them | put an item in a shop | [reference](../technical/tables.md#itemmoney) |
 | `shn/UseClassTypeInfo.shn` | which character classes may use an item | add an item | [reference](../technical/tables.md#useclasstypeinfo) |
@@ -81,7 +82,9 @@ Each use writes a game log row `item_used` (see [`operation.md`](operation.md), 
 
 1. Add a row to `shn/ItemInfo.shn` with an `ID` that no other item has.
 2. Add a row with the same `ID` to `shn/ItemInfoServer.shn`. Without it the node does not start, or, with
-   `data.strict_references = false` (see [`settings.md`](settings.md)), the item is unknown to the server.
+   `data.strict_references = false` (see [`settings.md`](settings.md)), the item is unknown to the server. Its
+   `ItemSort_Index` must be an `ItemSort_Index` of `shn/ItemSort.shn`; otherwise the node does not start (or, with
+   `data.strict_references = false`, the item is sorted after every group).
 3. `BT_Inx` must be a `BT_Inx` of `shn/BelongTypeInfo.shn`, and `UseClass` a `UseClass` of
    `shn/UseClassTypeInfo.shn`; otherwise the node does not start (or, with `data.strict_references = false`, every
    action with the item is refused).
@@ -118,6 +121,18 @@ A character that skips the tutorial gets these items afterwards; characters that
    the map, `0` forbids it. On a map with `0` the client is told that items cannot be dropped here (`0x30E`), and a
    map that has no row in the file counts as `0`.
 2. No client file changes: `FieldList.csv` is a server table, not one of the 49 checked tables.
+3. Start every node again.
+
+### Change the order in which the inventory is sorted
+
+The arrange button of the inventory orders the items by the position of the item's group in `shn/ItemSort.shn` (the
+group is the `ItemSort_Index` of its row in `shn/ItemInfoServer.shn`), then by grade (`ItemGradeType` of
+`shn/ItemInfo.shn`: charge, mythic, legendary, unique, set, rare, named, normal), then by level (higher first) and
+by item ID; empty cells come last.
+
+1. Reorder the rows of `shn/ItemSort.shn`, or set another `ItemSort_Index` in the item's row of
+   `shn/ItemInfoServer.shn`.
+2. No client file changes: `ItemSort.shn` and `ItemInfoServer.shn` are server tables, not one of the 49 checked tables.
 3. Start every node again.
 
 ### Change how long a dropped item lies on the ground
