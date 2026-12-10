@@ -23,9 +23,10 @@ defmodule Zone.NpcMenu do
   | `Merchant` `Skill` with a shop list | the open NPC, `0x3C0A` |
   | a merchant of these kinds without a shop list | nothing; `debug` line |
   | `Merchant` `SoulStone` | the soul stone window `0x3C05`, the open NPC (`Zone.SoulStone.click/3`) |
+  | `StoreManager` | the account storage `0x3C08` x 4, the open NPC (`Zone.Storage.click/3`) |
   | `Gate` | the gate menu `0x3C01` (`Zone.Link.click/3`) |
   | `QuestNpc`, `Guard` | nothing |
-  | every other row (`StoreManager`, issue 200; `Merchant Guild`, `NPCMenu …`, `ClientMenu`, `IDGate`, `ModeIDGate`, `RandomGate`) | nothing; `debug` line |
+  | every other row (`Merchant Guild`, `NPCMenu …`, `ClientMenu`, `IDGate`, `ModeIDGate`, `RandomGate`) | nothing; `debug` line |
 
   The open NPC is cleared by `0x200B`, by a map change (`Zone.Link`), and when the player is found farther than
   1,000 units from where it opened: checked on every move or stop packet while an NPC is asked or open (`watch/1`)
@@ -43,12 +44,14 @@ defmodule Zone.NpcMenu do
   built`, `merchant <mob name> on map <map> has no shop list`, `NPC menu answer dropped: no NPC menu is open`,
   `NPC menu answer dropped: too far from where the menu opened`, `open NPC closed: out of range`.
 
-  A flow that opens an NPC itself (the soul stone window) sets the open NPC with `opened/4`.
+  A flow that opens an NPC itself (the soul stone window, the account storage) sets the open NPC with `opened/4`.
+  Wherever the open NPC is cleared or replaced on a connection that stays open, `closed/1` does it: it also drops
+  the account storage of the item state (`Zone.Items.close_storage/1`).
 
   The shop window of an `Item` or `Weapon` merchant is followed by the buy-back list `0x305B` of `Zone.BuyBack`
   when the list is not empty.
 
-  Absent until their issues: storage `0x3C08` (200), the quest dialog
+  Absent until their issues: the quest dialog
   `0x4401` (milestone 5), script menus `0x2073`.
   """
 
@@ -60,7 +63,7 @@ defmodule Zone.NpcMenu do
   alias Proto.Packets.ActNpcmenuopenReq
   alias Proto.Packets.BriefinfoRegenmobCmd
 
-  @type role :: {:merchant, Zone.Shop.kind()} | :soul_stone
+  @type role :: {:merchant, Zone.Shop.kind()} | :soul_stone | :storage
   @type open :: %{handle: 0..0xFFFF, mob_name: binary(), role: role(), at: Zone.Grid.point()}
   @type t :: {:asked, Zone.Npc.t(), at :: Zone.Grid.point()} | {:open, open()}
   @type request ::
@@ -98,7 +101,7 @@ defmodule Zone.NpcMenu do
   # any other answer byte: the menu stays pending
   def packet(%Zone.Handler{step: :in_world} = state, %ActNpcmenuopenAck{}), do: {state, []}
 
-  def packet(%Zone.Handler{step: :in_world} = state, %ActEndoftradeCmd{}), do: {%{state | npc: :none}, []}
+  def packet(%Zone.Handler{step: :in_world} = state, %ActEndoftradeCmd{}), do: {closed(state), []}
 
   @doc """
   The range check of an asked or open NPC that the handler adds to a move or stop packet: no effect when there is
@@ -178,7 +181,7 @@ defmodule Zone.NpcMenu do
   @impl Zone.Flow
   @spec result(Zone.Handler.t(), result()) :: {Zone.Handler.t(), Zone.Flow.effects()}
   # an open NPC that is still set here was out of range in perform/1
-  def result(%Zone.Handler{npc: {:open, _open}} = state, :no_npc), do: {%{state | npc: :none}, []}
+  def result(%Zone.Handler{npc: {:open, _open}} = state, :no_npc), do: {closed(state), []}
   def result(state, :no_npc), do: {state, []}
 
   def result(state, {:ignored, mob_name}),
@@ -187,15 +190,15 @@ defmodule Zone.NpcMenu do
   def result(state, {:clicked, %Zone.Npc{row: %{npc_menu: 0}} = npc, point}), do: role(state, npc, point)
 
   def result(state, {:clicked, %Zone.Npc{brief: %BriefinfoRegenmobCmd{mob_id: id}} = npc, point}),
-    do: {%{state | npc: {:asked, npc, point}}, [{:send, %ActNpcmenuopenReq{mob_id: id}}]}
+    do: {%{closed(state) | npc: {:asked, npc, point}}, [{:send, %ActNpcmenuopenReq{mob_id: id}}]}
 
   def result(state, {:answered, npc, point}), do: role(state, npc, point)
 
   def result(state, :too_far),
-    do: {%{state | npc: :none}, [{:log, :debug, "NPC menu answer dropped: too far from where the menu opened"}]}
+    do: {closed(state), [{:log, :debug, "NPC menu answer dropped: too far from where the menu opened"}]}
 
   def result(state, :in_range), do: {state, []}
-  def result(state, :out_of_range), do: {%{state | npc: :none}, [{:log, :debug, "open NPC closed: out of range"}]}
+  def result(state, :out_of_range), do: {closed(state), [{:log, :debug, "open NPC closed: out of range"}]}
 
   @doc "The open NPC, when the live player stands within 1,000 units of where it opened."
   @spec open_in_range(:none | t(), Zone.Player.t()) :: {:ok, open()} | :error
@@ -210,9 +213,19 @@ defmodule Zone.NpcMenu do
   def opened(%Zone.Handler{} = state, %Zone.Npc{row: row} = npc, role, point),
     do: %{state | npc: {:open, %{handle: npc.handle, mob_name: row.mob_name, role: role, at: point}}}
 
+  @doc """
+  The state without an asked or open NPC and, when the connection has an item state, without the account storage
+  (`Zone.Items.close_storage/1`). Every place that clears or replaces the NPC of a connection that stays open uses it.
+  """
+  @spec closed(Zone.Handler.t()) :: Zone.Handler.t()
+  def closed(%Zone.Handler{items: %Zone.Items{} = items} = state),
+    do: %{state | npc: :none, items: Zone.Items.close_storage(items)}
+
+  def closed(%Zone.Handler{} = state), do: %{state | npc: :none}
+
   # The role of the NPC row; it replaces whatever NPC was asked or open.
   defp role(state, %Zone.Npc{row: row} = npc, point) do
-    state = %{state | npc: :none}
+    state = closed(state)
 
     case Zone.Shop.kind(row) do
       {:ok, kind} -> merchant(state, npc, kind, point)
@@ -237,6 +250,8 @@ defmodule Zone.NpcMenu do
 
   defp other(state, %Zone.Npc{row: %{role: "Merchant", role_arg: "SoulStone"}} = npc, point),
     do: Zone.SoulStone.click(state, npc, point)
+
+  defp other(state, %Zone.Npc{row: %{role: "StoreManager"}} = npc, point), do: Zone.Storage.click(state, npc, point)
 
   defp other(state, %Zone.Npc{row: row}, _point),
     do: {state, [{:log, :debug, "NPC click dropped: role #{row.role} #{row.role_arg} is not built"}]}

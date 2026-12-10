@@ -8,6 +8,7 @@ defmodule Persistence do
   require Logger
 
   alias Persistence.Account
+  alias Persistence.AccountStorage
   alias Persistence.Character
   alias Persistence.Equipment
   alias Persistence.GameLog
@@ -18,6 +19,7 @@ defmodule Persistence do
   alias Persistence.Shortcut
   alias Persistence.Skill
 
+  @storage 6
   @equipped 8
   @inventory 9
 
@@ -117,7 +119,7 @@ defmodule Persistence do
 
   @type item_instance :: %{
           key: pos_integer(),
-          box: 8 | 9,
+          box: 6 | 8 | 9,
           slot: integer(),
           item_id: 0..0xFFFF,
           lot: pos_integer(),
@@ -225,43 +227,163 @@ defmodule Persistence do
       order_by: [i.box, i.slot]
     )
     |> repo.all()
-    |> Enum.map(
-      &%{
-        key: &1.id,
-        box: &1.box,
-        slot: &1.slot,
-        item_id: &1.item_id,
-        lot: &1.lot,
-        upgrade: &1.upgrade,
-        expires_at: &1.expires_at,
-        attributes: &1.attributes
-      }
+    |> Enum.map(&instance/1)
+  end
+
+  defp instance(row) do
+    %{
+      key: row.id,
+      box: row.box,
+      slot: row.slot,
+      item_id: row.item_id,
+      lot: row.lot,
+      upgrade: row.upgrade,
+      expires_at: row.expires_at,
+      attributes: row.attributes
+    }
+  end
+
+  @type account_storage :: %{cen: non_neg_integer(), instances: [item_instance()]}
+
+  @doc """
+  The account storage of an account in a world, read when a player opens it: its cen (0 without a row of
+  `account_storages`) and the item instances of box 6 in slot order, in one transaction. It writes nothing.
+  """
+  @spec load_account_storage(non_neg_integer(), pos_integer()) :: {:ok, account_storage()} | {:error, :database}
+  def load_account_storage(world_id, account_id) do
+    repo = Repo.active()
+
+    transact(repo, "load_account_storage", fn ->
+      cen =
+        repo.one(
+          from(s in AccountStorage, where: s.world_id == ^world_id and s.account_id == ^account_id, select: s.cen)
+        ) || 0
+
+      instances =
+        from(i in ItemInstance,
+          where:
+            i.world_id == ^world_id and i.account_id == ^account_id and is_nil(i.character_id) and i.box == @storage,
+          order_by: i.slot
+        )
+        |> repo.all()
+        |> Enum.map(&instance/1)
+
+      {:ok, %{cen: cen, instances: instances}}
+    end)
+  end
+
+  @type storage_cen_move :: %{
+          amount: pos_integer(),
+          cen: non_neg_integer(),
+          storage_cen: non_neg_integer()
+        }
+
+  @doc """
+  Moves `amount` cen between the character and the account storage, in one transaction: the row of
+  `account_storages` is created if it is missing, the character's cen and the storage cen are each updated under a
+  guard on the expected balance (`cen`, `storage_cen`), and one game log row `storage_cen_deposited` or
+  `storage_cen_withdrawn` is written (`cen_delta` is the character's change, `cen_after` its cen after,
+  `details.storage_cen_after`). A guard that matches no row is `{:error, :mismatch}` and writes nothing.
+  """
+  @spec move_storage_cen(item_owner(), :deposit | :withdraw, storage_cen_move()) ::
+          :ok | {:error, :mismatch | :database}
+  def move_storage_cen(owner, direction, %{amount: amount, cen: cen, storage_cen: storage_cen})
+      when direction in [:deposit, :withdraw] and amount > 0 and
+             ((direction == :deposit and cen >= amount) or (direction == :withdraw and storage_cen >= amount)) do
+    repo = Repo.active()
+    now = DateTime.from_unix!(Clock.system_time(:second))
+    {delta, type} = storage_cen_change(direction, amount)
+    after_move = %{cen: cen + delta, storage_cen: storage_cen - delta}
+
+    result =
+      transact(repo, "move_storage_cen", fn ->
+        write_storage_cen(repo, owner, %{cen: cen, storage_cen: storage_cen}, after_move, fn ->
+          GameLog.write(repo, type, now, %{
+            account_id: owner.account_id,
+            character_id: owner.character_id,
+            cen_delta: delta,
+            cen_after: after_move.cen,
+            details: %{"storage_cen_after" => after_move.storage_cen}
+          })
+        end)
+      end)
+
+    with {:ok, :done} <- result, do: :ok
+  end
+
+  defp storage_cen_change(:deposit, amount), do: {-amount, :storage_cen_deposited}
+  defp storage_cen_change(:withdraw, amount), do: {amount, :storage_cen_withdrawn}
+
+  # the row of the account storage if missing, then the character's cen and the storage cen, each guarded on the
+  # expected balance, then the game log row
+  defp write_storage_cen(repo, owner, expected, new, log) do
+    repo.insert_all(
+      AccountStorage,
+      [%{world_id: owner.world_id, account_id: owner.account_id, cen: 0}],
+      on_conflict: :nothing,
+      conflict_target: [:world_id, :account_id]
     )
+
+    character =
+      from(c in Character.live(),
+        where:
+          c.id == ^owner.character_id and c.world_id == ^owner.world_id and c.account_id == ^owner.account_id and
+            c.money == ^expected.cen
+      )
+
+    storage =
+      from(s in AccountStorage,
+        where: s.world_id == ^owner.world_id and s.account_id == ^owner.account_id and s.cen == ^expected.storage_cen
+      )
+
+    with {1, _} <- repo.update_all(character, set: [money: new.cen]),
+         {1, _} <- repo.update_all(storage, set: [cen: new.storage_cen]),
+         :ok <- log.() do
+      {:ok, :done}
+    else
+      {0, _} -> {:error, :mismatch}
+      {:error, :database} -> {:error, :database}
+    end
   end
 
   @typedoc "The owner of the item instances of an item operation: the character, its account and world."
   @type item_owner :: %{world_id: non_neg_integer(), account_id: pos_integer(), character_id: pos_integer()}
   @typedoc "An item instance as the caller holds it: every write is guarded by these values."
-  @type held_item :: %{key: pos_integer(), box: 8 | 9, slot: integer(), lot: pos_integer()}
-  @type item_cell :: {box :: 8 | 9, slot :: non_neg_integer()}
+  @type held_item :: %{
+          required(:key) => pos_integer(),
+          required(:box) => 6 | 8 | 9,
+          required(:slot) => integer(),
+          required(:lot) => pos_integer(),
+          optional(:item_id) => 0..0xFFFF
+        }
+  @type item_cell :: {box :: 6 | 8 | 9, slot :: non_neg_integer()}
 
   # the box where `arrange_items/3` parks the rows that change their slot (a box that holds no item)
   @parking_box 63
 
   @doc """
   Moves a held item instance of the character to an empty cell (`Persistence.ItemOperation`, one `:change`), in one
-  transaction. A move inside one box writes no game log row. `{:error, :mismatch}` when the stored instance is not
-  the held one or the cell is taken; nothing is written then.
+  transaction. The cell may be in box 6 (the account storage, an instance without a character) or the character's
+  boxes. A move inside one box writes no game log row; a move between boxes writes one `item_moved` row (the key, the
+  item, its lot, `from_box`, `from_slot`, `box`, `slot`). `{:error, :mismatch}` when the stored instance is not the
+  held one or the cell is taken; nothing is written then.
   """
   @spec move_item(item_owner(), held_item(), item_cell()) :: :ok | {:error, :mismatch | :database}
   def move_item(owner, item, {box, slot}) do
-    run_items("move_item", [{:change, expected(owner, item), %{box: box, slot: slot}}], fn _keys -> [] end)
+    change = %{character_id: stored_character(owner, box), box: box, slot: slot}
+
+    log = fn _keys ->
+      if item.box == box, do: [], else: [{:item_moved, moved_log(owner, item, {box, slot})}]
+    end
+
+    run_items("move_item", [{:change, expected(owner, item), change}], log)
   end
 
   @doc """
   Exchanges the cells of two held item instances of the character in one transaction, under the unique index of the
   cell: the instance with the lower key is parked at slot -1 of its own box, the other moves to its cell, then the
-  first moves from slot -1 to the cell of the other. Writes no game log row.
+  first moves from slot -1 to the cell of the other. Inside one box it writes no game log row; between a box of the
+  character and box 6 it writes two `item_moved` rows (in key order), each with its own from and to cell.
   """
   @spec exchange_items(item_owner(), held_item(), held_item()) :: :ok | {:error, :mismatch | :database}
   def exchange_items(owner, a, b) do
@@ -269,11 +391,23 @@ defmodule Persistence do
 
     statements = [
       {:change, expected(owner, low), %{slot: -1}},
-      {:change, expected(owner, high), %{box: low.box, slot: low.slot}},
-      {:change, expected(owner, %{low | slot: -1}), %{box: high.box, slot: high.slot}}
+      {:change, expected(owner, high), %{character_id: stored_character(owner, low.box), box: low.box, slot: low.slot}},
+      {:change, expected(owner, %{low | slot: -1}),
+       %{character_id: stored_character(owner, high.box), box: high.box, slot: high.slot}}
     ]
 
-    run_items("exchange_items", statements, fn _keys -> [] end)
+    log = fn _keys ->
+      if low.box == high.box do
+        []
+      else
+        [
+          {:item_moved, moved_log(owner, low, {high.box, high.slot})},
+          {:item_moved, moved_log(owner, high, {low.box, low.slot})}
+        ]
+      end
+    end
+
+    run_items("exchange_items", statements, log)
   end
 
   @typedoc "One instance of an equipment change: the held instance, its item ID and the cell it goes to."
@@ -462,7 +596,7 @@ defmodule Persistence do
 
     statements = [
       {:change, expected(owner, source), %{lot: source.lot - lot}},
-      {:create, Map.merge(owner, new)}
+      {:create, Map.merge(%{owner | character_id: stored_character(owner, box)}, new)}
     ]
 
     log = fn [key] ->
@@ -495,7 +629,21 @@ defmodule Persistence do
     end
   end
 
-  defp expected(owner, held), do: Map.merge(owner, Map.take(held, [:key, :box, :slot, :lot]))
+  defp expected(owner, held),
+    do: Map.merge(%{owner | character_id: stored_character(owner, held.box)}, Map.take(held, [:key, :box, :slot, :lot]))
+
+  # An instance of the account storage (box 6) belongs to no character.
+  defp stored_character(_owner, @storage), do: nil
+  defp stored_character(owner, _box), do: owner.character_id
+
+  defp moved_log(owner, item, {box, slot}) do
+    item_log(owner, item.key, item.item_id, item.lot, %{
+      "from_box" => item.box,
+      "from_slot" => item.slot,
+      "box" => box,
+      "slot" => slot
+    })
+  end
 
   # The statements of two instances in ascending key order (Persistence.ItemOperation).
   defp by_key(keyed), do: keyed |> Enum.sort_by(&elem(&1, 0)) |> Enum.map(&elem(&1, 1))

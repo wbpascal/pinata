@@ -2,11 +2,15 @@ defmodule Proto.Packets.ItemTest do
   use ExUnit.Case, async: true
 
   alias Proto.Packets.{
+    ItemAccountStorageCloseCmd,
+    MenuOpenstorageCmd,
     CharCenchangeCmd,
     ItemAutoArrangeInvenAck,
     ItemAutoArrangeInvenReq,
     ItemBuyAck,
     ItemBuyReq,
+    ItemDepositAck,
+    ItemDepositReq,
     ItemRepurchaseAck,
     ItemRepurchaseReq,
     ItemSellAck,
@@ -14,6 +18,8 @@ defmodule Proto.Packets.ItemTest do
     ItemSellItemInsertCmd,
     ItemSellItemListCmd,
     ItemSellReq,
+    ItemWithdrawAck,
+    ItemWithdrawReq,
     ItemUseabortCmd,
     ItemUseAck,
     ItemUsecompleteCmd,
@@ -53,6 +59,28 @@ defmodule Proto.Packets.ItemTest do
     assert ItemUseabortCmd.encode(%ItemUseabortCmd{}) == <<>>
     assert {:ok, %ItemUsecompleteCmd{}} = ItemUsecompleteCmd.decode(<<>>)
     assert ItemUsecompleteCmd.encode(%ItemUsecompleteCmd{}) == <<>>
+  end
+
+  # 26_11_16_46_items-merge-buyback-refusals: the deposit of 1000 cen (file lines 198 to 200) and the withdrawal
+  # (841 to 843); the account storage opening (0x3C08, a page without items)
+  test "the account storage packets round trip as captured" do
+    assert {:ok, %ItemDepositReq{cen: 1000}} = Proto.decode(Base.decode16!("1C30E803000000000000"))
+    assert {:ok, %ItemWithdrawReq{cen: 1000}} = Proto.decode(Base.decode16!("1E30E803000000000000"))
+    assert Proto.encode(%ItemDepositAck{cen: 1000, error: 0xF80}) == Base.decode16!("1D30E803000000000000800F")
+    assert Proto.encode(%ItemWithdrawAck{cen: 0, error: 0xF80}) == Base.decode16!("1F300000000000000000800F")
+
+    assert Proto.encode(%MenuOpenstorageCmd{cen: 1000, pages: 0x10, page: 1, open_type: 0, count: 0, items: <<0>>}) ==
+             Base.decode16!("083CE8030000000000001001000000")
+
+    assert {:ok, %MenuOpenstorageCmd{cen: 1000, pages: 0x10, page: 1, open_type: 0, count: 0, items: <<0>>}} =
+             Proto.decode(Base.decode16!("083CE8030000000000001001000000"))
+
+    assert {:ok, %ItemAccountStorageCloseCmd{}} = Proto.decode(<<0x4D, 0x30>>)
+  end
+
+  test "a request of the wrong size is :bad_size, a refusal has the full layout" do
+    assert {:error, :bad_size} = Proto.decode(Base.decode16!("1C30E8030000000000"))
+    assert byte_size(Proto.encode(%ItemDepositAck{cen: 7, error: 0xF82})) == 12
   end
 
   describe "the buy-back packets" do

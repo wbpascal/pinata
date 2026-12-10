@@ -6,7 +6,8 @@ defmodule Zone.Flow do
   else of the flow. `Zone.Link` (map change), `Zone.GmCommand` (GM commands), `Zone.NpcMenu` (NPC menu and the open
   NPC), `Zone.Drop` (drop and destroy), `Zone.PickUp` (pick-up), `Zone.SoulStone` (soul stones), `Zone.ShopTrade`
   (merchant trade), `Zone.BuyBack` (buy-back), `Zone.RenameItem` (rename item), `Zone.ItemUse` (item use),
-  `Zone.ItemMove` (item moves), `Zone.Arrange` (auto-arrange) and `Zone.Equip` (equip and unequip) are the flows built.
+  `Zone.ItemMove` (item moves), `Zone.Arrange` (auto-arrange), `Zone.Equip` (equip and unequip) and `Zone.Storage`
+  (account storage) are the flows built.
 
   `packet/2` gets a state whose step the handler's dispatch clause has checked and returns the new state and the
   effects of `Net.Handler`, among them `{:perform, {tag, request}}`. `perform/1` runs the request in the connection

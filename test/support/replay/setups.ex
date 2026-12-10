@@ -352,6 +352,7 @@ defmodule Replay.Setups do
   def items_drop_split_storage_use_shop do
     t = transcript("26_11_15_21_items-drop-split-storage-use-shop")
     admin = accounts()
+    :ok = Factory.put_storage_cen(admin, 0)
     :ok = test1235(admin, %{kq_x: 6373, kq_y: 6683, kq_date: ~U[2026-11-15 16:42:58Z]}, [{10, 1250}])
 
     _ =
@@ -449,14 +450,15 @@ defmodule Replay.Setups do
   Setup of `re-data/captures/26_11_16_46_items-merge-buyback-refusals.md`. The account `admin` with `Test1235`,
   `Test2`, `X37Del` and `X46A` (the player); the items are the snapshot "after prep" of
   `re-data/captures/26_11_16_46_items-merge-buyback-refusals-db.txt`, with the attributes of the `0x1047` of the
-  login burst. The account storage rows are not stored until issue 183; storage cen is 0. Seed of the exception of
-  ADR 0008: the mushroom house 31000 in box 12 slot 0 of `X46A`, which the original creates at this first map
-  login.
+  login burst. The account storage cen is 0 (the row is seeded); the account storage items of the snapshot (box 6)
+  are not seeded. Seed of the exception of ADR 0008: the mushroom house 31000 in box 12 slot 0 of `X46A`, which
+  the original creates at this first map login.
   """
   @spec items_merge_buyback_refusals() :: :ok
   def items_merge_buyback_refusals do
     t = transcript("26_11_16_46_items-merge-buyback-refusals")
     admin = accounts()
+    :ok = Factory.put_storage_cen(admin, 0)
     :ok = test1235(admin, %{kq_x: 5756, kq_y: 8745, kq_date: ~U[2026-11-16 10:54:42Z]}, [{10, 1250}])
     :ok = test2(admin, %{level: 33, kq_x: 5758, kq_y: 8789, kq_date: ~U[2026-11-16 10:53:06Z]})
     x37 = x37del(admin, %{kq_date: ~U[2026-11-15 16:08:48Z]})
@@ -499,14 +501,15 @@ defmodule Replay.Setups do
   Setup of `re-data/captures/26_12_04_53_items-bound-storage-arrange-equip-briefs.md` (two clients). The account
   `admin` with `Test1235`, `Test2`, `X37Del` and `X53A` (player A), and the account `testaccountB` with `X14B` and
   `X53B` (player B); the items are the snapshot "after s22" of its `-db.txt`, with the attributes of the `0x1047`
-  of the login bursts (`zone#1` for `X53A`, `zone#2` for `X53B`). The account storage rows are not stored until
-  issue 183. Seed of the exception of ADR 0008: the mushroom house 31000 in box 12 slot 0 of `X53B`, which its
-  first burst does not show.
+  of the login bursts (`zone#1` for `X53A`, `zone#2` for `X53B`). The account storage cen is 0 (the row is
+  seeded); the account storage items of the snapshot (box 6) are not seeded. Seed of the exception of ADR 0008:
+  the mushroom house 31000 in box 12 slot 0 of `X53B`, which its first burst does not show.
   """
   @spec items_bound_storage_arrange_equip_briefs() :: :ok
   def items_bound_storage_arrange_equip_briefs do
     t = transcript("26_12_04_53_items-bound-storage-arrange-equip-briefs")
     admin = accounts()
+    :ok = Factory.put_storage_cen(admin, 0)
     :ok = test1235(admin, %{kq_x: 5756, kq_y: 8745, kq_date: ~U[2026-11-16 10:54:42Z]}, [{10, 1250}])
     :ok = test2(admin, %{level: 33, kq_x: 5758, kq_y: 8789, kq_date: ~U[2026-11-16 10:53:06Z]})
 
@@ -605,6 +608,7 @@ defmodule Replay.Setups do
   def buy_equip_storage_sell do
     t = transcript("26_11_15_buy-equip-storage-sell")
     admin = accounts()
+    :ok = Factory.put_storage_cen(admin, 0)
     :ok = test1235(admin, %{kq_x: 6502, kq_y: 10_199, kq_date: ~U[2026-11-15 09:44:23Z]}, [{10, 1250}])
 
     _ =

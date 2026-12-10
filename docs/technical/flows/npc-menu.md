@@ -72,14 +72,16 @@ sequenceDiagram
 2. **Answer** (`0x201D`): `{1}` runs the role of the asked NPC when the player stands within 1000 units of where the
    menu opened; farther, the asked NPC is dropped. Any other answer byte is ignored and the menu stays pending.
 3. **Role**: the table below. A merchant with a shop list becomes the open NPC and its window is sent.
-4. **End**: `0x200B` clears the open NPC. A map change (`Zone.Link`) clears it. A move or stop packet while an NPC is
+4. **End**: `0x200B` clears the open NPC. A map change (`Zone.Link`) clears it. Every place that clears or replaces
+   the NPC of a connection that stays open calls `Zone.NpcMenu.closed/1`, which also drops the account storage of the
+   item state (`Zone.Items.close_storage/1`: the cells of box 6 and `storage_cen`). A move or stop packet while an NPC is
    asked or open checks the live position; farther than 1000 units from where it opened clears it. There is no timer.
 
 A later flow that needs an open NPC (buy, sell, storage) passes `state.npc` in its request and calls
 `Zone.NpcMenu.open_in_range/2` with the live player in its `perform/1`; it matches the role of the result. A flow
 that opens an NPC itself (the soul stone window) sets the open NPC with `Zone.NpcMenu.opened/4`.
-The shop uses this check ([`shop.md`](shop.md)); the soul stone window sets the open NPC with
-`Zone.NpcMenu.opened/4`.
+The shop uses this check ([`shop.md`](shop.md)); the soul stone window and the account storage
+([`storage.md`](storage.md)) set the open NPC with `Zone.NpcMenu.opened/4`.
 
 ## Roles
 
@@ -90,9 +92,10 @@ The shop uses this check ([`shop.md`](shop.md)); the soul stone window sets the 
 | `Merchant` `Skill` with a shop list | `0x3C0A`, the open NPC |
 | a merchant of these kinds without a shop list | nothing (`debug` line) |
 | `Merchant` `SoulStone` | the soul stone window `0x3C05`, the open NPC with role `:soul_stone` ([`soul-stones.md`](soul-stones.md)) |
+| `StoreManager` | the account storage `0x3C08` × 4, the open NPC with role `:storage` ([`storage.md`](storage.md)) |
 | `Gate` | the gate menu `0x3C01` ([`map-change.md`](map-change.md)) |
 | `QuestNpc`, `Guard` | nothing |
-| `StoreManager` (issue 200), `Merchant Guild`, `NPCMenu …`, `ClientMenu`, `IDGate`, `ModeIDGate`, `RandomGate` | nothing (`debug` line) |
+| `Merchant Guild`, `NPCMenu …`, `ClientMenu`, `IDGate`, `ModeIDGate`, `RandomGate` | nothing (`debug` line) |
 
 ## The shop window
 
@@ -134,6 +137,6 @@ leave on the way out saves the player if the map instance answers it
 - **Range**: the original checks the distance to the open NPC when a later request reads it. Here the check also
   runs on every move and stop packet while an NPC is asked or open, and when the next click, `0x201D` or
   `open_in_range/2` reads it; there is no timer.
-- **Not built**: storage `0x3C08` (issue 200), the quest
+- **Not built**: the quest
   dialog `0x4401` (milestone 5; the captures answer the click on Blacksmith James with it, the rebuild with
   `0x201C`), script menus `0x2073`. `ItemMerchantInfo`, `MarketIndex` and `City` are not loaded.

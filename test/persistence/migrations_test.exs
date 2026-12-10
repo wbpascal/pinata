@@ -84,7 +84,8 @@ defmodule Persistence.MigrationsTest do
     for module <-
           [Migrations.CreateAccounts, Migrations.CreateCharacters] ++
             [Migrations.AddCharacterPlayTime, Migrations.AddCharacterAdminLevel, Migrations.CreateGameLog] ++
-            [Migrations.CreateItemInstances, Migrations.SoftDeleteCharacters, Migrations.AddCharacterRenameRight] do
+            [Migrations.CreateItemInstances, Migrations.SoftDeleteCharacters, Migrations.AddCharacterRenameRight] ++
+            [Migrations.CreateAccountStorages] do
       :code.purge(module)
       :code.delete(module)
     end
@@ -105,6 +106,8 @@ defmodule Persistence.MigrationsTest do
     assert :ok = Application.start(:pinata)
     assert_copied(Persistence.Repo.active())
     assert_rename_right(Persistence.Repo.active())
+    assert_account_storages(Persistence.Repo.active())
+    assert {:ok, %{cen: 0, instances: []}} = Persistence.load_account_storage(0, 7)
 
     assert {:ok, [%{name: "Oldie", rename_right: false, rename_resets_relations: false}]} =
              Persistence.list_characters(0, 7)
@@ -144,6 +147,7 @@ defmodule Persistence.MigrationsTest do
         Ecto.Migrator.run(repo, migrations(), :up, all: true)
         assert_copied(repo)
         assert_rename_right(repo)
+        assert_account_storages(repo)
         assert_soft_delete(repo)
         assert %{rows: [[0, 0]]} = repo.query!("SELECT hp_stones, sp_stones FROM characters WHERE id = 1")
       end)
@@ -177,6 +181,16 @@ defmodule Persistence.MigrationsTest do
 
     assert right in [false, 0]
     assert resets in [false, 0]
+  end
+
+  # The table of the account storage cen exists and is empty after the upgrade; it accepts one row per world and
+  # account and refuses a second.
+  defp assert_account_storages(repo) do
+    assert %{rows: []} = repo.query!("SELECT cen FROM account_storages")
+    assert {:ok, _} = repo.query("INSERT INTO account_storages (world_id, account_id, cen) VALUES (0, 7, 5)")
+    assert {:error, _} = repo.query("INSERT INTO account_storages (world_id, account_id, cen) VALUES (0, 7, 6)")
+    assert %{rows: [[5]]} = repo.query!("SELECT cen FROM account_storages")
+    repo.query!("DELETE FROM account_storages")
   end
 
   # The old character is live; the unique indexes of slot and name are partial: a deleted duplicate is accepted,

@@ -35,7 +35,7 @@ defmodule Persistence.ItemMovesTest do
 
   defp held(c) do
     {:ok, %{instances: rows}} = Persistence.load_items(c.world_id, c.account_id, c.id)
-    Map.new(rows, &{&1.slot, Map.take(&1, [:key, :box, :slot, :lot])})
+    Map.new(rows, &{&1.slot, Map.take(&1, [:key, :box, :slot, :lot, :item_id])})
   end
 
   defp cells(c), do: Factory.item_instances({:character, c.id})
@@ -184,6 +184,136 @@ defmodule Persistence.ItemMovesTest do
     assert Persistence.split_item(owner, held(c)[0], {9, 9}, 3500, 2) == {:error, :mismatch}
     assert cells(c) == [{9, 0, 3500, 6}, {9, 9, 3500, 4}]
     assert length(log_rows()) == 1
+  end
+
+  # -- the account storage (box 6): an instance without a character, in the world and account of the owner
+
+  defp stored!(c, seeds) do
+    for {slot, item_id, lot} <- seeds do
+      Factory.item_instance(%{
+        owner: {:account, c.account_id},
+        box: 6,
+        slot: slot,
+        item_id: item_id,
+        lot: lot,
+        attr: nil
+      })
+    end
+
+    {:ok, %{instances: rows}} = Persistence.load_account_storage(c.world_id, c.account_id)
+    Map.new(rows, &{&1.slot, Map.take(&1, [:key, :box, :slot, :lot, :item_id])})
+  end
+
+  defp storage(c), do: Factory.item_instances({:account, c.account_id})
+
+  defp storage_rows(c) do
+    repo().all(
+      from(i in Persistence.ItemInstance,
+        where: i.account_id == ^c.account_id and i.box == 6,
+        order_by: i.slot,
+        select: {i.slot, i.character_id}
+      )
+    )
+  end
+
+  test "move_item/3 into the storage and out of it: character_id is nil exactly in box 6, one item_moved row",
+       %{c: c, owner: owner} do
+    %{0 => a} = seed!(c, [{0, 3500, 10}])
+
+    assert Persistence.move_item(owner, a, {6, 3}) == :ok
+    assert cells(c) == []
+    assert storage(c) == [{6, 3, 3500, 10}]
+    assert storage_rows(c) == [{3, nil}]
+
+    assert [
+             %{
+               type: "item_moved",
+               character_id: character_id,
+               account_id: account_id,
+               item_key: key,
+               item_id: 3500,
+               count: 10,
+               details: %{"from_box" => 9, "from_slot" => 0, "box" => 6, "slot" => 3}
+             }
+           ] = log_rows()
+
+    assert {character_id, account_id, key} == {c.id, c.account_id, a.key}
+
+    assert %{3 => in_storage} = stored!(c, [])
+    assert Persistence.move_item(owner, in_storage, {9, 7}) == :ok
+    assert cells(c) == [{9, 7, 3500, 10}]
+    assert storage(c) == []
+
+    assert [_first, %{type: "item_moved", details: %{"from_box" => 6, "from_slot" => 3, "box" => 9, "slot" => 7}}] =
+             log_rows()
+  end
+
+  test "move_item/3 inside the storage writes no row; into an occupied storage cell is a mismatch",
+       %{c: c, owner: owner} do
+    %{0 => a, 1 => b} = stored!(c, [{0, 3500, 10}, {1, 1250, 1}])
+    assert Persistence.move_item(owner, a, {6, 5}) == :ok
+    assert storage(c) == [{6, 1, 1250, 1}, {6, 5, 3500, 10}]
+    assert log_rows() == []
+
+    %{0 => item} = seed!(c, [{0, 3500, 1}])
+    assert Persistence.move_item(owner, item, {6, 1}) == {:error, :mismatch}
+    assert cells(c) == [{9, 0, 3500, 1}]
+    assert storage(c) == [{6, 1, 1250, 1}, {6, 5, 3500, 10}]
+    assert b.slot == 1
+    assert log_rows() == []
+  end
+
+  test "exchange_items/3 between the boxes writes two item_moved rows, in key order", %{c: c, owner: owner} do
+    %{0 => a} = seed!(c, [{0, 3500, 10}])
+    %{4 => b} = stored!(c, [{4, 1250, 1}])
+    assert a.key < b.key
+
+    assert Persistence.exchange_items(owner, b, a) == :ok
+    assert cells(c) == [{9, 0, 1250, 1}]
+    assert storage(c) == [{6, 4, 3500, 10}]
+    assert storage_rows(c) == [{4, nil}]
+
+    assert [
+             %{
+               type: "item_moved",
+               item_key: first,
+               details: %{"from_box" => 9, "from_slot" => 0, "box" => 6, "slot" => 4}
+             },
+             %{
+               type: "item_moved",
+               item_key: second,
+               details: %{"from_box" => 6, "from_slot" => 4, "box" => 9, "slot" => 0}
+             }
+           ] = log_rows()
+
+    assert {first, second} == {a.key, b.key}
+  end
+
+  test "merge_items/4, move_item_lot/5 and split_item/5 across the boxes write their usual rows",
+       %{c: c, owner: owner} do
+    %{0 => a, 1 => b} = seed!(c, [{0, 3500, 10}, {1, 3500, 5}])
+    %{2 => s} = stored!(c, [{2, 3500, 20}])
+
+    assert Persistence.merge_items(owner, a, s, 3500) == :ok
+    assert storage(c) == [{6, 2, 3500, 30}]
+
+    assert Persistence.move_item_lot(owner, %{b | lot: 5}, %{s | lot: 30}, 3500, 2) == :ok
+    assert cells(c) == [{9, 1, 3500, 3}]
+    assert storage(c) == [{6, 2, 3500, 32}]
+
+    assert {:ok, key} = Persistence.split_item(owner, %{s | lot: 32}, {9, 9}, 3500, 12)
+    assert cells(c) == [{9, 1, 3500, 3}, {9, 9, 3500, 12}]
+    assert storage(c) == [{6, 2, 3500, 20}]
+    assert %{9 => %{key: ^key}} = held(c)
+
+    assert {:ok, key6} = Persistence.split_item(owner, %{b | lot: 3}, {6, 8}, 3500, 1)
+    assert storage_rows(c) == [{2, nil}, {8, nil}]
+    assert %{8 => %{key: ^key6}} = stored!(c, [])
+
+    assert Enum.map(log_rows(), & &1.type) == ["item_merged", "item_lot_moved", "item_split", "item_split"]
+
+    assert [_, _, %{details: %{"from_key" => _, "box" => 9, "slot" => 9}}, %{details: %{"box" => 6, "slot" => 8}}] =
+             log_rows()
   end
 
   # the final state of an auto-arrange: slots 0 to 5 hold A (3500 x10), B (3500 x10), C (250), D (251), E (252),

@@ -86,15 +86,16 @@ defmodule Zone.Handler do
   `docs/technical/flows/character-rename.md`), item moves (`0x300B`, `0x300D`; `Zone.ItemMove`, flow:
   `docs/technical/flows/item-move.md`), item use (`0x3015`, `0x3019`; `Zone.ItemUse`, flow:
   `docs/technical/flows/item-use.md`), the auto-arrange (`0x304A`; `Zone.Arrange`, flow:
-  `docs/technical/flows/auto-arrange.md`) and equipment (`0x300F`, `0x3010`, `0x3012`; `Zone.Equip`, flow:
-  `docs/technical/flows/equipment.md`) live in their flow modules. A purchase the database cannot write answers
-  `0x3004 {0x206}` and the connection stays open. The handler dispatches by step and packet type to `packet/2` of the
-  flow, runs a `{:perform, {tag, request}}` through `perform/1` of the flow and hands the tagged result to its
-  `result/2`; it names no request and no result of a flow. A `{:error, :map_lost}` of any flow closes the connection
-  with `map instance lost`, a `{:error, :map_timeout}` with `map instance did not answer` (then `terminate/1` leaves
-  and saves). A `{:error, {:removal_timeout, outcome}}` of a map change writes the line of the leave the connection
-  saved itself, then closes with `map instance did not answer`; `terminate/1` then has nothing to leave. A kick of this
-  connection's
+  `docs/technical/flows/auto-arrange.md`), equipment (`0x300F`, `0x3010`, `0x3012`; `Zone.Equip`, flow:
+  `docs/technical/flows/equipment.md`) and the account storage (the click on a `StoreManager`, `0x301C`, `0x301E`;
+  `Zone.Storage`, flow: `docs/technical/flows/storage.md`) live in their flow modules. A purchase the database cannot
+  write answers `0x3004 {0x206}` and the connection stays open. The handler dispatches by step and packet type to
+  `packet/2` of the flow, runs a `{:perform, {tag, request}}` through `perform/1` of the flow and hands the tagged
+  result to its `result/2`; it names no request and no result of a flow. A `{:error, :map_lost}` of any flow closes
+  the connection with `map instance lost`, a `{:error, :map_timeout}` with `map instance did not answer` (then
+  `terminate/1` leaves and saves). A `{:error, {:removal_timeout, outcome}}` of a map change writes the line of the
+  leave the connection saved itself, then closes with `map instance did not answer`; `terminate/1` then has nothing to
+  leave. A kick of this connection's
   character (`{:cluster, :kicked}` from the session) closes the connection; `terminate/1` saves the player.
   """
 
@@ -117,7 +118,9 @@ defmodule Zone.Handler do
   alias Proto.Packets.CharLogoutreadyCmd
   alias Proto.Packets.ItemAutoArrangeInvenReq
   alias Proto.Packets.ItemBuyReq
+  alias Proto.Packets.ItemAccountStorageCloseCmd
   alias Proto.Packets.ItemChargedinvenopenReq
+  alias Proto.Packets.ItemDepositReq
   alias Proto.Packets.ItemRelocReq
   alias Proto.Packets.ItemDropReq
   alias Proto.Packets.ItemEquipReq
@@ -129,6 +132,7 @@ defmodule Zone.Handler do
   alias Proto.Packets.ItemSellReq
   alias Proto.Packets.ItemSplitReq
   alias Proto.Packets.ItemUseabortCmd
+  alias Proto.Packets.ItemWithdrawReq
   alias Proto.Packets.ItemUseReq
   alias Proto.Packets.MapLogincompleteCmd
   alias Proto.Packets.MapLoginfailAck
@@ -163,6 +167,8 @@ defmodule Zone.Handler do
     :shop,
     :buy_back,
     :item_use,
+    :item_move,
+    :storage,
     :arrange,
     :equip
   ]
@@ -426,6 +432,18 @@ defmodule Zone.Handler do
       ),
       do: Zone.Arrange.packet(state, packet)
 
+  # The account storage (Zone.Storage): deposit and withdraw of cen.
+  def handle_packet(
+        %__MODULE__{step: :in_world, presence: %Zone.Presence{}, items: %Zone.Items{}} = state,
+        %module{} = packet
+      )
+      when module in [ItemDepositReq, ItemWithdrawReq],
+      do: Zone.Storage.packet(state, packet)
+
+  # accepted without effect: the client sends it with 0x200B at every close; the open NPC is the state (issue 166)
+  def handle_packet(%__MODULE__{step: step} = state, %ItemAccountStorageCloseCmd{}) when step in [:loading, :in_world],
+    do: {state, []}
+
   def handle_packet(state, _packet), do: {state, []}
 
   @impl Net.Handler
@@ -503,6 +521,7 @@ defmodule Zone.Handler do
   def handle_info(state, {:rename_item, result}), do: Zone.RenameItem.result(state, result)
   def handle_info(state, {:item_use, result}), do: Zone.ItemUse.result(state, result)
   def handle_info(state, {:item_move, result}), do: Zone.ItemMove.result(state, result)
+  def handle_info(state, {:storage, result}), do: Zone.Storage.result(state, result)
   def handle_info(state, {:arrange, result}), do: Zone.Arrange.result(state, result)
   def handle_info(state, {:drop, result}), do: Zone.Drop.result(state, result)
   def handle_info(state, {:pick_up, result}), do: Zone.PickUp.result(state, result)
@@ -626,6 +645,7 @@ defmodule Zone.Handler do
   def perform({:rename_item, request}), do: {:rename_item, Zone.RenameItem.perform(request)}
   def perform({:item_use, request}), do: {:item_use, Zone.ItemUse.perform(request)}
   def perform({:item_move, request}), do: {:item_move, Zone.ItemMove.perform(request)}
+  def perform({:storage, request}), do: {:storage, Zone.Storage.perform(request)}
   def perform({:arrange, request}), do: {:arrange, Zone.Arrange.perform(request)}
   def perform({:drop, request}), do: {:drop, Zone.Drop.perform(request)}
   def perform({:pick_up, request}), do: {:pick_up, Zone.PickUp.perform(request)}

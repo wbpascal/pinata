@@ -30,6 +30,7 @@ A character has an inventory: items can be moved, split, stacked, sorted, worn, 
 - Soul stones can be bought: a click on a soul stone merchant (Healer Julia) opens its window with heal, limit and price of the character's class and level, and a purchase takes the cen and adds the stones, up to the limit; the game log gets a row `soul_stones_bought` (#199).
 - Soul stones can be used: an HP or SP soul stone heals up to the maximum the client was told at map entry, with the 7 s cooldown of the original (a use in its last 2 s is carried out when it ends); players in sight see the effect; the game log gets a row `soul_stone_used`. The character's stones and its limits are shown from map entry on (#199).
 - A node with the Zone part reads the 27 class level tables `tables/World/Param<Class>Server.csv` at start-up and does not start when one is missing or damaged; a data directory imported for 0.2.0 already holds them (#199).
+- The account storage: a click on a storage keeper (`StoreManager`, for example Raina on RouN) opens the storage of the account, 72 cells in four pages and its cen, and every character of the account sees the same storage. Items move between the inventory and the storage by drag and drop, merge, split and trade places as in the inventory; what may enter follows the item's `BelongTypeInfo` row (a character-bound item does not enter, an item that may not be stored stays in the inventory) and is refused with the original's code. The client's deposit and withdraw of cen work and clamp the amount to what the giving side holds and to the room of the receiving side. The storage cen is the new table `account_storages` (one row per world and account, created by the first deposit); the items are rows of `item_instances` with no character. The game log gets the rows `item_moved` (a move between inventory and storage), `storage_cen_deposited` and `storage_cen_withdrawn`; a move or a cen transfer the database cannot write changes nothing, answers the client's failure code and writes an `error` line (#200).
 - The game log has the new event type `world_lost`: a stay in the world that ends without a leave save (the map entry failed after the character was loaded, the map process crashed or did not answer the leave, the client never arrived on the new map after a map change) now gets this row with the reason in `details`, so every `world_entered` row has its end except in the cases `docs/user/operation.md`, "Game log", lists (a crashed node, a failed save); `docs/user/operation.md`, "Game log", lists the reasons (#220).
 
 ### Fixed
@@ -47,6 +48,7 @@ A character has an inventory: items can be moved, split, stacked, sorted, worn, 
 - An item bought back into an empty cell keeps its item key (a part of a stack gets a new one); the original always created a new key (#198).
 - A buy-back refused for the item's level tells the client so ("Please check item purchase level."); the original sent the refusal as a purchase answer that the client ignores (Z04-B2) (#198).
 - A soul stone use that waits for the end of the cooldown is checked again when it is carried out: with full HP or SP, or a dead character, nothing happens and no stone is spent; the original spent the stone (Z30-B2) (#199).
+- A deposit or withdrawal of cen at the account storage with nothing to move now shows "Not enough money to deposit." / "Not enough money to withdraw."; the original sent a short packet that the client misread (Z04-B8) (#200).
 
 ### Moving from the previous version
 
@@ -58,6 +60,7 @@ A character has an inventory: items can be moved, split, stacked, sorted, worn, 
 - A node with the Zone part reads `shn/KQItem.shn` at start-up. The data import copies the file; import the data directory again only if it is missing (#192).
 - One migration adds the columns `rename_right` and `rename_resets_relations` to the table `characters`. SQLite: nothing to do. PostgreSQL: run `bin/pinata eval "Persistence.Release.migrate()"` before the nodes start (#195).
 - A node with the Zone part reads `shn/ItemMoney.shn` at start-up. The file is one of the client tables that the data import copies; import the data directory again only if it is missing (#197).
+- One migration creates the table `account_storages`. SQLite: nothing to do. PostgreSQL: run `bin/pinata eval "Persistence.Release.migrate()"` before the nodes start (#200).
 
 ## 0.2.0 – Enter the world (2026-11-27)
 

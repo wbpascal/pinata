@@ -93,7 +93,7 @@ defmodule Replay.Masks do
        "uninitialised memory (no bug id; Z12 §6, capture-validation batch 1): the original writes only bit 0 of the flag, bits 1 to 7 keep the shared send buffer; the rebuild sends 0"},
       {Proto.Packets.ItemSellItemInsertCmd, {:from, &Replay.Items.sell_tail/1},
        "uninitialised memory (P02-B16): the original sends a fixed 105 bytes, the bytes behind the item's attribute keep the shared send buffer; the rebuild sends 0"},
-      {Replay.Unbuilt.MenuOpenstorageCmd, {:last, 1},
+      {Proto.Packets.MenuOpenstorageCmd, {:last, 1},
        "uninitialised memory (P02-B17): the original adds one unwritten byte behind the items of a storage page; the rebuild sends 0"}
     ]
 

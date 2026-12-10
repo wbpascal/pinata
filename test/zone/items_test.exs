@@ -428,4 +428,57 @@ defmodule Zone.ItemsTest do
     assert %Instance{lot: 4, attr: %ItemAttr.Lot{lot: 4}} = Items.with_lot(potion, 4)
     assert Items.cell_change({9, 0}, {9, 0}, Items.with_lot(potion, 6)) |> hex() == "013000240024ac0d06"
   end
+
+  describe "the account storage" do
+    defp loaded_rows, do: [row(6, 0, 750), row(6, 35, 3500, %{lot: 20}), row(6, 36, 3004), row(6, 3, @no_row)]
+
+    test "open_storage/2 puts one occupant per row and the cen; close_storage/1 drops both" do
+      base = items([row(9, 0, 3500, %{lot: 3}), row(6, 9, 750)])
+      opened = Items.open_storage(base, %{cen: 1000, instances: loaded_rows()})
+
+      assert opened.storage_cen == 1000
+      # the old cells of box 6 are replaced, box 9 is kept
+      assert {:error, :empty} = Items.fetch(opened, 6, 9)
+      assert {:ok, %Instance{item_id: 750}} = Items.fetch(opened, 6, 0)
+      assert {:error, :unknown} = Items.fetch(opened, 6, 3)
+      assert {:ok, %Instance{}} = Items.fetch(opened, 9, 0)
+
+      closed = Items.close_storage(opened)
+      assert closed.storage_cen == :closed
+      assert closed.cells == base.cells |> Map.delete({6, 9})
+      assert Items.close_storage(closed) == closed
+      assert items([]).storage_cen == :closed
+    end
+
+    test "put_storage_cen/2, storage_size/0 and storage_pages/0" do
+      opened = Items.open_storage(items([]), %{cen: 5, instances: []})
+      assert Items.put_storage_cen(opened, 9).storage_cen == 9
+      assert {Items.storage_size(), Items.storage_pages()} == {72, 4}
+    end
+
+    test "storage_packets/1: four pages in order, page borders at 35 and 36, no unknown item, one byte 0" do
+      opened = Items.open_storage(items([]), %{cen: 1000, instances: loaded_rows()})
+      packets = Items.storage_packets(opened)
+
+      assert Enum.map(packets, &{&1.cen, &1.pages, &1.page, &1.open_type, &1.count}) ==
+               [{1000, 0x10, 0, 0, 2}, {1000, 0x10, 1, 0, 1}, {1000, 0x10, 2, 0, 0}, {1000, 0x10, 3, 0, 0}]
+
+      [page0, page1, page2, _page3] = packets
+      assert page2.items == <<0>>
+      assert :binary.last(page0.items) == 0
+
+      # the record of 3500 x 20 in slot 35 is the one of 0x1047: size, location 0x1823, item, lot
+      assert page0.items =~ <<0x05, 0x23, 0x18, 0xAC, 0x0D, 0x14, 0>>
+      assert page1.count == 1
+      assert binary_part(page1.items, 1, 2) == <<0x24, 0x18>>
+    end
+
+    test "skipped/2 counts one box" do
+      opened = Items.open_storage(items([row(9, 0, @no_row)]), %{cen: 0, instances: loaded_rows()})
+      assert Items.skipped(opened, 6) == %{unknown: 1, invalid: 0}
+      assert Items.skipped(opened, 9) == %{unknown: 1, invalid: 0}
+      assert Items.skipped(opened) == %{unknown: 2, invalid: 0}
+      assert Items.skipped(opened, 8) == %{unknown: 0, invalid: 0}
+    end
+  end
 end
