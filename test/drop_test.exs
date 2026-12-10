@@ -1,8 +1,10 @@
 defmodule DropTest do
-  # End-to-end over real sockets: drop, destroy and ground items between test clients on RouN with the test clock.
-  # Bytes from test/replay/transcripts: the drop of 26_12_04_53_items-bound-storage-arrange-equip-briefs (line 875 the
-  # drop menu) and the destroy of 26_11_15_21_items-drop-split-storage-use-shop (lines 1298 and 1303); only the
-  # handles are the server's own.
+  # End-to-end over real sockets: drop, destroy, pick-up and ground items between test clients on RouN with the test
+  # clock. Bytes from test/replay/transcripts: the drop of 26_12_04_53_items-bound-storage-arrange-equip-briefs (line 875
+  # the drop menu; lines 3116, 3448 to 3454 and 3831 the pick-up refused for the right, by the other player and in
+  # another dimension) and the destroy and the pick-up of 26_11_15_21_items-drop-split-storage-use-shop (lines 1298 and
+  # 1303 the destroy, 1113 to 1118 the merge, 4029 the KQ limit, 4315 the full inventory); only the handles, names and
+  # cells are the server's own.
   use ExUnit.Case, async: false
   import TestDriver, only: [in_world: 4, endpoints: 0, wait_until: 1, leave!: 1]
 
@@ -88,12 +90,17 @@ defmodule DropTest do
     attrs = Map.merge(%{slot: 0, name: name, login_map: "RouN", login_x: x, login_y: y, hp: 52, sp: 10}, attrs)
     c = Factory.character(id, attrs)
 
-    for {slot, item_id, lot} <- items,
-        do:
-          Factory.item_instance(%{owner: {:character, c.id}, box: 9, slot: slot, item_id: item_id, lot: lot, attr: nil})
+    for item <- items do
+      {slot, item_id, lot, attr} = with_attr(item)
+      Factory.item_instance(%{owner: {:character, c.id}, box: 9, slot: slot, item_id: item_id, lot: lot, attr: attr})
+    end
 
     in_world(endpoints(), account, name, sync: :burst)
   end
+
+  # an item of `enter/5`: `{slot, item_id, lot}` with the default attribute, or with the wire attribute as a fourth element
+  defp with_attr({slot, item_id, lot}), do: {slot, item_id, lot, nil}
+  defp with_attr({_slot, _item_id, _lot, _attr} = item), do: item
 
   # A with LeatherBoots in box 9, slot 4 at the captured spot, B in sight; the appears of the entry are read
   defp two(a_attrs \\ %{}, a_items \\ [{4, 0, 1}]) do
@@ -105,23 +112,26 @@ defmodule DropTest do
     {%{a | zone: a_zone}, %{b | zone: b_zone}}
   end
 
-  defp dropped(handle, dropper, attr),
-    do: <<0x0A, 0x1C, handle::little-16, 0::little-16, 7238::little-32, 8952::little-32, dropper::little-16, attr>>
+  defp dropped(handle, dropper, attr, item_id \\ 0),
+    do:
+      <<0x0A, 0x1C, handle::little-16, item_id::little-16, 7238::little-32, 8952::little-32, dropper::little-16, attr>>
 
   defp ground_handle(map), do: map |> :sys.get_state() |> Map.fetch!(:ground_items) |> Map.keys() |> hd()
 
-  # drop of LeatherBoots by A with OK; A's and B's bodies after it
-  defp drop!(a, b, map) do
-    {[menu, ack], a_zone} = a.zone |> send!(@drop_req) |> bodies!()
-    assert menu == @drop_menu
+  # drop of the item of slot 4 by A with OK (LeatherBoots unless `req` and `item_id` say another); A's and B's bodies
+  # after it
+  defp drop!(a, b, map, req \\ @drop_req, item_id \\ 0) do
+    {[menu, ack], a_zone} = a.zone |> send!(req) |> bodies!()
+    assert op(menu) == 0x3C01
+    if item_id == 0, do: assert(menu == @drop_menu)
     assert ack == @ok
     b_zone = nothing!(b.zone)
 
     {bodies, a_zone} = a_zone |> send!(<<0x02, 0x3C, 0>>) |> bodies!()
     item = ground_handle(map)
-    assert bodies == [@emptied, dropped(item, a.handle, 8), @ok]
+    assert bodies == [@emptied, dropped(item, a.handle, 8, item_id), @ok]
     {[other], b_zone} = bodies!(b_zone)
-    assert other == dropped(item, a.handle, 0)
+    assert other == dropped(item, a.handle, 0, item_id)
     {item, %{a | zone: a_zone}, %{b | zone: b_zone}}
   end
 
@@ -247,6 +257,166 @@ defmodule DropTest do
     assert busy == <<0x08, 0x30, 0xC1, 0x13>>
     nothing!(a_zone)
     leave!([a, b])
+  end
+
+  describe "pick-up" do
+    # 0x3009 {handle}
+    defp pick(handle), do: <<0x09, 0x30, handle::little-16>>
+
+    # 0x300A {item_id, lot, error, handle}
+    defp ack(item_id, lot, error, handle),
+      do: <<0x0A, 0x30, item_id::little-16, lot::little-32, error::little-16, handle::little-16>>
+
+    # 0x3014 {picker (20 bytes), item_id, lot}
+    defp someone(name, item_id, lot),
+      do: <<0x14, 0x30>> <> String.pad_trailing(name, 20, <<0>>) <> <<item_id::little-16, lot::little-32>>
+
+    defp gone(handle), do: <<0x05, 0x18, handle::little-16>>
+
+    # the right of the dropper ends at 25 s of the test clock; both read the re-broadcast
+    defp right_ended!(a, b) do
+      TestClock.set(25_000_000)
+      {[_], a_zone} = bodies!(a.zone)
+      {[_], b_zone} = bodies!(b.zone)
+      {%{a | zone: a_zone}, %{b | zone: b_zone}}
+    end
+
+    # the item bytes of the captured 0x3001 of the pick-up of boots (26_12_04_53, line 3454), after its two locations
+    @boots_item Base.decode16!("01240124000000000000000000000000000001", case: :lower) |> binary_part(4, 15)
+
+    test "the empty cell, by the other player after the right ended", %{map: map} do
+      {a, b} = two(%{}, [{4, 0, 1, binary_part(@boots_item, 2, 13)}])
+      {item, a, b} = drop!(a, b, map)
+      {a, b} = right_ended!(a, b)
+
+      {bodies, b_zone} = b.zone |> send!(pick(item)) |> bodies!()
+      assert bodies == [<<0x01, 0x30, 0x00, 0x24, 0x00, 0x24>> <> @boots_item, ack(0, 1, 0x341, 0xFFFF), gone(item)]
+
+      {bodies, a_zone} = bodies!(a.zone)
+      assert bodies == [someone("Bobby", 0, 1), gone(item)]
+      assert :sys.get_state(map).ground_items == %{}
+      nothing!(a_zone)
+      nothing!(b_zone)
+      leave!([a, b])
+    end
+
+    test "the merge: 3 potions onto a stack of 10", %{map: map} do
+      {a, b} = two(%{}, [{0, 3500, 10}, {4, 3500, 3}])
+      req = <<0x07, 0x30, 0x2404::little-16, 3::little-32, 7244::little-32, 8954::little-32>>
+      {item, a, b} = drop!(a, b, map, req, 3500)
+
+      {bodies, a_zone} = a.zone |> send!(pick(item)) |> bodies!()
+
+      assert bodies == [
+               <<0x01, 0x30, 0x00, 0x24, 0x00, 0x24, 0xAC, 0x0D, 0x0D>>,
+               ack(3500, 3, 0x341, 0xFFFF),
+               gone(item)
+             ]
+
+      {bodies, b_zone} = bodies!(b.zone)
+      assert bodies == [someone("Alice", 3500, 3), gone(item)]
+      nothing!(a_zone)
+      nothing!(b_zone)
+      leave!([a, b])
+    end
+
+    test "no pick-up right: 0x345 and nothing to the dropper", %{map: map} do
+      {a, b} = two()
+      {item, a, b} = drop!(a, b, map)
+      {bodies, b_zone} = b.zone |> send!(pick(item)) |> bodies!()
+      assert bodies == [ack(0xFFFF, 0, 0x345, 0xFFFF)]
+      assert Map.has_key?(:sys.get_state(map).ground_items, item)
+      nothing!(a.zone)
+      nothing!(b_zone)
+      leave!([a, b])
+    end
+
+    test "farther than 125 units: 0x344 (the real client walks to the item)", %{map: map} do
+      a = enter("alice", "Alice", @spot, [{4, 0, 1}])
+      b = enter("bobby", "Bobby", {7400, 8952})
+      {_, a_zone} = bodies!(a.zone)
+      {_, b_zone} = bodies!(b.zone)
+      TestClock.set(5_000_000)
+      {item, a, b} = drop!(%{a | zone: a_zone}, %{b | zone: b_zone}, map)
+      {a, b} = right_ended!(a, b)
+
+      {bodies, b_zone} = b.zone |> send!(pick(item)) |> bodies!()
+      assert bodies == [ack(0xFFFF, 0, 0x344, 0xFFFF)]
+      assert Map.has_key?(:sys.get_state(map).ground_items, item)
+      nothing!(a.zone)
+      nothing!(b_zone)
+      leave!([a, b])
+    end
+
+    test "another dimension: 0x343", %{map: map} do
+      b = enter("bobby", "Bobby", @spot, [{4, 0, 1}], %{admin_level: 100})
+      a = enter("alice", "Alice", {7300, 8952})
+      {_, a_zone} = bodies!(a.zone)
+      {_, b_zone} = bodies!(b.zone)
+      TestClock.set(5_000_000)
+      {item, b, a} = drop!(%{b | zone: b_zone}, %{a | zone: a_zone}, map)
+      {_, b_zone} = b.zone |> send!(line("&dimension 1")) |> bodies!()
+
+      {bodies, b_zone} = b_zone |> send!(pick(item)) |> bodies!()
+      assert bodies == [ack(0xFFFF, 0, 0x343, 0xFFFF)]
+      assert Map.has_key?(:sys.get_state(map).ground_items, item)
+      nothing!(b_zone)
+      leave!([a, b])
+    end
+
+    test "an unknown handle: 0x34B with the requested handle" do
+      {a, b} = two()
+      {bodies, a_zone} = a.zone |> send!(pick(13_499)) |> bodies!()
+      assert bodies == [ack(0xFFFF, 0, 0x34B, 13_499)]
+      nothing!(a_zone)
+      nothing!(b.zone)
+      leave!([a, b])
+    end
+
+    test "the pick-up limit of a kingdom quest item: 0x34A, the item stays", %{map: map} do
+      {a, b} = two(%{}, [{4, 57_001, 1}, {5, 57_001, 1}])
+      {item, a, b} = drop!(a, b, map, @drop_req, 57_001)
+
+      {bodies, a_zone} = a.zone |> send!(pick(item)) |> bodies!()
+      assert bodies == [ack(0xFFFF, 0, 0x34A, 0xFFFF)]
+      assert Map.has_key?(:sys.get_state(map).ground_items, item)
+      nothing!(a_zone)
+      nothing!(b.zone)
+      leave!([a, b])
+    end
+
+    test "a full inventory: 0x346", %{map: map} do
+      a = enter("alice", "Alice", @spot, [{4, 0, 1}])
+      b = enter("bobby", "Bobby", {7300, 8952}, for(slot <- 0..47, do: {slot, 0, 1}))
+      {_, a_zone} = bodies!(a.zone)
+      {_, b_zone} = bodies!(b.zone)
+      TestClock.set(5_000_000)
+      {item, a, b} = drop!(%{a | zone: a_zone}, %{b | zone: b_zone}, map)
+      {a, b} = right_ended!(a, b)
+
+      {bodies, b_zone} = b.zone |> send!(pick(item)) |> bodies!()
+      assert bodies == [ack(0xFFFF, 0, 0x346, 0xFFFF)]
+      assert Map.has_key?(:sys.get_state(map).ground_items, item)
+      nothing!(a.zone)
+      nothing!(b_zone)
+      leave!([a, b])
+    end
+
+    test "a race: the first pick-up wins, the second is 0x34B with the item handle", %{map: map} do
+      {a, b} = two()
+      {item, a, b} = drop!(a, b, map)
+      {a, b} = right_ended!(a, b)
+
+      {[_, ok, _], a_zone} = a.zone |> send!(pick(item)) |> bodies!()
+      assert ok == ack(0, 1, 0x341, 0xFFFF)
+      {bodies, b_zone} = b.zone |> send!(pick(item)) |> bodies!()
+
+      assert bodies == [someone("Alice", 0, 1), gone(item), ack(0xFFFF, 0, 0x34B, item)]
+
+      nothing!(a_zone)
+      nothing!(b_zone)
+      leave!([a, b])
+    end
   end
 
   defp decoded(body) do

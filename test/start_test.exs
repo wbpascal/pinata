@@ -179,7 +179,7 @@ defmodule Pinata.StartTest do
 
     tables = ["shn/ItemInfo.shn", "shn/ItemInfoServer.shn", "shn/BelongTypeInfo.shn", "shn/UseClassTypeInfo.shn"]
 
-    for rel <- tables ++ ["shn/ItemMoney.shn", "shn/ItemSort.shn"] do
+    for rel <- tables ++ ["shn/ItemMoney.shn", "shn/ItemSort.shn", "shn/KQItem.shn"] do
       {path, off} = move_away(rel)
       assert start_error() =~ "#{rel}: file not found"
       File.rename!(off, path)

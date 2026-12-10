@@ -35,6 +35,7 @@ defmodule Zone do
       GameData.ItemSort,
       GameData.BelongTypeInfo,
       GameData.ItemMoney,
+      GameData.KQItem,
       GameData.UseClassTypeInfo,
       GameData.ItemUseEffect,
       GameData.ActiveSkill,

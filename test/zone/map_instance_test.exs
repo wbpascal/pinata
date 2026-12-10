@@ -1104,6 +1104,108 @@ defmodule Zone.MapInstanceTest do
       assert Zone.Grid.query(state.grid, {500, 500}, 10, b) == [a]
     end
 
+    # the dropper a at {500, 500} dropped boots (10 500); b is another character at a point
+    defp dropped(pid, b_point) do
+      a = in_world(pid, 1, {500, 500}, relay(:a))
+      b = in_world(pid, 2, b_point, relay(:b))
+      {:ok, [_own]} = Zone.MapInstance.drop(pid, a, boots(), @times)
+      drain(:a)
+      drain(:b)
+      {a, b}
+    end
+
+    defp both(pid, handle, item_handle) do
+      before = :sys.get_state(pid).ground_items
+      r1 = Zone.MapInstance.ground_item(pid, handle, item_handle)
+      r2 = Zone.MapInstance.pick_up(pid, handle, item_handle, 1)
+      assert :sys.get_state(pid).ground_items == before
+      {r1, r2}
+    end
+
+    test "ground_item/3 and pick_up/4 refuse in the order of the checks and change nothing", %{pid: pid} do
+      {a, b} = dropped(pid, {600, 500})
+      state = :sys.get_state(pid)
+
+      # no player in mode 1
+      {:ok, %{handle: fresh}} = Zone.MapInstance.enter(pid, %{player() | x: 0, y: 0})
+
+      for h <- [fresh, 9499] do
+        assert {{:error, :not_entered}, {:error, :not_entered}} = both(pid, h, 10_500)
+      end
+
+      # no such object
+      assert {{:error, :unknown}, {:error, :unknown}} = both(pid, a, 13_499)
+
+      # a player or an NPC
+      assert {{:error, :not_pickable}, {:error, :not_pickable}} = both(pid, a, b)
+      npc = state.npc_index |> Map.keys() |> List.first()
+      assert is_integer(npc)
+      assert {{:error, :not_pickable}, {:error, :not_pickable}} = both(pid, a, npc)
+
+      # another dimension, also for the dropper standing on the item
+      :ok = Zone.MapInstance.set_layer(pid, a, 1, 0)
+      assert {{:error, :not_pickable}, {:error, :not_pickable}} = both(pid, a, 10_500)
+      :ok = Zone.MapInstance.set_layer(pid, a, 0, 0)
+
+      # another character before the right ends
+      assert {{:error, :no_right}, {:error, :no_right}} = both(pid, b, 10_500)
+    end
+
+    test "the reach: 125 units is allowed, 126 is too far", %{pid: pid} do
+      a = in_world(pid, 1, {500, 500}, :none)
+      {:ok, [_own]} = Zone.MapInstance.drop(pid, a, boots(), @times)
+
+      :sys.replace_state(
+        pid,
+        &%{&1 | ground_items: Map.update!(&1.ground_items, 10_500, fn i -> %{i | right: :all} end)}
+      )
+
+      far = in_world(pid, 2, {626, 500}, :none)
+      near = in_world(pid, 3, {625, 500}, :none)
+
+      assert {{:error, :too_far}, {:error, :too_far}} = both(pid, far, 10_500)
+
+      assert {:ok, %Zone.GroundItem{handle: 10_500}, %Zone.Player{handle: ^near}} =
+               Zone.MapInstance.ground_item(pid, near, 10_500)
+    end
+
+    test "pick_up/4 by the dropper removes the item: 0x1805 in the reply, 0x3014 and 0x1805 to the others",
+         %{pid: pid} do
+      {a, b} = dropped(pid, {600, 500})
+      {:ok, player} = Zone.MapInstance.player(pid, a)
+
+      assert {:ok, [%Proto.Packets.MapLogoutCmd{handle: 10_500}]} = Zone.MapInstance.pick_up(pid, a, 10_500, 1)
+
+      assert_receive {:b,
+                      {:packets,
+                       [
+                         %Proto.Packets.ItemSomeonepickCmd{picker: name, item_id: 0, lot: 1},
+                         %Proto.Packets.MapLogoutCmd{handle: 10_500}
+                       ]}}
+
+      assert name == player.character.name
+      refute_receive {:a, _}, 50
+      state = :sys.get_state(pid)
+      assert state.ground_items == %{}
+      assert Zone.Grid.query(state.grid, {500, 500}, 10, b) == [a]
+      assert {:error, :unknown} = Zone.MapInstance.pick_up(pid, a, 10_500, 1)
+    end
+
+    test "pick_up/4 with another key is :unknown and the item stays", %{pid: pid} do
+      {a, _b} = dropped(pid, {600, 500})
+      assert {:error, :unknown} = Zone.MapInstance.pick_up(pid, a, 10_500, 2)
+      assert %{10_500 => _} = :sys.get_state(pid).ground_items
+      refute_receive {:b, _}, 50
+    end
+
+    test "after the right ends another character picks up", %{pid: pid} do
+      {_a, b} = dropped(pid, {600, 500})
+      assert {:error, :no_right} = Zone.MapInstance.pick_up(pid, b, 10_500, 1)
+      TestClock.set(1_000_000 + 20_000_000)
+      assert {:ok, [%Proto.Packets.MapLogoutCmd{handle: 10_500}]} = Zone.MapInstance.pick_up(pid, b, 10_500, 1)
+      assert :sys.get_state(pid).ground_items == %{}
+    end
+
     test "ground items are gone after a restart of the instance", %{pid: pid} do
       a = in_world(pid, 1, {500, 500}, :none)
       {:ok, [_]} = Zone.MapInstance.drop(pid, a, boots(), @times)

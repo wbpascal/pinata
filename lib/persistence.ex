@@ -463,6 +463,37 @@ defmodule Persistence do
     run_items("return_dropped_item", [{:create, new}], log)
   end
 
+  @typedoc "Where a picked-up item goes: its own row in the cell of the instance, or onto a held stack."
+  @type pick_target :: :cell | {:stack, held_item()}
+
+  @doc """
+  Stores a picked-up ground item in one transaction, with one `item_picked_up` game log row. `:cell` creates the row
+  under the instance's own key in its box and slot; `{:stack, held}` adds the instance's lot to the held stack and
+  creates no row (the instance's key ends; the log row names both keys). `{:error, :mismatch}` when, for `:cell`, the
+  cell or the key is taken, and for a stack, when the stored stack is not the held one; nothing is written then.
+  """
+  @spec pick_up_item(item_owner(), item_instance(), pick_target(), String.t()) ::
+          :ok | {:error, :mismatch | :database}
+  def pick_up_item(owner, instance, :cell, map) do
+    new =
+      Map.merge(
+        owner,
+        Map.take(instance, [:key, :box, :slot, :item_id, :lot, :upgrade, :expires_at, :attributes])
+      )
+
+    log = fn _keys -> [ground_item_log(:item_picked_up, owner, instance, map)] end
+    run_items("pick_up_item", [{:create, new}], log)
+  end
+
+  def pick_up_item(owner, instance, {:stack, held}, map) do
+    after_lot = held.lot + instance.lot
+    {type, row} = ground_item_log(:item_picked_up, owner, instance, map)
+
+    details = %{"into_key" => held.key, "box" => held.box, "slot" => held.slot, "lot_after" => after_lot}
+    log = fn _keys -> [{type, %{row | details: details}}] end
+    run_items("pick_up_item", [{:change, expected(owner, held), %{lot: after_lot}}], log)
+  end
+
   defp delete_item(operation, type, owner, instance, map) do
     expected = Map.merge(owner, Map.take(instance, [:key, :box, :slot, :lot]))
     log = fn _keys -> [ground_item_log(type, owner, instance, map)] end

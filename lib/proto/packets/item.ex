@@ -45,6 +45,48 @@ defmodule Proto.Packets.ItemDropAck do
   field :error, :u16
 end
 
+defmodule Proto.Packets.ItemPickReq do
+  @moduledoc """
+  0x3009 NC_ITEM_PICK_REQ, client to server: pick up the ground item with this object handle (`Zone.PickUp`).
+  `handle` is client input: the server uses it only as a key of the map instance's objects.
+  """
+  use Proto.Packet, opcode: 0x3009
+  # official: itemhandle
+  field :handle, :u16
+end
+
+defmodule Proto.Packets.ItemPickAck do
+  @moduledoc """
+  0x300A NC_ITEM_PICK_ACK, server to client: the answer to `0x3009`. `error` `0x341` is success: `item_id` and `lot`
+  name the picked item, `handle` is `0xFFFF`. A refusal has `item_id` `0xFFFF` and `lot` 0, with the code `0x342`
+  (the player is not on the map), `0x343` (another dimension, or not a ground item), `0x344` (farther than 125
+  units), `0x345` (no pick-up right), `0x346` (inventory full), `0x34A` (over the pick-up limit of a kingdom quest
+  item) or `0x34B` (no such ground item; the only refusal that carries the requested handle, so that the client
+  removes its stale drop).
+  """
+  use Proto.Packet, opcode: 0x300A
+  # official: itemid
+  field :item_id, :u16
+  field :lot, :u32
+  field :error, :u16
+  # official: itemhandle
+  field :handle, :u16
+end
+
+defmodule Proto.Packets.ItemSomeonepickCmd do
+  @moduledoc """
+  0x3014 NC_ITEM_SOMEONEPICK_CMD, server to client: another player in sight picked up an item (`picker` is its
+  character name, `item_id` and `lot` the item).
+  """
+  use Proto.Packet, opcode: 0x3014
+  # official: pickerID
+  field :picker, {:char, 20}
+  # official: itemID
+  field :item_id, :u16
+  # official: nItemLot
+  field :lot, :u32
+end
+
 defmodule Proto.Packets.ItemBreaksuccessCmd do
   @moduledoc "0x3024 NC_ITEM_BREAKSUCCESS_CMD, server to client: the item was destroyed."
   use Proto.Packet, opcode: 0x3024

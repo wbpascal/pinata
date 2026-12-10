@@ -1,14 +1,14 @@
 # Flow modules of the Zone connection
 
 The rule for every request of the client on the Zone connection that is more than one packet in and one packet out:
-map changes, GM commands, NPC menus, ground-item drop and destroy, soul stones, merchant trade, inventory moves, the
-auto-arrange, item use and item renaming are built.
+map changes, GM commands, NPC menus, ground-item drop, pick-up and destroy, soul stones, merchant trade, inventory
+moves, the auto-arrange, item use and item renaming are built.
 
 ## What a flow is
 
 A flow is one request of the client on the Zone connection, from its packet to its answer: the check of the packet,
 the effect on the map instance, the cluster or the database, and the answer packets and log lines. Each flow lives in
-one module of the `Zone` part. Ten are built:
+one module of the `Zone` part. Eleven are built:
 
 | Flow | Module | Tag | Diagram |
 |---|---|---|---|
@@ -16,6 +16,7 @@ one module of the `Zone` part. Ten are built:
 | GM commands: the frame, `&adminlevel`, `&hide`, `&show`, `&dimension`, `&kickout`, `&sethp`, `&setsp`; the item flows `&makeitem`, `&getmoney`, `&cleariv` | `Zone.GmCommand` | `:gm` | [`flows/gm-commands.md`](flows/gm-commands.md) |
 | NPC menu and the open NPC: click `0x200A`, answer `0x201D`, end of trade `0x200B`, the shop windows | `Zone.NpcMenu` | `:npc` | [`flows/npc-menu.md`](flows/npc-menu.md) |
 | drop and destroy of an item: `0x3007`, the answer `0x3C02` to an item menu | `Zone.Drop` | `:drop` | [`flows/ground-items.md`](flows/ground-items.md) |
+| pick-up of a ground item: `0x3009` | `Zone.PickUp` | `:pick_up` | [`flows/ground-items.md`](flows/ground-items.md) |
 | soul stones: window `0x3C05`, purchase `0x5001` / `0x5002`, use `0x5007` / `0x5009`, the queue timer | `Zone.SoulStone` | `:soul_stone` | [`flows/soul-stones.md`](flows/soul-stones.md) |
 | shop: buy `0x3003`, sell `0x3006` | `Zone.ShopTrade` | `:shop` | [`flows/shop.md`](flows/shop.md) |
 | rename item: `0xB410` gives the rename right | `Zone.RenameItem` | `:rename_item` | [`flows/character-rename.md`](flows/character-rename.md) |
@@ -72,7 +73,7 @@ The handler names no request and no result of a flow.
   `{:item, kind, instance, opened_at}`, a gate menu the 3-tuple of `Zone.Link`); `Zone.SoulStone`: `stone_timers` and
   `items` after a successful write (it sets `npc` only through `Zone.NpcMenu.opened/4` and
   `Zone.NpcMenu.result/2`); `Zone.ShopTrade`, `Zone.ItemMove` and `Zone.RenameItem`: `items`; `Zone.ItemUse`:
-  `items`, `cooldowns`; `Zone.Arrange`: `items`, `arranged_at`).
+  `items`, `cooldowns`; `Zone.Arrange`: `items`, `arranged_at`; `Zone.PickUp`: `items`).
 - One flow hands over to another only by returning the other's effect (`&linkto`: `Zone.GmCommand.packet/2` returns
   `Zone.Link.linkto/3`; the click on a Gate NPC: `Zone.NpcMenu.result/2` returns the result of `Zone.Link.click/3`,
   a pure function; the click on a soul stone merchant: `Zone.NpcMenu.result/2` returns the result of
@@ -128,11 +129,17 @@ requires a guarded put-back with its own game log row; an unavailable map instan
 put-back. `Zone.Items` supplies the shared item state, `belong/1`, `stored/1` and its `delete/3` operation, alongside
 the helpers used by the other item flows.
 
+The pick-up flow (`Zone.PickUp`, [`flows/ground-items.md`](flows/ground-items.md)) calls the map instance twice around
+its checks on the item state: first for the ground item with the four checks (`Zone.Presence.ground_item/2`), then,
+after the limit and room checks, to take it (`Zone.Presence.pick_up/3`: the same checks and the removal, which decides
+a race). One `Persistence` call follows the take; a failed insert closes the connection and the item is not put back.
+This flow calls the map instance before `Persistence`; `Zone.Drop` calls `Persistence` first.
+
 ## Testing a flow
 
 A flow is tested through its own module, without sockets (`test/zone/link_test.exs`,
 `test/zone/gm_command_flow_test.exs`, `test/zone/npc_menu_test.exs`, `test/zone/drop_test.exs`,
-`test/zone/shop_trade_test.exs`,
+`test/zone/pick_up_test.exs`, `test/zone/shop_trade_test.exs`,
 `test/zone/soul_stone_test.exs`, `test/zone/rename_item_test.exs`, `test/zone/item_use_test.exs`,
 `test/zone/item_move_test.exs`, `test/zone/arrange_test.exs`). The test process is
 the connection: it enters a character into a map instance of world 200 (`Zone.Presence.enter/3`,
