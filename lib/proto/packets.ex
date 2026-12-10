@@ -161,6 +161,8 @@ defmodule Proto.Packets do
     0x3025 => Proto.Packets.ItemBreakfailCmd,
     0x302C => Proto.Packets.ItemRewardinvenopenReq,
     0x302D => Proto.Packets.ItemRewardinvenopenAck,
+    0x304A => Proto.Packets.ItemAutoArrangeInvenReq,
+    0x304B => Proto.Packets.ItemAutoArrangeInvenAck,
     0x3C01 => Proto.Packets.MenuServermenuReq,
     0x3C02 => Proto.Packets.MenuServermenuAck,
     0x3C05 => Proto.Packets.MenuShopopensoulstoneCmd,

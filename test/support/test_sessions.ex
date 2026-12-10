@@ -2,7 +2,9 @@ defmodule TestSessions do
   @moduledoc """
   Waits until no session process (`:pg` group `{:session, _}`) is left on the Login, WorldManager and Zone node. A
   Zone connection of the previous test saves while it ends; the factories reuse character ids, so a late save would
-  overwrite the next test's character. Every test that empties the accounts table calls `empty_accounts/0`.
+  overwrite the next test's character. Every test that empties the accounts table calls `empty_accounts/0`, which
+  also empties `game_log`: the log has no foreign key, so it outlives its characters, and later tests get their
+  character ids again.
   """
 
   @doc """
@@ -38,14 +40,20 @@ defmodule TestSessions do
 
   @doc """
   Empties the accounts table (characters and items go with their account) after `wait_none/0`. The only place of
-  the tests that empties it (`test/test_sessions_test.exs` checks that): a Zone connection of the test before
-  saves while it ends, and a save after the delete finds no row and writes `save at leave failed: ..., character
-  not found` into the output of the next test.
+  the tests that empties the accounts table (`test/test_sessions_test.exs` checks that): a Zone connection of the
+  test before saves while it ends, and a save after the delete finds no row and writes `save at leave failed: ...,
+  character not found` into the output of the next test.
+
+  It also empties `game_log`. The game log has no foreign key and so outlives its characters, while character ids
+  are used again by later tests: the explicit ids of the setups on both adapters, and on PostgreSQL also the
+  sequence ids, because `Factory.character/2` sets the sequence to the highest id present. Without it a test that
+  reads `game_log` by character id sees the rows of an earlier test.
   """
   @spec empty_accounts() :: :ok
   def empty_accounts do
     :ok = wait_none()
     _ = Persistence.Repo.active().query!("DELETE FROM accounts")
+    _ = Persistence.Repo.active().query!("DELETE FROM game_log")
     :ok
   end
 

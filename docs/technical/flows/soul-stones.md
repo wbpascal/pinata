@@ -48,9 +48,14 @@ sequenceDiagram
         Z->>P: use_soul_stone(owner, :hp, expected stones)
         P-->>Z: :ok (update and game log row soul_stone_used)
         Z->>M: action {:soul_stone, :hp, heal}
-        M->>B: 0x500B {handle of the user}
-        M->>Z: 0x240E {hp, order}
-        Z->>C: 0x5008, 0x240E {hp, order}
+        alt the map instance is dead, or does not answer in 5 s
+            Note over Z: close, one warning line (map instance lost / map instance did not answer), nothing sent
+            Note over Z, P: the stone stays spent, the row soul_stone_used stays
+        else
+            M->>B: 0x500B {handle of the user}
+            M->>Z: 0x240E {hp, order}
+            Z->>C: 0x5008, 0x240E {hp, order}
+        end
     else 5 s to 7 s after the last use
         Note over Z: queued: Clock.send_after(self, {:timer, {:soul_stone, :hp}}, rest)
         Z-->>Z: {:timer, {:soul_stone, :hp}} at 7 s
@@ -131,7 +136,13 @@ the user does not (capture-validation §27.8). A failed write closes the connect
 `soul stone use failed: character <id>, database failure` or `…, the stored soul stones differ`; nothing is healed.
 
 A map instance found dead closes the connection with `map instance lost`, one that does not answer in 5 s with
-`map instance did not answer` (`Zone.Handler`).
+`map instance did not answer` (`Zone.Handler`, one `warning` line, nothing sent). When this happens at the heal,
+after the write, **the stone stays spent** and its game log row `soul_stone_used` stays; this holds for a use at
+once and for a queued use that fires. A dead map instance lost the live player anyway; a silent one has the heal
+in its mailbox and heals the player (and sends `0x500B` / `0x500C` to the players in sight) when it runs again.
+The order and its reasons are those of item use ([`item-use.md`](item-use.md), "A map instance that fails after the
+write"; issue 237). The original spends the stone and heals in memory in one step (`sp_HPStoneUse`, Z04 §13.2) and
+has no such gap.
 
 ## Differences from the original
 
