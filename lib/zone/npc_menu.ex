@@ -48,7 +48,10 @@ defmodule Zone.NpcMenu do
   Wherever the open NPC is cleared or replaced on a connection that stays open, `closed/1` does it: it also drops
   the account storage of the item state (`Zone.Items.close_storage/1`).
 
-  Absent until their issues: `0x305B` at shop open (198), the quest dialog
+  The shop window of an `Item` or `Weapon` merchant is followed by the buy-back list `0x305B` of `Zone.BuyBack`
+  when the list is not empty.
+
+  Absent until their issues: the quest dialog
   `0x4401` (milestone 5), script menus `0x2073`.
   """
 
@@ -233,7 +236,8 @@ defmodule Zone.NpcMenu do
   defp merchant(state, %Zone.Npc{row: row} = npc, kind, point) do
     case Zone.Shop.goods(row.mob_name) do
       {:ok, goods} ->
-        {opened(state, npc, {:merchant, kind}, point), [{:send, Zone.Shop.window(kind, npc.handle, goods)}]}
+        state = opened(state, npc, {:merchant, kind}, point)
+        {state, [{:send, Zone.Shop.window(kind, npc.handle, goods)}] ++ Zone.BuyBack.opened(state, kind)}
 
       :error ->
         {state, [{:log, :debug, "merchant #{row.mob_name} on map #{row.map} has no shop list"}]}

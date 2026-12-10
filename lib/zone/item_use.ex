@@ -47,7 +47,10 @@ defmodule Zone.ItemUse do
   time, the inventory size (a slot beyond it in box 9 answers `0x703`, not `0x702`).
 
   A stored instance that differs from the item state (`{:error, :mismatch}`) or a database failure closes the
-  connection with one `error` line and sends nothing. A player found off the map drops the use with a `debug` line.
+  connection with one `error` line and sends nothing. A map instance that is dead or does not answer the heal after
+  the write closes the connection with the one `warning` line of `Zone.Handler` (`map instance lost` / `map instance
+  did not answer`); the piece stays spent and its game log row `item_used` stays (flow document, "A map instance that
+  fails after the write"). A player found off the map drops the use with a `debug` line.
   `0x3019` is accepted and does nothing.
   """
 
@@ -267,7 +270,9 @@ defmodule Zone.ItemUse do
     end
   end
 
-  # the piece is spent: a lost or silent map instance closes the connection, the handler answers it
+  # The piece is spent (ADR 0015: database first). A map instance that is dead or silent now closes the connection
+  # (Zone.Handler), and the piece stays spent: a dead instance lost the live player anyway, a silent one still has
+  # the heal in its mailbox (docs/technical/flows/item-use.md, "A map instance that fails after the write").
   defp heal(p, instance, hp, sp, skill, ready_at) do
     case Zone.Presence.heal(p, hp, sp) do
       {:ok, packets} -> {:used, instance, packets, skill, ready_at}

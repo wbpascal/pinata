@@ -315,4 +315,76 @@ defmodule Persistence.ItemMovesTest do
     assert [_, _, %{details: %{"from_key" => _, "box" => 9, "slot" => 9}}, %{details: %{"box" => 6, "slot" => 8}}] =
              log_rows()
   end
+
+  # the final state of an auto-arrange: slots 0 to 5 hold A (3500 x10), B (3500 x10), C (250), D (251), E (252),
+  # F (3500 x5); A merges into B (deleted, B 20), C, D and E rotate (slots 2 -> 3 -> 4 -> 2), F moves to slot 0 with
+  # its lot changed to 7 and B keeps its slot with a lot change
+  defp arrangement(c) do
+    held =
+      seed!(c, [{0, 3500, 10}, {1, 3500, 10}, {2, 250, 1}, {3, 251, 1}, {4, 252, 1}, {5, 3500, 5}])
+
+    items = [
+      Map.put(held[0], :to, :deleted),
+      Map.put(held[1], :to, {1, 20}),
+      Map.put(held[2], :to, {3, 1}),
+      Map.put(held[3], :to, {4, 1}),
+      Map.put(held[4], :to, {2, 1}),
+      Map.put(held[5], :to, {0, 7})
+    ]
+
+    logs = [
+      %{type: :item_merged, key: held[0].key, item_id: 3500, count: 10, into_key: held[1].key},
+      %{type: :item_lot_moved, key: held[5].key, item_id: 3500, count: 2, into_key: held[1].key}
+    ]
+
+    {held, items, logs}
+  end
+
+  test "arrange_items/3 writes the final rows, parks nothing behind and writes the log rows", %{c: c, owner: owner} do
+    {held, items, logs} = arrangement(c)
+    # the keys of a map are not ordered: pass the items in reverse, the function sorts them
+    assert Persistence.arrange_items(owner, Enum.reverse(items), logs) == :ok
+
+    assert cells(c) == [{9, 0, 3500, 7}, {9, 1, 3500, 20}, {9, 2, 252, 1}, {9, 3, 250, 1}, {9, 4, 251, 1}]
+    now = held(c)
+    assert now[0].key == held[5].key
+    assert now[1].key == held[1].key
+    assert {now[2].key, now[3].key, now[4].key} == {held[4].key, held[2].key, held[3].key}
+    assert repo().all(from(i in Persistence.ItemInstance, where: i.slot < 0 or i.box == 63)) == []
+
+    assert Enum.map(log_rows(), &Map.take(&1, [:type, :item_key, :item_id, :count, :details])) == [
+             %{
+               type: "item_merged",
+               item_key: held[0].key,
+               item_id: 3500,
+               count: 10,
+               details: %{"into_key" => held[1].key}
+             },
+             %{
+               type: "item_lot_moved",
+               item_key: held[5].key,
+               item_id: 3500,
+               count: 2,
+               details: %{"into_key" => held[1].key}
+             }
+           ]
+  end
+
+  test "arrange_items/3 with a stale held item is a mismatch and changes nothing", %{c: c, owner: owner} do
+    {held, items, logs} = arrangement(c)
+    before = cells(c)
+    stale_items = List.update_at(items, 3, &stale/1)
+
+    assert Persistence.arrange_items(owner, stale_items, logs) == {:error, :mismatch}
+    assert cells(c) == before
+    assert held(c)[3].key == held[3].key
+    assert log_rows() == []
+  end
+
+  test "arrange_items/3 without logs writes no game log row", %{c: c, owner: owner} do
+    %{0 => a, 1 => b} = seed!(c, [{0, 1250, 1}, {1, 250, 1}])
+    assert Persistence.arrange_items(owner, [Map.put(a, :to, {1, 1}), Map.put(b, :to, {0, 1})], []) == :ok
+    assert cells(c) == [{9, 0, 250, 1}, {9, 1, 1250, 1}]
+    assert log_rows() == []
+  end
 end

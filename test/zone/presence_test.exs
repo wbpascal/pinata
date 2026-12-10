@@ -135,6 +135,19 @@ defmodule Zone.PresenceTest do
     assert {:error, :not_on_map} = Zone.Presence.leave(p)
   end
 
+  test "equip/3 sets the look, and is :not_on_map after a leave", %{map: map, entry: entry} do
+    p = enter!(entry)
+    {:ok, _} = Zone.Presence.login_complete(p)
+    look = Persistence.Equipment.new([%{slot: 12, item_id: 250, upgrade: 0}])
+
+    assert :ok = Zone.Presence.equip(p, look, [{12, %{item_id: 250, upgrade: 0}}])
+    assert {:ok, %Zone.Player{equipment: ^look}} = Zone.Presence.current(p)
+    assert %Zone.Player{equipment: ^look} = :sys.get_state(map).players[p.handle]
+
+    assert {:ok, _} = Zone.Presence.leave(p)
+    assert {:error, :not_on_map} = Zone.Presence.equip(p, look, [])
+  end
+
   test "leave with a failing save: the player is off the map all the same", %{map: map, cid: cid, entry: entry} do
     p = enter!(entry)
     delete_row(cid)
@@ -261,6 +274,7 @@ defmodule Zone.PresenceTest do
           move: fn -> Zone.Presence.move(p, :walk, pt, pt) end,
           stop: fn -> Zone.Presence.stop(p, pt) end,
           action: fn -> Zone.Presence.action(p, :jump) end,
+          equip: fn -> Zone.Presence.equip(p, Persistence.Equipment.new([]), []) end,
           npc: fn -> Zone.Presence.npc(p, 0) end,
           near_npc: fn -> Zone.Presence.near_npc(p, "Gate_Town") end,
           free_spot: fn -> Zone.Presence.free_spot(p) end,
@@ -304,6 +318,7 @@ defmodule Zone.PresenceTest do
           move: fn -> Zone.Presence.move(p, :walk, pt, pt) end,
           stop: fn -> Zone.Presence.stop(p, pt) end,
           action: fn -> Zone.Presence.action(p, :jump) end,
+          equip: fn -> Zone.Presence.equip(p, Persistence.Equipment.new([]), []) end,
           npc: fn -> Zone.Presence.npc(p, 0) end,
           near_npc: fn -> Zone.Presence.near_npc(p, "Gate_Town") end,
           free_spot: fn -> Zone.Presence.free_spot(p) end,

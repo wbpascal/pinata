@@ -78,12 +78,12 @@ defmodule Zone.ItemMove do
   @inventory 9
   @storage 6
 
-  @type operation ::
+  @type reloc ::
           {:move, Instance.t(), Items.cell()}
           | {:merge, source :: Instance.t(), target :: Instance.t()}
           | {:exchange, source :: Instance.t(), target :: Instance.t()}
           | {:lot_move, source :: Instance.t(), target :: Instance.t(), lot :: pos_integer()}
-          | {:split, source :: Instance.t(), Items.cell(), lot :: pos_integer()}
+  @type operation :: reloc() | {:split, source :: Instance.t(), Items.cell(), lot :: pos_integer()}
   @type reason :: :storage_closed | :box | :slot | :empty | :not_movable | :full
   @type request ::
           {Items.owner(), operation()}
@@ -165,10 +165,10 @@ defmodule Zone.ItemMove do
 
   @doc """
   The operation of a `0x300B` from one cell to another (`from != to`) of the item state, or the reason of its
-  refusal. Pure; the auto-arrange (issue 189) reuses it.
+  refusal. Pure; the auto-arrange `Zone.Arrange` reuses it.
   """
   @spec operation(Items.t(), {non_neg_integer(), non_neg_integer()}, {non_neg_integer(), non_neg_integer()}) ::
-          {:ok, operation()} | {:error, reason()}
+          {:ok, reloc()} | {:error, reason()}
   def operation(%Items{} = items, {from_box, from_slot}, {to_box, to_slot}) do
     with :ok <- box(from_box),
          :ok <- box(to_box),
@@ -268,7 +268,7 @@ defmodule Zone.ItemMove do
   (`{:error, :full}` without one).
   """
   @spec choose(Instance.t(), Instance.t(), integer(), boolean(), {:ok, non_neg_integer()} | :error) ::
-          {:ok, operation()} | {:error, :not_movable | :full}
+          {:ok, reloc()} | {:error, :not_movable | :full}
   def choose(%Instance{lot: la} = a, %Instance{lot: lb} = b, max, back?, first_empty) do
     cond do
       la + lb <= max -> {:ok, {:merge, a, b}}
@@ -282,8 +282,9 @@ defmodule Zone.ItemMove do
   defp fallback(a, b, {:ok, slot}), do: {:ok, {:move, a, {b.box, slot}}}
   defp fallback(_a, _b, :error), do: {:error, :full}
 
-  # MaxLot of ItemInfo, but never more than the wire field of the class holds
-  defp max_lot(%Instance{item_id: id, attr: %ItemAttr.Lot{class: class}}) do
+  @doc "The `MaxLot` of a stackable instance: that of `ItemInfo`, but never more than the wire field of the class holds."
+  @spec max_lot(Instance.t()) :: integer()
+  def max_lot(%Instance{item_id: id, attr: %ItemAttr.Lot{class: class}}) do
     {:ok, {info, _server}} = GameData.item(id)
     {:ok, wire} = ItemAttr.max_wire_lot(class)
     min(info.max_lot, wire)
@@ -357,6 +358,10 @@ defmodule Zone.ItemMove do
 
   defp split_sends(:lot), do: [{:send, %ItemSplitAck{error: 0x442}}]
 
+  @doc "The `0x300C` code and the log text of a refused `0x300B`."
+  @spec refusal(reason()) :: {code :: 0x20A..0x24A, text :: String.t()}
+  def refusal(reason), do: {reloc_code(reason), text(reason)}
+
   defp text(:not_in_world), do: "not in the world"
   defp text(:storage_closed), do: "the account storage is not open"
   defp text(:box), do: "not a box of a move"
@@ -420,33 +425,14 @@ defmodule Zone.ItemMove do
   @doc "The new item state and the packets of a performed item move, or the close of a failed one."
   @impl Zone.Flow
   @spec result(Zone.Handler.t(), result()) :: {Zone.Handler.t(), Zone.Flow.effects()}
-  def result(%Zone.Handler{items: %Items{} = items} = state, {:moved, s, {box, slot} = to}) do
-    from = {s.box, s.slot}
-    moved = %{s | box: box, slot: slot}
-    items = items |> Items.delete(s.box, s.slot) |> Items.put(moved)
-    {%{state | items: items}, sends([Items.cell_change(from, to, :empty), Items.cell_change(to, from, moved)], :reloc)}
-  end
+  def result(%Zone.Handler{items: %Items{} = items} = state, {:moved, s, to}), do: changed(state, items, {:move, s, to})
+  def result(%Zone.Handler{items: %Items{} = items} = state, {:merged, s, t}), do: changed(state, items, {:merge, s, t})
 
-  def result(%Zone.Handler{items: %Items{} = items} = state, {:merged, s, t}) do
-    {from, to} = {{s.box, s.slot}, {t.box, t.slot}}
-    merged = Items.with_lot(t, s.lot + t.lot)
-    items = items |> Items.delete(s.box, s.slot) |> Items.put(merged)
-    {%{state | items: items}, sends([Items.cell_change(from, to, :empty), Items.cell_change(to, from, merged)], :reloc)}
-  end
+  def result(%Zone.Handler{items: %Items{} = items} = state, {:exchanged, s, t}),
+    do: changed(state, items, {:exchange, s, t})
 
-  def result(%Zone.Handler{items: %Items{} = items} = state, {:exchanged, s, t}) do
-    {from, to} = {{s.box, s.slot}, {t.box, t.slot}}
-    {s2, t2} = {%{s | box: t.box, slot: t.slot}, %{t | box: s.box, slot: s.slot}}
-    items = items |> Items.put(s2) |> Items.put(t2)
-    {%{state | items: items}, sends([Items.cell_change(from, to, t2), Items.cell_change(to, from, s2)], :reloc)}
-  end
-
-  def result(%Zone.Handler{items: %Items{} = items} = state, {:lot_moved, s, t, n}) do
-    {from, to} = {{s.box, s.slot}, {t.box, t.slot}}
-    {s2, t2} = {Items.with_lot(s, s.lot - n), Items.with_lot(t, t.lot + n)}
-    items = items |> Items.put(s2) |> Items.put(t2)
-    {%{state | items: items}, sends([Items.cell_change(from, to, s2), Items.cell_change(to, from, t2)], :reloc)}
-  end
+  def result(%Zone.Handler{items: %Items{} = items} = state, {:lot_moved, s, t, n}),
+    do: changed(state, items, {:lot_move, s, t, n})
 
   def result(%Zone.Handler{items: %Items{} = items} = state, {:split, s, {box, slot} = to, n, key}) do
     from = {s.box, s.slot}
@@ -476,6 +462,41 @@ defmodule Zone.ItemMove do
 
   def result(state, {:failed, id, :database}),
     do: {state, [{:close, :error, "item move failed: character #{id}, database failure"}]}
+
+  defp changed(state, items, reloc) do
+    {items, changes} = change(items, reloc)
+    {%{state | items: items}, sends(changes, :reloc)}
+  end
+
+  @doc "The item state after a written reloc and its two `0x3001`: the source cell first, then the target cell."
+  @spec change(Items.t(), reloc()) :: {Items.t(), [Proto.Packets.ItemCellchangeCmd.t()]}
+  def change(%Items{} = items, {:move, s, {box, slot} = to}) do
+    from = {s.box, s.slot}
+    moved = %{s | box: box, slot: slot}
+    items = items |> Items.delete(s.box, s.slot) |> Items.put(moved)
+    {items, [Items.cell_change(from, to, :empty), Items.cell_change(to, from, moved)]}
+  end
+
+  def change(%Items{} = items, {:merge, s, t}) do
+    {from, to} = {{s.box, s.slot}, {t.box, t.slot}}
+    merged = Items.with_lot(t, s.lot + t.lot)
+    items = items |> Items.delete(s.box, s.slot) |> Items.put(merged)
+    {items, [Items.cell_change(from, to, :empty), Items.cell_change(to, from, merged)]}
+  end
+
+  def change(%Items{} = items, {:exchange, s, t}) do
+    {from, to} = {{s.box, s.slot}, {t.box, t.slot}}
+    {s2, t2} = {%{s | box: t.box, slot: t.slot}, %{t | box: s.box, slot: s.slot}}
+    items = items |> Items.put(s2) |> Items.put(t2)
+    {items, [Items.cell_change(from, to, t2), Items.cell_change(to, from, s2)]}
+  end
+
+  def change(%Items{} = items, {:lot_move, s, t, n}) do
+    {from, to} = {{s.box, s.slot}, {t.box, t.slot}}
+    {s2, t2} = {Items.with_lot(s, s.lot - n), Items.with_lot(t, t.lot + n)}
+    items = items |> Items.put(s2) |> Items.put(t2)
+    {items, [Items.cell_change(from, to, s2), Items.cell_change(to, from, t2)]}
+  end
 
   defp sends(changes, :reloc), do: for(c <- changes, do: {:send, c}) ++ [{:send, %ItemRelocAck{error: 0x241}}]
   defp sends(changes, :split), do: for(c <- changes, do: {:send, c}) ++ [{:send, %ItemSplitAck{error: 0x441}}]

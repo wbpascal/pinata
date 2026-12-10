@@ -29,19 +29,21 @@ WorldManager handles character list, creation, deletion, rename, return to world
 ([`flows/character-list.md`](flows/character-list.md), [`flows/character-create.md`](flows/character-create.md),
 [`flows/character-delete.md`](flows/character-delete.md), [`flows/character-rename.md`](flows/character-rename.md),
 [`flows/return-to-world-list.md`](flows/return-to-world-list.md)). Zone handles map entry, movement, sight, actions, chat, leaving the world, map changes, GM commands, NPC menus,
-merchant trade, soul stones, item use, inventory moves and item renaming
+merchant trade, buy-back, soul stones, item use, inventory moves, equipment and item renaming
 ([`flows/enter-world.md`](flows/enter-world.md), [`flows/map-entry.md`](flows/map-entry.md),
 [`flows/movement.md`](flows/movement.md), [`flows/sight.md`](flows/sight.md), [`flows/actions.md`](flows/actions.md),
 [`flows/chat.md`](flows/chat.md), [`flows/leave-world.md`](flows/leave-world.md), [`flows/map-change.md`](flows/map-change.md),
 [`flows/gm-commands.md`](flows/gm-commands.md), [`flows/npc-menu.md`](flows/npc-menu.md),
-[`flows/shop.md`](flows/shop.md), [`flows/soul-stones.md`](flows/soul-stones.md),
+[`flows/shop.md`](flows/shop.md), [`flows/buy-back.md`](flows/buy-back.md), [`flows/soul-stones.md`](flows/soul-stones.md),
 [`flows/character-rename.md`](flows/character-rename.md), [`flows/item-use.md`](flows/item-use.md),
-[`flows/item-move.md`](flows/item-move.md), [`flows/storage.md`](flows/storage.md)). Map instances relay player actions and update sight; WorldManager handles
+[`flows/item-move.md`](flows/item-move.md), [`flows/auto-arrange.md`](flows/auto-arrange.md),
+[`flows/equipment.md`](flows/equipment.md), [`flows/storage.md`](flows/storage.md)). Map instances relay player actions
+and update sight; WorldManager handles
 whispers ([`flows/whisper.md`](flows/whisper.md)). `Persistence` owns
 `accounts`, `characters`, `item_instances`, `account_storages`, `character_skills`, `character_shortcuts` and `game_log`; the other
 libraries are almost empty.
 
-Ground-item drop and destroy use `Zone.Drop` and the map-instance state described in
+Ground-item drop, destroy and pick-up use `Zone.Drop` and `Zone.PickUp` and the map-instance state described in
 [`flows/ground-items.md`](flows/ground-items.md).
 
 ADR 0001 calls the protocol library `Protocol`. Elixir already has a core module of that name, so the module is `Proto`.
@@ -72,7 +74,7 @@ flowchart TD
 
 ## Processes
 
-[`processes.md`](processes.md) describes the listener and the connection process, and what a Zone connection holds: `Zone.Presence`, its side of the seam to its map instance, and `Zone.Items`, the item instances and the cen of its character (the map instance holds only the equipment look). [`sight.md`](sight.md) describes who sees whom on a map instance (`Zone.Grid`, `Zone.Sight`), ground items (`Zone.GroundItem`) included; `Zone.Chat` holds the rules of chat and shout and the spam filter ([`flows/chat.md`](flows/chat.md)). [`movement.md`](movement.md) describes walking, running and stopping (`Zone.Mover`, the checks of `Zone.MapInstance`); [`flows/actions.md`](flows/actions.md) the emotes, the jump, the stance and the emote state of a player. [`flow-modules.md`](flow-modules.md) describes the flow modules of the Zone connection (`Zone.Flow`, `Zone.Link`, `Zone.GmCommand`, `Zone.NpcMenu`, `Zone.Drop`): one module per client request with its check of the packet, its effect and its answer, the rule for every new flow.
+[`processes.md`](processes.md) describes the listener and the connection process, and what a Zone connection holds: `Zone.Presence`, its side of the seam to its map instance, and `Zone.Items`, the item instances and the cen of its character (the map instance holds only the equipment look). [`sight.md`](sight.md) describes who sees whom on a map instance (`Zone.Grid`, `Zone.Sight`), ground items (`Zone.GroundItem`) included; `Zone.Chat` holds the rules of chat and shout and the spam filter ([`flows/chat.md`](flows/chat.md)). [`movement.md`](movement.md) describes walking, running and stopping (`Zone.Mover`, the checks of `Zone.MapInstance`); [`flows/actions.md`](flows/actions.md) the emotes, the jump, the stance and the emote state of a player. [`flow-modules.md`](flow-modules.md) describes the flow modules of the Zone connection (`Zone.Flow`, `Zone.Link`, `Zone.GmCommand`, `Zone.NpcMenu`, `Zone.Drop`, `Zone.PickUp`): one module per client request with its check of the packet, its effect and its answer, the rule for every new flow.
 
 ## Telemetry
 

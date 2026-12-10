@@ -35,9 +35,12 @@ defmodule Zone.ShopTrade do
   purchase whose stored state differs from the item state and every failed sale close the connection with one
   `error` line: `purchase failed: …` or `sale failed: character <id>, item <item>, <reason>`.
 
+  A sale hands the sold instance to `Zone.BuyBack.sold/3`, whose `0x305C` goes between the `0x3001` and the
+  `0x3005 {0x381}`.
+
   Differences from the original: Z04-B1 fixed (a sale without an open merchant is answered with `0x3005 {0x382}`,
   not `0x3004 {0x203}`); Z04-B6 kept (the client shows nothing for `0x203`, `0x204` and `0x206`); the fame `0x106F`
-  and the gamble coins `0xBC04` after a purchase and the buy-back list `0x305C` after a sale are not sent; the lot
+  and the gamble coins `0xBC04` after a purchase are not sent; the lot
   is capped before the price check; a lot 0 of a stackable item and a sale of lot 0 are refused (`0x203`, `0x383`)
   where the original wrote a purchase or sale of nothing, and a lot 0 of an item that does not stack buys one; an
   unknown item ID and a sale of an empty cell, an unknown item or an unreadable instance are answered (the original
@@ -420,12 +423,11 @@ defmodule Zone.ShopTrade do
 
     cell = {9, instance.slot}
 
-    {%{state | items: Zone.Items.put_cen(items, sale.cen)},
-     [
-       {:send, %CharCenchangeCmd{cen: sale.cen}},
-       {:send, Zone.Items.cell_change(cell, cell, content)},
-       {:send, %ItemSellAck{code: 0x381}}
-     ]}
+    {state, listed} = Zone.BuyBack.sold(%{state | items: Zone.Items.put_cen(items, sale.cen)}, instance, sale.lot)
+
+    {state,
+     [{:send, %CharCenchangeCmd{cen: sale.cen}}, {:send, Zone.Items.cell_change(cell, cell, content)}] ++
+       listed ++ [{:send, %ItemSellAck{code: 0x381}}]}
   end
 
   def result(state, {:failed, :buy, :database, item_id}),

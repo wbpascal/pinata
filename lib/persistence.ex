@@ -358,6 +358,9 @@ defmodule Persistence do
         }
   @type item_cell :: {box :: 6 | 8 | 9, slot :: non_neg_integer()}
 
+  # the box where `arrange_items/3` parks the rows that change their slot (a box that holds no item)
+  @parking_box 63
+
   @doc """
   Moves a held item instance of the character to an empty cell (`Persistence.ItemOperation`, one `:change`), in one
   transaction. The cell may be in box 6 (the account storage, an instance without a character) or the character's
@@ -407,6 +410,83 @@ defmodule Persistence do
     run_items("exchange_items", statements, log)
   end
 
+  @typedoc "One instance of an equipment change: the held instance, its item ID and the cell it goes to."
+  @type equipment_move :: %{held: held_item(), item_id: 0..0xFFFF, to: item_cell()}
+  @typedoc "The instance an equip binds: its key and its stored attributes with the bound flag."
+  @type equipment_bind :: :none | {key :: pos_integer(), attributes :: %{optional(String.t()) => term()}}
+
+  @doc """
+  Changes the equipment of the character in one transaction (`Zone.Equip`): every move puts one held instance into
+  the cell it goes to (an equip, the replaced piece, every conflicting piece, an unequip), and `bind` sets the
+  attributes of the instance an equip binds in the last statement of that instance.
+
+  Two moves form the exchange when each goes to the cell the other comes from; the caller passes at most one such
+  pair. Every other move goes to a cell that is empty and that no other move names. The statements run in ascending
+  key order of the moves (`Persistence.ItemOperation`); the exchange parks the pair's lower key at slot -1 of its
+  box, moves the higher key, then moves the lower key from slot -1.
+
+  Writes one game log row `item_moved` per move whose target box differs from its held box (the key, the item ID,
+  the lot, `from_box`, `from_slot`, `to_box`, `to_slot`); becoming bound writes no row. `{:error, :mismatch}` when a
+  stored instance is not the held one or a target cell is taken; nothing is written then.
+  """
+  @spec change_equipment(item_owner(), [equipment_move(), ...], equipment_bind()) ::
+          :ok | {:error, :mismatch | :database}
+  def change_equipment(owner, moves, bind) when moves != [] do
+    moves = Enum.sort_by(moves, & &1.held.key)
+    pair = equipment_pair(moves)
+    statements = Enum.flat_map(moves, &equipment_statements(owner, &1, pair, bind))
+
+    log = fn _keys ->
+      for %{held: held} = move <- moves, elem(move.to, 0) != held.box do
+        {to_box, to_slot} = move.to
+
+        {:item_moved,
+         item_log(owner, held.key, move.item_id, held.lot, %{
+           "from_box" => held.box,
+           "from_slot" => held.slot,
+           "to_box" => to_box,
+           "to_slot" => to_slot
+         })}
+      end
+    end
+
+    run_items("change_equipment", statements, log)
+  end
+
+  # the two moves that go to each other's cell: {lower key, higher key}, or :none
+  defp equipment_pair(moves) do
+    pairs =
+      for a <- moves,
+          b <- moves,
+          a.held.key < b.held.key,
+          a.to == {b.held.box, b.held.slot},
+          b.to == {a.held.box, a.held.slot},
+          do: {a, b}
+
+    case pairs do
+      [pair | _] -> pair
+      [] -> :none
+    end
+  end
+
+  defp equipment_statements(owner, move, {move, _high}, _bind),
+    do: [{:change, expected(owner, move.held), %{slot: -1}}]
+
+  defp equipment_statements(owner, move, {low, move}, bind) do
+    [
+      {:change, expected(owner, move.held), equipment_target(move, bind)},
+      {:change, expected(owner, %{low.held | slot: -1}), equipment_target(low, bind)}
+    ]
+  end
+
+  defp equipment_statements(owner, move, _pair, bind),
+    do: [{:change, expected(owner, move.held), equipment_target(move, bind)}]
+
+  defp equipment_target(%{held: held, to: {box, slot}}, {held_key, attributes}) when held_key == held.key,
+    do: %{box: box, slot: slot, attributes: attributes}
+
+  defp equipment_target(%{to: {box, slot}}, _bind), do: %{box: box, slot: slot}
+
   @doc """
   Merges the held source stack into the held target stack of the same item in one transaction: the source is
   deleted, the target gets the sum of the lots. Writes the game log row `item_merged` (the source key, its lot,
@@ -443,6 +523,65 @@ defmodule Persistence do
 
     log = fn _keys -> [{:item_lot_moved, item_log(owner, source.key, item_id, lot, %{"into_key" => target.key})}] end
     run_items("move_item_lot", statements, log)
+  end
+
+  @typedoc """
+  A held item instance that an auto-arrange changed, with its final state: deleted (merged into another), or its
+  final slot and lot in the same box.
+  """
+  @type arranged_item :: %{
+          key: pos_integer(),
+          box: 8 | 9,
+          slot: integer(),
+          lot: pos_integer(),
+          to: :deleted | {slot :: non_neg_integer(), lot :: pos_integer()}
+        }
+  @typedoc """
+  A game log row of one step of an auto-arrange: a merge (`count` the source's lot) or a split-and-merge (`count` the
+  moved lot).
+  """
+  @type arrange_log :: %{
+          type: :item_merged | :item_lot_moved,
+          key: pos_integer(),
+          item_id: non_neg_integer(),
+          count: pos_integer(),
+          into_key: pos_integer()
+        }
+
+  @doc """
+  Writes the final state of an auto-arrange (`Zone.Arrange`) in one transaction: every changed held item instance is
+  deleted, gets its final lot, or gets its final slot (and lot). Rows that change their slot are parked first in the
+  box 63 under their own slot (unique per row; the check of `slot` allows only -1 below zero), so that the unique
+  index of the cell holds on PostgreSQL and SQLite at every statement; then each parked row moves to its final cell.
+  The game log rows of the steps (`item_merged`, `item_lot_moved`, in the given order) are written in the same transaction; the arrange itself has no row.
+  `{:error, :mismatch}` when a stored row differs from the held one; nothing is written then.
+  """
+  @spec arrange_items(item_owner(), [arranged_item(), ...], [arrange_log()]) :: :ok | {:error, :mismatch | :database}
+  def arrange_items(owner, items, logs) do
+    items = Enum.sort_by(items, & &1.key)
+
+    phase1 =
+      for item <- items do
+        case item.to do
+          :deleted -> {:delete, expected(owner, item)}
+          {slot, lot} when slot == item.slot -> {:change, expected(owner, item), %{lot: lot}}
+          {_slot, _lot} -> {:change, expected(owner, item), %{box: @parking_box}}
+        end
+      end
+
+    phase2 =
+      for %{to: {slot, lot}} = item <- items, slot != item.slot do
+        changes = if lot == item.lot, do: %{box: item.box, slot: slot}, else: %{box: item.box, slot: slot, lot: lot}
+        {:change, expected(owner, %{item | box: @parking_box}), changes}
+      end
+
+    log = fn _keys ->
+      for l <- logs do
+        {l.type, item_log(owner, l.key, l.item_id, l.count, %{"into_key" => l.into_key})}
+      end
+    end
+
+    run_items("arrange_items", phase1 ++ phase2, log)
   end
 
   @doc """
@@ -547,6 +686,37 @@ defmodule Persistence do
 
     log = fn _keys -> [ground_item_log(:item_drop_returned, owner, instance, map)] end
     run_items("return_dropped_item", [{:create, new}], log)
+  end
+
+  @typedoc "Where a picked-up item goes: its own row in the cell of the instance, or onto a held stack."
+  @type pick_target :: :cell | {:stack, held_item()}
+
+  @doc """
+  Stores a picked-up ground item in one transaction, with one `item_picked_up` game log row. `:cell` creates the row
+  under the instance's own key in its box and slot; `{:stack, held}` adds the instance's lot to the held stack and
+  creates no row (the instance's key ends; the log row names both keys). `{:error, :mismatch}` when, for `:cell`, the
+  cell or the key is taken, and for a stack, when the stored stack is not the held one; nothing is written then.
+  """
+  @spec pick_up_item(item_owner(), item_instance(), pick_target(), String.t()) ::
+          :ok | {:error, :mismatch | :database}
+  def pick_up_item(owner, instance, :cell, map) do
+    new =
+      Map.merge(
+        owner,
+        Map.take(instance, [:key, :box, :slot, :item_id, :lot, :upgrade, :expires_at, :attributes])
+      )
+
+    log = fn _keys -> [ground_item_log(:item_picked_up, owner, instance, map)] end
+    run_items("pick_up_item", [{:create, new}], log)
+  end
+
+  def pick_up_item(owner, instance, {:stack, held}, map) do
+    after_lot = held.lot + instance.lot
+    {type, row} = ground_item_log(:item_picked_up, owner, instance, map)
+
+    details = %{"into_key" => held.key, "box" => held.box, "slot" => held.slot, "lot_after" => after_lot}
+    log = fn _keys -> [{type, %{row | details: details}}] end
+    run_items("pick_up_item", [{:change, expected(owner, held), %{lot: after_lot}}], log)
   end
 
   defp delete_item(operation, type, owner, instance, map) do
@@ -1007,6 +1177,81 @@ defmodule Persistence do
     transact(repo, "buy_item", fn ->
       case ItemOperation.run(repo, now, [cen_statement(owner, cen), statement], log) do
         {:ok, keys} -> {:ok, item_key(purchase.target, keys)}
+        {:error, reason} -> {:error, reason}
+      end
+    end)
+  end
+
+  @type buy_back :: %{
+          owner: item_owner(),
+          cen: cen_change(),
+          map: String.t(),
+          merchant: String.t(),
+          item_id: 0..0xFFFF,
+          lot: pos_integer(),
+          sold_key: pos_integer(),
+          target:
+            {:create,
+             %{
+               optional(:key) => pos_integer(),
+               slot: 0..1023,
+               upgrade: 0..255,
+               expires_at: DateTime.t() | nil,
+               attributes: map()
+             }}
+            | {:stack, %{key: pos_integer(), slot: integer(), lot: pos_integer()}}
+        }
+
+  @doc """
+  A buy-back of a sold item: one transaction of guarded statements (`Persistence.ItemOperation`): the cen from its
+  expected balance, then the instance created in a free inventory cell (under its old key when the target carries
+  one) or the lot added to a stack with its expected lot, then one game log row `item_bought_back` (`details` hold
+  the key the item had when it was sold, `sold_key`). Returns the key of the created or grown instance.
+  `{:error, :mismatch}` when the stored state differs from the expected one (nothing is written, no log line);
+  `{:error, :database}` when the database failed.
+  """
+  @spec buy_back_item(buy_back()) :: {:ok, pos_integer()} | {:error, :mismatch | :database}
+  def buy_back_item(%{owner: owner, cen: cen} = back) do
+    repo = Repo.active()
+    now = DateTime.from_unix!(Clock.system_time(:second))
+
+    {statement, slot, lot_after} =
+      case back.target do
+        {:create, new} ->
+          fields = %{
+            box: @inventory,
+            slot: new.slot,
+            item_id: back.item_id,
+            lot: back.lot,
+            upgrade: new.upgrade,
+            expires_at: new.expires_at,
+            attributes: new.attributes
+          }
+
+          fields = if Map.has_key?(new, :key), do: Map.put(fields, :key, new.key), else: fields
+          {{:create, Map.merge(owner, fields)}, new.slot, back.lot}
+
+        {:stack, s} ->
+          expected = Map.merge(owner, %{key: s.key, box: @inventory, slot: s.slot, lot: s.lot})
+          {{:change, expected, %{lot: s.lot + back.lot}}, s.slot, s.lot + back.lot}
+      end
+
+    log = fn keys ->
+      [
+        {:item_bought_back,
+         trade_fields(back, item_key(back.target, keys), %{
+           "box" => @inventory,
+           "slot" => slot,
+           "lot_after" => lot_after,
+           "merchant" => back.merchant,
+           "sold_key" => back.sold_key
+         })}
+      ]
+    end
+
+    transact(repo, "buy_back_item", fn ->
+      case ItemOperation.run(repo, now, [cen_statement(owner, cen), statement], log) do
+        {:ok, keys} -> {:ok, item_key(back.target, keys)}
         {:error, reason} -> {:error, reason}
       end
     end)

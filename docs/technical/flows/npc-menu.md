@@ -41,6 +41,9 @@ sequenceDiagram
     end
     alt merchant with a shop list
         Z->>C: 0x3C0B / 0x3C09 / 0x3C0A {itemnum, npc handle, {slot, item}[]}
+        opt Item or Weapon merchant and a non-empty buy-back list
+            Z->>C: 0x305B {count, entries} (buy-back.md)
+        end
         Note over Z: npc = open (handle, mob name, role, position)
     else Merchant SoulStone with a level row
         Z->>C: 0x3C05 (Zone.SoulStone.click/3)
@@ -134,6 +137,6 @@ leave on the way out saves the player if the map instance answers it
 - **Range**: the original checks the distance to the open NPC when a later request reads it. Here the check also
   runs on every move and stop packet while an NPC is asked or open, and when the next click, `0x201D` or
   `open_in_range/2` reads it; there is no timer.
-- **Not built**: `0x305B` at shop open (issue 198), the quest
+- **Not built**: the quest
   dialog `0x4401` (milestone 5; the captures answer the click on Blacksmith James with it, the rebuild with
   `0x201C`), script menus `0x2073`. `ItemMerchantInfo`, `MarketIndex` and `City` are not loaded.

@@ -13,6 +13,7 @@ defmodule Zone.ShopTradeTest do
   alias Proto.Packets.ItemBuyReq
   alias Proto.Packets.ItemCellchangeCmd
   alias Proto.Packets.ItemSellAck
+  alias Proto.Packets.ItemSellItemInsertCmd
   alias Proto.Packets.ItemSellReq
   alias Zone.Items
   alias Zone.Items.Instance
@@ -438,8 +439,12 @@ defmodule Zone.ShopTradeTest do
 
     {%{sent: sent, state: state}, _log} = sell(state, 0, 3)
 
-    assert [%CharCenchangeCmd{cen: 1018}, %ItemCellchangeCmd{location: 0x2400, item: item}, %ItemSellAck{code: 0x381}] =
-             sent
+    assert [
+             %CharCenchangeCmd{cen: 1018},
+             %ItemCellchangeCmd{location: 0x2400, item: item},
+             %ItemSellItemInsertCmd{handle: 0, item_id: 3500, attr: <<3, 0::800>>},
+             %ItemSellAck{code: 0x381}
+           ] = sent
 
     assert item == <<3500::little-16, 5>>
     assert {:ok, %Instance{lot: 5, attr: %ItemAttr.Lot{lot: 5}}} = Items.fetch(state.items, 9, 0)
@@ -449,6 +454,7 @@ defmodule Zone.ShopTradeTest do
     assert [
              %CharCenchangeCmd{cen: 1021},
              %ItemCellchangeCmd{location: 0x2401, item: <<0xFF, 0xFF>>},
+             %ItemSellItemInsertCmd{handle: 1, item_id: 3000},
              %ItemSellAck{code: 0x381}
            ] = sent
 

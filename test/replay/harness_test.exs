@@ -187,7 +187,7 @@ defmodule Replay.HarnessTest do
       do: {state, [{:send, %Proto.Packets.CharClientItemCmd{count: 0, box: 15, flag: 1, items: <<>>}}]}
 
     def handle_packet(state, %MiscSeedAck{seed: 21}),
-      do: {state, [{:send, %Replay.Unbuilt.ItemSellItemInsertCmd{handle: 0, item_id: 3000, attr: <<1, 0::800>>}}]}
+      do: {state, [{:send, %Proto.Packets.ItemSellItemInsertCmd{handle: 0, item_id: 3000, attr: <<1, 0::800>>}}]}
 
     def handle_packet(state, %MiscSeedAck{seed: 22}),
       do:
@@ -223,6 +223,7 @@ defmodule Replay.HarnessTest do
       do: {state, [{:send, %Proto.Packets.BriefinfoItemonfieldCmd{items: [@item]}}]}
 
     def handle_packet(state, %MiscSeedAck{seed: 3}), do: {state, [{:send, %Proto.Packets.MapLogoutCmd{handle: 10_600}}]}
+    def handle_packet(state, %Proto.Packets.ItemPickReq{}), do: {state, []}
   end
 
   @limits %{max_packets_per_second: 100, max_unsent_bytes: 1_048_576}
@@ -234,9 +235,8 @@ defmodule Replay.HarnessTest do
     end)
   end
 
-  # the part label "Zone" drops a known but unbuilt client opcode (0x3009) instead of closing the connection
-  defp listen(handler, part \\ "Net") do
-    pid = start_supervised!({Net.Listener, {part, handler, 0, %{connection: @limits}}})
+  defp listen(handler) do
+    pid = start_supervised!({Net.Listener, {"Net", handler, 0, %{connection: @limits}}})
     {:ok, {_address, port}} = ThousandIsland.listener_info(pid)
     %{"login" => {~c"127.0.0.1", port}, "zone" => {~c"127.0.0.1", port}}
   end
@@ -249,8 +249,7 @@ defmodule Replay.HarnessTest do
 
   defp run(handler, lines, opts \\ []) do
     {conns, opts} = Keyword.pop(opts, :conns, ["login#1"])
-    {part, opts} = Keyword.pop(opts, :part, "Net")
-    endpoints = listen(handler, part)
+    endpoints = listen(handler)
     Replay.run(transcript(lines, conns), Keyword.merge([stop: :end, endpoints: endpoints, timeout: 200], opts))
   end
 
@@ -928,7 +927,7 @@ defmodule Replay.HarnessTest do
   end
 
   describe "ground-item handles" do
-    @ground_opts [conns: ["zone#1", "zone#2"], map_names: [{Enter, :map}], part: "Zone"]
+    @ground_opts [conns: ["zone#1", "zone#2"], map_names: [{Enter, :map}]]
 
     defp ground_lines(pick, logout) do
       """
@@ -951,9 +950,6 @@ defmodule Replay.HarnessTest do
 
     test "bound through 0x1C0A, agreed in 0x1C0B and 0x1805, sent back in 0x3009" do
       assert run(GroundItems, ground_lines("0429", "0429"), @ground_opts) == :ok
-      # the part label "Net" closes the connection on the unregistered 0x3009: the last 0x1C0B is missing
-      assert {:error, %Failure{kind: :missing}} =
-               run(GroundItems, ground_lines("0429", "0429"), Keyword.put(@ground_opts, :part, "Net"))
     end
 
     test "a client 0x3009 with a handle never shown is a handle failure" do

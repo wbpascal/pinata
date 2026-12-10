@@ -39,12 +39,17 @@ sequenceDiagram
         else
             D-->>Z: :ok
             Z->>M: heal(handle, hp, sp)
-            M-->>Z: 0x240E (HP changed) and 0x240F (SP changed)
-            Note over Z: items: one piece less; cooldowns[use skill] = now + DlyTime
-            Z->>C: 0x301A
-            Z->>C: 0x3016 {0x700, item, 9}
-            Z->>C: 0x3001 {cell, cell, item with the new lot or 0xFFFF}
-            Z->>C: 0x240E {hp, hpchangeorder} / 0x240F {sp}
+            alt the map instance is dead, or does not answer in 5 s
+                Note over Z: close, one warning line (map instance lost / map instance did not answer), nothing sent
+                Note over Z, D: the piece stays spent, the row item_used stays
+            else
+                M-->>Z: 0x240E (HP changed) and 0x240F (SP changed)
+                Note over Z: items: one piece less; cooldowns[use skill] = now + DlyTime
+                Z->>C: 0x301A
+                Z->>C: 0x3016 {0x700, item, 9}
+                Z->>C: 0x3001 {cell, cell, item with the new lot or 0xFFFF}
+                Z->>C: 0x240E {hp, hpchangeorder} / 0x240F {sp}
+            end
         end
     end
     C->>Z: 0x3019
@@ -101,6 +106,36 @@ owner, box 9, slot and lot gets lot − 1, or is deleted at lot 1, and one game 
 connection with one `error` line (`item use failed: character <id>, item <id> in slot <n>: the stored item differs
 from the item state` / `…: database failure`); nothing is sent and the item state is unchanged. The heal runs after
 the commit, and every packet is sent after it; the original sends `0x301A` before its database answer.
+
+## A map instance that fails after the write
+
+The heal is a second step after the commit. A map instance that is dead, or dies during the heal, gives
+`{:error, :map_lost}`; one that is alive but does not answer in 5 s gives `{:error, :map_timeout}`
+(`Zone.Presence`). `Zone.Handler` closes the connection with its one `warning` line (`Zone: connection closed: map
+instance lost` or `... map instance did not answer`) and nothing is sent. **The piece stays spent**: the lot is one
+lower (or the instance deleted) and the game log row `item_used` stays. There is no put-back.
+
+- A dead map instance took the live player with it; the HP since the last save are lost with or without the heal
+  (game log row `world_lost`).
+- A silent map instance has the heal in its mailbox. When it runs again and the player is still on it, the player
+  is healed after all; a leave that the map instance answers after it saves the healed HP
+  ([`leave-world.md`](leave-world.md)).
+
+Why the order stays (issue 237):
+
+- ADR 0015: an item operation is written first. With the heal first, a failed write or a heal request taken up
+  late would heal without spending a piece: the server would give value without its price.
+- No order saves the heal of a dead map instance: a heal applied a moment before the crash is lost as well.
+- The write cannot move into the map instance: database work would block a process shared by every player of the
+  map.
+- The original uses the item in memory in one process (`uib_Effect`, Z04 §6.1) and writes to its database
+  afterwards; it has no such gap and nothing to copy.
+- Item drop has the same rule ([`ground-items.md`](ground-items.md): no put-back when the map instance fails after
+  the delete), and soul stones too ([`soul-stones.md`](soul-stones.md), "Use").
+
+The administrator finds the case as an `item_used` row of the character followed by the close line of its peer.
+The flow test reaches the gap with `TestMapFailure` (`test/support/test_map_failure.ex`), a stand-in that hands
+the read of the live player to the map instance and fails at the heal.
 
 ## The cooldown
 

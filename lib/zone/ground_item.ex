@@ -9,6 +9,8 @@ defmodule Zone.GroundItem do
   character alone until `right_until`, then everyone (`:all`). At `vanish_at` the ground item vanishes. Both times
   are `Clock.monotonic_time(:millisecond)` values, compared on the map instance's tick.
 
+  A ground item is picked up through `Zone.MapInstance.pick_up/4` (`Zone.PickUp`).
+
   `attr` bit 3 (value 8) of `0x1C0A` tells the receiver that it may pick the item up. Z18-B16 fixed: the original
   sends the bit it computed for one receiver to all, in `0x1C0B` the stale bit of the last one; here it is computed
   for each receiver (`brief/2`). The party, raid, dice and quest-only rules of the right come with their milestones.
