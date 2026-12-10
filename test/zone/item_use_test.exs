@@ -307,6 +307,42 @@ defmodule Zone.ItemUseTest do
     assert live(map, p).character.hp == 100
   end
 
+  # The gap of issue 237: the write is committed, then the map instance fails at the heal (TestMapFailure).
+  test "the map instance does not answer the heal after the write: the piece stays spent, one warning line",
+       %{map: map} = t do
+    {p, state} = in_world!(t, [{9, 0, @potion, 13}])
+    set_hp(map, p, 100)
+    Application.put_env(:pinata, :map_call_ms, 300)
+    on_exit(fn -> Application.delete_env(:pinata, :map_call_ms) end)
+    on_exit(fn -> if Process.alive?(map), do: :sys.resume(map) end)
+    silent = %{p | map: TestMapFailure.start(map, :silent)}
+
+    {%{sent: [], closed?: true}, log} = use_item(%{state | presence: silent}, 0)
+    :ok = :sys.resume(map)
+
+    assert [_] = Regex.scan(~r/\[warning\] Zone: connection closed: map instance did not answer, peer flow-test/, log)
+    assert [_] = Regex.scan(~r/peer flow-test/, log)
+    assert stored(p) == [{9, 0, @potion, 12}]
+    assert used_rows() == [%{"lot_after" => 12}]
+    # the heal stayed in the mailbox of the map instance: it happens when the map instance runs again
+    assert live(map, p).character.hp == 350
+  end
+
+  test "the map instance dies at the heal after the write: the piece stays spent, one warning line",
+       %{map: map} = t do
+    {p, state} = in_world!(t, [{9, 0, @potion, 13}])
+    set_hp(map, p, 100)
+    dying = %{p | map: TestMapFailure.start(map, :dies)}
+
+    {%{sent: [], closed?: true}, log} = use_item(%{state | presence: dying}, 0)
+
+    assert [_] = Regex.scan(~r/\[warning\] Zone: connection closed: map instance lost, peer flow-test/, log)
+    assert [_] = Regex.scan(~r/peer flow-test/, log)
+    assert stored(p) == [{9, 0, @potion, 12}]
+    assert used_rows() == [%{"lot_after" => 12}]
+    assert live(map, p).character.hp == 100
+  end
+
   test "a player no longer on the map: the use is dropped with a debug line; nothing written", %{map: map} = t do
     {p, state} = in_world!(t, [{9, 0, @potion, 13}])
     set_hp(map, p, 100)

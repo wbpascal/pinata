@@ -38,7 +38,9 @@ defmodule Zone.SoulStone do
   Spend: `Persistence.use_soul_stone/3` writes the counter and the game log row; then the map instance heals the
   player (`Zone.MapInstance.action/3` with `{:soul_stone, kind, heal}`): `0x5008` / `0x500A` and `0x240E {hp, order}`
   / `0x240F {sp}` to the user, `0x500B` / `0x500C {handle}` to the players in sight. A failed write closes the
-  connection with an `error` line (ADR 0015).
+  connection with an `error` line (ADR 0015). A map instance that is dead or does not answer the heal after the write
+  closes the connection with the one `warning` line of `Zone.Handler`; the stone stays spent and its game log row
+  `soul_stone_used` stays.
 
   Z30-B2 fixed: when a queued use fires, every check of the request is made again; a use whose conditions fail then
   (HP or SP full, dead, no stone) sends nothing and spends no stone (`debug` `queued soul stone use dropped: …`). The
@@ -314,6 +316,8 @@ defmodule Zone.SoulStone do
   defp spend(kind, p, items, row, now) do
     case Persistence.use_soul_stone(items.owner, kind, count(items, kind)) do
       :ok ->
+        # The stone is spent (ADR 0015: database first). A dead or silent map instance closes the connection
+        # (Zone.Handler) and the stone stays spent (docs/technical/flows/soul-stones.md, "Use").
         case Zone.Presence.action(p, {:soul_stone, kind, heal(row, kind)}) do
           {:ok, packets} -> {:used, kind, now, packets}
           {:error, reason} -> {:error, reason}

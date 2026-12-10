@@ -134,6 +134,9 @@ A flow is tested through its own module, without sockets (`test/zone/link_test.e
 the connection: it enters a character into a map instance of world 200 (`Zone.Presence.enter/3`,
 `Zone.Presence.login_complete/1`) and builds the `%Zone.Handler{}` state. Item flows that read only item state need no
 map instance; the rename-item and item-move tests build state from `Zone.Items.load/3` alone.
+A flow that writes and then calls the map instance tests the failure between the two with `TestMapFailure`
+(`test/support/test_map_failure.ex`) in the presence: the map instance answers the reads and fails at the heal
+(`test/zone/item_use_test.exs`, `test/zone/soul_stone_test.exs`).
 `TestFlow.run/1` (`test/support/test_flow.ex`) takes what `packet/2` returned and carries the effects out as
 `Net.Connection` does: a send is collected, a log line is written as `Zone: <message>, peer flow-test`, a close as
 `Zone: connection closed: <reason>, peer flow-test` and ends the run, a perform goes through `Zone.Handler.perform/1`
