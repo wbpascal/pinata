@@ -1,9 +1,9 @@
 defmodule Replay.Items do
   @moduledoc """
   Item records of the replay harness: the wire size of an item's attribute, the records of `0x1047` and `0x3C08`,
-  the seeds that `Factory.item_instance/1` stores, the tail of `0x305C` behind the attribute, the stale bytes of a weapon's `usertitle` as mask ranges, the page order
-  of `0x3C08` and the comparison of
-  the database with a list written in the test (`docs/technical/testing.md`, "Database state after a transcript").
+  the seeds that `Factory.item_instance/1` stores, the tail of `0x305C` behind the attribute, the stale bytes of a
+  weapon's `usertitle` as mask ranges, the page order of `0x3C08` and the comparison of the database with a list
+  written in the test (`docs/technical/testing.md`, "Database state after a transcript").
 
   The size table follows the reconstruction (`docs/pseudocode/db/D07-character-reward-items.md` §1.3) and is checked
   against every item record of the transcripts (`test/replay/items_test.exs`); it is an oracle independent of
