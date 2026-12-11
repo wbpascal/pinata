@@ -95,6 +95,34 @@ defmodule Persistence.GameLogTest do
     )
   end
 
+  # A stored row of any box with its end time; the instance of an item operation as the connection holds it.
+  defp stored(c, box, slot, expires_at) do
+    row =
+      repo().insert!(%ItemInstance{
+        world_id: 0,
+        account_id: c.account_id,
+        character_id: if(box == 6, do: nil, else: c.id),
+        box: box,
+        slot: slot,
+        item_id: 3500,
+        lot: 10,
+        upgrade: 0,
+        expires_at: expires_at,
+        attributes: %{}
+      })
+
+    %{
+      key: row.id,
+      box: box,
+      slot: slot,
+      item_id: 3500,
+      lot: 10,
+      upgrade: 0,
+      expires_at: expires_at,
+      attributes: %{}
+    }
+  end
+
   defp log_off, do: Application.put_env(:pinata, :game_log_enabled, false)
 
   # A stored inventory item of a new character: the owner and the instance of the item operations.
@@ -626,6 +654,61 @@ defmodule Persistence.GameLogTest do
       assert length(rows()) == 1
     end
 
+    test "remove_items/3 writes item_expired per instance in key order, also for the account storage", %{id: id} do
+      c = Factory.character(id)
+      at = ~U[2020-01-01 00:00:00Z]
+      a = stored(c, 9, 4, at)
+      b = stored(c, 9, 1, at)
+      d = stored(c, 6, 3, at)
+      assert :ok = Persistence.remove_items(owner(id, c), :expired, [d, b, a])
+      assert count(ItemInstance) == 0
+
+      expected = fn i ->
+        row(%{
+          type: "item_expired",
+          account_id: id,
+          character_id: c.id,
+          item_key: i.key,
+          item_id: 3500,
+          count: 10,
+          details: %{"box" => i.box, "slot" => i.slot, "expires_at" => "2020-01-01T00:00:00Z"}
+        })
+      end
+
+      assert take(rows()) == [expected.(a), expected.(b), expected.(d)]
+    end
+
+    test "remove_items/3 writes kq_item_removed per instance", %{id: id} do
+      c = Factory.character(id)
+      a = stored(c, 9, 0, nil)
+      b = stored(c, 8, 12, nil)
+      assert :ok = Persistence.remove_items(owner(id, c), :kq, [b, a])
+      assert count(ItemInstance) == 0
+
+      expected = fn i ->
+        row(%{
+          type: "kq_item_removed",
+          account_id: id,
+          character_id: c.id,
+          item_key: i.key,
+          item_id: 3500,
+          count: 10,
+          details: %{"box" => i.box, "slot" => i.slot}
+        })
+      end
+
+      assert take(rows()) == [expected.(a), expected.(b)]
+    end
+
+    test "remove_items/3 with a stale lot deletes nothing and writes no row", %{id: id} do
+      c = Factory.character(id)
+      a = stored(c, 9, 0, nil)
+      b = stored(c, 9, 1, nil)
+      assert {:error, :mismatch} = Persistence.remove_items(owner(id, c), :kq, [a, %{b | lot: 9}])
+      assert count(ItemInstance) == 2
+      assert rows() == []
+    end
+
     test "gm_clear_inventory/2 writes gm_item_destroyed per item in key order; a stale lot deletes nothing",
          %{id: id} do
       c = Factory.character(id)
@@ -876,6 +959,16 @@ defmodule Persistence.GameLogTest do
       assert {count(ItemInstance), Factory.cen(c.id)} == {0, 10}
     end
 
+    test "remove_items/3 succeeds and writes no row", %{id: id} do
+      log_off()
+      c = Factory.character(id)
+      a = stored(c, 9, 0, ~U[2020-01-01 00:00:00Z])
+      b = stored(c, 9, 1, nil)
+      assert :ok = Persistence.remove_items(owner(id, c), :expired, [a])
+      assert :ok = Persistence.remove_items(owner(id, c), :kq, [b])
+      assert {count(ItemInstance), rows()} == {0, []}
+    end
+
     test "the item moves succeed and write no row", %{id: id} do
       log_off()
       {c, owner, %{0 => a, 1 => b, 2 => d}} = stacks(id, @stacks)
@@ -1005,6 +1098,15 @@ defmodule Persistence.GameLogTest do
       items = [%{key: key, slot: 0, item_id: 3500, lot: 10}]
       log = TestLog.capture(fn -> assert {:error, :database} = Persistence.gm_clear_inventory(owner(id, c), items) end)
       assert_failed(log, "gm_clear_inventory")
+      assert count(ItemInstance) == 1
+    end
+
+    test "remove_items/3", %{id: id} do
+      c = Factory.character(id)
+      a = stored(c, 9, 0, nil)
+      table_off()
+      log = TestLog.capture(fn -> assert {:error, :database} = Persistence.remove_items(owner(id, c), :kq, [a]) end)
+      assert_failed(log, "remove_items")
       assert count(ItemInstance) == 1
     end
 

@@ -8,7 +8,7 @@ inventory moves, the auto-arrange, equipment, item use, item renaming and the ac
 
 A flow is one request of the client on the Zone connection, from its packet to its answer: the check of the packet,
 the effect on the map instance, the cluster or the database, and the answer packets and log lines. Each flow lives in
-one module of the `Zone` part. Fourteen are built:
+one module of the `Zone` part. Fifteen are built; one of them (`Zone.Removal`) is started by the server, not by a packet:
 
 | Flow | Module | Tag | Diagram |
 |---|---|---|---|
@@ -26,6 +26,7 @@ one module of the `Zone` part. Fourteen are built:
 | auto-arrange: `0x304A` | `Zone.Arrange` | `:arrange` | [`flows/auto-arrange.md`](flows/auto-arrange.md) |
 | equip, ring equip and unequip: `0x300F`, `0x3010`, `0x3012` | `Zone.Equip` | `:equip` | [`flows/equipment.md`](flows/equipment.md) |
 | account storage: the click on a storage keeper, `0x3C08`, deposit `0x301C`, withdraw `0x301E` | `Zone.Storage` | `:storage` | [`flows/storage.md`](flows/storage.md) |
+| items the server removes: the per-minute check of the end time, the KQ items after `0x1803` (no packet of the client) | `Zone.Removal` | `:removal` | [`flows/item-removal.md`](flows/item-removal.md) |
 
 ## What a flow module holds
 
@@ -79,7 +80,7 @@ The handler names no request and no result of a flow.
   `Zone.NpcMenu.result/2`); `Zone.Storage`: `items` (the cells of box 6, `storage_cen`, `cen`; it sets `npc` only
   through `Zone.NpcMenu.opened/4`, `closed/1` and `result/2`); `Zone.ShopTrade`, `Zone.ItemMove` and
   `Zone.RenameItem`: `items`; `Zone.BuyBack`: `buy_back` and `items` after a successful write; `Zone.ItemUse`:
-  `items`, `cooldowns`; `Zone.Arrange`: `items`, `arranged_at`; `Zone.PickUp`: `items`; `Zone.Equip`: `items`).
+  `items`, `cooldowns`; `Zone.Arrange`: `items`, `arranged_at`; `Zone.PickUp`: `items`; `Zone.Equip`: `items`; `Zone.Removal`: `items`, `expiry_timer?`).
 - One flow hands over to another only by returning the other's effect (`&linkto`: `Zone.GmCommand.packet/2` returns
   `Zone.Link.linkto/3`; the click on a Gate NPC: `Zone.NpcMenu.result/2` returns the result of `Zone.Link.click/3`,
   a pure function; the click on a soul stone merchant or a storage keeper: `Zone.NpcMenu.result/2` returns the result of
@@ -158,7 +159,7 @@ A flow is tested through its own module, without sockets (`test/zone/link_test.e
 `test/zone/gm_command_flow_test.exs`, `test/zone/npc_menu_test.exs`, `test/zone/drop_test.exs`,
 `test/zone/pick_up_test.exs`, `test/zone/shop_trade_test.exs`, `test/zone/buy_back_test.exs`,
 `test/zone/soul_stone_test.exs`, `test/zone/rename_item_test.exs`, `test/zone/item_use_test.exs`,
-`test/zone/item_move_test.exs`, `test/zone/arrange_test.exs`, `test/zone/equip_test.exs`, `test/zone/storage_test.exs`). The test process is
+`test/zone/item_move_test.exs`, `test/zone/arrange_test.exs`, `test/zone/equip_test.exs`, `test/zone/storage_test.exs`, `test/zone/removal_test.exs`). The test process is
 the connection: it enters a character into a map instance of world 200 (`Zone.Presence.enter/3`,
 `Zone.Presence.login_complete/1`) and builds the `%Zone.Handler{}` state. Item flows that read only item state need no
 map instance; the rename-item and item-move tests build state from `Zone.Items.load/3` alone.
@@ -176,8 +177,15 @@ The socket tests (`test/map_change_test.exs`, `test/gm_command_test.exs`, `test/
 `test/drop_test.exs`,
 `test/soul_stone_test.exs`, `test/shop_test.exs`, `test/buy_back_test.exs`, `test/rename_right_test.exs`,
 `test/item_use_test.exs`, `test/item_move_test.exs`, `test/arrange_test.exs`, `test/equip_test.exs`,
-`test/storage_test.exs`) and the
+`test/storage_test.exs`, `test/item_removal_test.exs`) and the
 replay tests stay for what other connections see and for the bytes on the wire.
+
+## Flows the server starts
+
+`Zone.Removal` has no client packet, so it does not declare `@behaviour Zone.Flow` (the behaviour demands `packet/2`)
+and has no `packet/2`. Its pure entries take their place: `login_complete/1` after the result of the login-complete
+(`Zone.Handler` calls it with the new state) and `timer/1` on `{:timer, :expiry}`. Both return the new state and a
+`{:perform, {:removal, request}}`; `perform/1` and `result/2` are as in every flow, and the rest of the rules holds.
 
 ## Adding a flow
 

@@ -11,7 +11,8 @@ The storage is open exactly while the open NPC is a storage keeper (`npc: {:open
 [`npc-menu.md`](npc-menu.md)); it has no state of its own besides what the item state holds: the instances of box 6 and
 `storage_cen` in `Zone.Items`, read when it opens and dropped by `Zone.NpcMenu.closed/1` wherever the open NPC is
 cleared on a connection that stays open (`0x200B`, a range check, a click on another NPC, a map change). Every
-operation checks the role and the 1,000 units itself.
+operation checks the role and the 1,000 units itself. The per-minute check for expired instances covers box 6 while
+the storage is open ([`item-removal.md`](item-removal.md)).
 
 ```mermaid
 sequenceDiagram
@@ -119,5 +120,5 @@ state that differs from the item state closes the connection, as in the inventor
 
 ## Not built
 
-`0x3028` and `0x304C` (dropped by `Net.Connection` with a `debug` line), premium storage sizes, guild storage, the end
-time of stored items (issue 194), the auto-arrange of the storage (issues 172 and 189).
+`0x3028` and `0x304C` (dropped by `Net.Connection` with a `debug` line), premium storage sizes, guild storage, the
+auto-arrange of the storage (issues 172 and 189).

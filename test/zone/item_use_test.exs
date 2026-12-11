@@ -264,7 +264,10 @@ defmodule Zone.ItemUseTest do
   test "0x1803 empties the cooldowns; 0x3015 before the world is ignored", t do
     {_p, state} = in_world!(t, [])
     state = %{state | cooldowns: %{"UsePotion" => 1}}
-    assert {%{cooldowns: cooldowns}, []} = Zone.Handler.handle_info(state, {:login_completed, {:ok, []}})
+
+    assert {%{cooldowns: cooldowns}, [{:perform, {:removal, _request}}]} =
+             Zone.Handler.handle_info(state, {:login_completed, {:ok, []}})
+
     assert cooldowns == %{}
 
     loading = %{state | step: :loading}

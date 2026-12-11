@@ -75,6 +75,9 @@ defmodule Replay.HarnessTest do
 
     def handle_packet(state, %MiscSeedAck{seed: 5}),
       do: {state, [{:send, %Box{head: 0, inner: %Item{id: 0, qty: 0}, items: []}}, {:send, @reply}]}
+
+    def handle_packet(state, %MiscSeedAck{seed: 6}),
+      do: {state, [{:send, @reply}, {:send, %Box{head: 0, inner: %Item{id: 0, qty: 0}, items: []}}]}
   end
 
   defmodule EchoHandle do
@@ -536,6 +539,12 @@ defmodule Replay.HarnessTest do
     test "extra: a server packet of that module the transcript does not have is dropped" do
       lines = @trigger <> "0500\n" <> @reply <> "0100efbeadde0700"
       assert {:error, %Failure{kind: :unexpected}} = run(Stub, lines)
+      assert run(Stub, lines, deferrals: [{:extra, Box, 3, "r"}]) == :ok
+    end
+
+    test "extra: a packet of that module read at the end-of-replay check is dropped as well" do
+      lines = @trigger <> "0600\n" <> @reply <> "0100efbeadde0700"
+      assert {:error, %Failure{kind: :extra}} = run(Stub, lines)
       assert run(Stub, lines, deferrals: [{:extra, Box, 3, "r"}]) == :ok
     end
 

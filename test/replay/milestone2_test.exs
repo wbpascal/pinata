@@ -230,7 +230,9 @@ defmodule Replay.Milestone2Test do
                     [
                       {:unsent, 44, [46], 2, @prison_race},
                       {:unsent, 52, [127, 128, 129, 130], 10, @kq_race},
-                      {:absent, P.ItemEquipchangeCmd, 3, "the expiry of the pick-up mini-mon (items)"},
+                      {:absent, [163, 164], 3,
+                       "the expiry of the pick-up mini-mon and of the second piece (items): the original checks at the minute change of its WorldManager (here 76 s after the map login), the rebuild 60 s after the 0x1803 and then every minute (issue 194), so its 0x3002 come at other times"},
+                      {:extra, P.ItemEquipchangeCmd, 3, "the 0x3002 of the rebuild's own expiry check (issue 194)"},
                       {:absent, [167, 168], 9,
                        "HP and SP after the expiry of the pick-up mini-mon (charged items); the built 0x240E and 0x240F stay"},
                       {:absent, [146, 161, 162, 166], 4,

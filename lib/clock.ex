@@ -15,7 +15,8 @@ defmodule Clock do
 
   @doc """
   Sends `message` to `pid` after `ms` milliseconds of this clock (ADR 0008). The map tick and the queue timer of a
-  soul stone use (`Zone.SoulStone`) are scheduled this way.
+  soul stone use (`Zone.SoulStone`) and the per-minute expiry check of a Zone connection (`Zone.Removal`)
+  are scheduled this way.
   """
   @spec send_after(pid(), term(), non_neg_integer()) :: :ok
   def send_after(pid, message, ms), do: source().send_after(pid, message, ms)
