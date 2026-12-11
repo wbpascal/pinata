@@ -37,7 +37,7 @@ defmodule Zone.Removal do
   6) or `0x3002` (box 8) with item `0xFFFF`, the cell naming itself as the other cell (captured:
   `0x3001 {0x241B, 0x241B, 0xFFFF}`), in the order box 9, box 8, box 6. A worn piece also gives the map instance the
   new equipment look (`Zone.Presence.equip/3`), which sends `0x1C04` to the players in sight. No client text. The
-  `0x3002` of a worn piece has no capture (Z05 §1.5 gives the layout). A success writes one `debug` line
+  `0x3002` of a worn piece is captured in `26_11_15_idle_in_world` (lines 165 and 166: `082008ffff`, `192019ffff`, the exchange field names the slot itself). A success writes one `debug` line
   (`items expired: character <id>, <n> item instances`, `KQ items removed: character <id>, <n> item instances`).
 
   A stored state that differs (`:mismatch`) or a database failure closes the connection with one `error` line

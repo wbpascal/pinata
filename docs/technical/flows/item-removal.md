@@ -83,7 +83,7 @@ For each removed instance, in the order box 9, box 8, box 6:
 | Box | Packet | Example |
 |---|---|---|
 | 9 and 6 | `0x3001 NC_ITEM_CELLCHANGE_CMD {exchange, location, item 0xFFFF}`, the cell names itself as the other cell | `01 30 1b 24 1b 24 ff ff` (capture-validation §21.2, `26_11_15_21c_expired-item`), `01 30 00 24 00 24 ff ff` (§29.2, `26_12_04_53`) |
-| 8 | `0x3002 NC_ITEM_EQUIPCHANGE_CMD {exchange, slot, item 0xFFFF}` (Z05 §1.5 gives the layout) | `02 30 15 20 15 ff ff` for slot 21 |
+| 8 | `0x3002 NC_ITEM_EQUIPCHANGE_CMD {exchange, slot, item 0xFFFF}` (Z05 §1.5 gives the layout) | `02 30 15 20 15 ff ff` for slot 21; captured: `08 20 08 ff ff`, `19 20 19 ff ff` (`26_11_15_idle_in_world`, lines 165 and 166) |
 
 A worn piece also gives the map instance the new equipment look; it sends `0x1C04 {handle, slot}` to the players in
 sight. No client text.
@@ -111,7 +111,7 @@ One row per removed instance, written in the transaction of the delete, no `map`
 - One transaction per check and one per KQ removal, all rows in ascending key order, one log row each.
 - A mismatch or a database failure closes the connection and sends nothing (the item-flow rule); a player that is
   not on the map after the write counts as done.
-- The `0x3002` of a worn piece has no capture; the exchange field names the slot itself, as the inventory case.
+- The layout of the `0x3002` of a worn piece is confirmed by the capture `26_11_15_idle_in_world` (lines 165 and 166, `082008ffff` and `192019ffff`): the exchange field names the slot itself, as in the inventory case.
 - Until its check an expired instance stays usable and wearable (kept from the original).
 
 ## Not built

@@ -217,7 +217,7 @@ timestamp that replay fails for every tick phase; with `late_ms: 200` it passes 
 
 **Timer-driven opcodes.** `0x0804` (heartbeat), `0x080E` (game time) and `0x0849` (server time) come from timers. `S` lines with these opcodes are not expected, and received packets with these opcodes are dropped. Client lines are always sent, so the `0x080E` answer to the client's `0x080D` is not compared by a replay; `test/world_manager/character_list_test.exs` checks its bytes. The original sends `0x0849` every full minute; the capture shows it 4 ms before the minute, so no injected clock can place it. The rebuild sends only its first-join copy in the WorldManager burst, which `test/map_entry_test.exs` and `test/world_manager/server_time_test.exs` check.
 
-**Extra packets.** At the end the harness sends a client heartbeat on every open connection and reads until the `0x0805` answer. Anything else read before it is an extra packet. A connection the server closed has no extras. An `:extra` deferral does not apply to this check.
+**Extra packets.** At the end the harness sends a client heartbeat on every open connection and reads until the `0x0805` answer. Anything else read before it is an extra packet. A connection the server closed has no extras. Packets of the module of an `:extra` deferral are dropped at this check as well.
 
 **Unsent check.** `Replay.unsent(transcript, opcodes, opts)` returns the indices of the client packets with one of `opcodes` that are not sent as captured: a Deferral takes them out (`:unsent`, a `:mobs` exclusion) or replaces them (`:instead`). Its options are those of `run/2` that decide which packets are played and kept: `deferrals:` (default `[]`, added to `Replay.Deferrals.global/0`), `stop:` (default `:end`) and `map_names:` (default `[]`). Packets behind the stop point or a Replay cut are not counted (a cut is declared by decision). `Replay.assert_sent/3` fails the test when that list is not empty, one line per index with its opcode. Every item replay test calls it with the client opcodes of milestone 3, as scenario 14 asserts that none of its GM command lines is deferred.
 
@@ -268,7 +268,7 @@ A Deferral is a part of a capture the rebuild does not reproduce yet; the replay
 | `{:unsent, 12, [13, 14], 4, "reason"}` | the client packet with index 12 and the server packets 13 and 14 are left out, by Transcript index (GM commands share the chat opcode, so an opcode cannot name them); the replay continues with a later packet |
 | `{:instead, 12, [13, 14], %ActChatReq{…}, 4, "reason"}` | the built packet is sent in place of the client packet 12, as built (`Proto.encode/1`; handle fields are not rewritten); the server packets 13 and 14 are left out; right after it the harness runs a strict heartbeat round trip on that connection (any connection kind) and drops the server packets read in it without comparison, so the replacement's own answers are gone before the next line is played; packets it causes on another connection are not dropped. For a stretch where a later milestone's command only prepares state that a command of the current milestone can prepare as well. First use, planned: scenario 21, `&sethp 632` in place of `&staticdamage 1` (milestone 4) |
 | `{:mobs, %{appear: ..., lists: ..., gone: ..., about: ..., npc?: fun}, 4, "reason"}` | the monsters of a map are left out per object (below) |
-| `{:extra, Box, 3, "reason"}` | server packets of that module that arrive where the Transcript expects another opcode are dropped: the rebuild sends a packet the original leaves out (the dimension exchange of `&dimension`, issue 154) |
+| `{:extra, Box, 3, "reason"}` | server packets of that module that arrive where the Transcript expects another opcode, and at the end-of-replay check, are dropped: the rebuild sends a packet the original leaves out (the dimension exchange of `&dimension`, issue 154) |
 
 The global list is `Replay.Deferrals.global/0` (empty until the issue that defines a packet adds its entry); a test adds its own with `deferrals:`. Packet indices stay as they are, so failures name the line of the Transcript file.
 
@@ -297,7 +297,8 @@ The global list is `Replay.Deferrals.global/0` (empty until the issue that defin
 | `{:payload, KqJoiningAlarmList, :all}` | 10 | Kingdom Quest |
 | `{:payload, CharClientNewbieGuideViewListCmd, :all}` | 11 | newbie guide |
 | `{:absent, …}` `0x2428` | 4 | the reset of abstate 291 |
-| `{:absent, …}` `0x3002` | 3 | the expiry of the pick-up mini-mon |
+| `{:absent, [163, 164]}` (`0x3002`) | 3 | the original checks at its WorldManager minute change, the rebuild 60 s after `0x1803`; no milestone removes it |
+| `{:extra, ItemEquipchangeCmd}` | 3 | the rebuild's own `0x3002` of the expiry check; no milestone removes it |
 | `{:absent, [indices]}` for each box 12 `0x1047` (every replay, `box_12/1`) | 11 | the mini-house items (the mushroom house 31000, furniture) are not loaded; the rebuild sends no box 12, as the original for an empty box |
 | `{:absent, [167, 168]}` (`0x240E`, `0x240F`) | 9 | HP and SP after that expiry; the built ones of the burst stay |
 | `{:absent, [146, 161, 162, 166]}` (`0x1035`) | 4 | the late `0x1035`; the built one at 133 stays |

@@ -3,7 +3,7 @@ defmodule ItemRemovalTest do
   # docs/technical/flows/item-removal.md), with the test clock. Bytes from test/replay/transcripts:
   # 26_11_15_21c_expired-item (file line 185: the 0x3001 of the expired boots) and
   # 26_12_04_53_items-bound-storage-arrange-equip-briefs (file lines 130 and 131: the 0x3001 of the two KQ potions
-  # at the map login). The 0x3002 of a worn piece has no capture.
+  # at the map login). The 0x3002 of a worn piece: 26_11_15_idle_in_world, lines 165 and 166.
   use ExUnit.Case, async: false
   import Ecto.Query
   import TestDriver, only: [in_world: 4, endpoints: 0, wait_until: 1, leave!: 1]
