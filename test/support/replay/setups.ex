@@ -451,7 +451,7 @@ defmodule Replay.Setups do
   `Test2`, `X37Del` and `X46A` (the player); the items are the snapshot "after prep" of
   `re-data/captures/26_11_16_46_items-merge-buyback-refusals-db.txt`, with the attributes of the `0x1047` of the
   login burst. The account storage cen is 0 (the row is seeded); the account storage items of the snapshot (box 6)
-  are not seeded. Seed of the exception of ADR 0008: the mushroom house 31000 in box 12 slot 0 of `X46A`, which
+  are seeded with it. Seed of the exception of ADR 0008: the mushroom house 31000 in box 12 slot 0 of `X46A`, which
   the original creates at this first map login.
   """
   @spec items_merge_buyback_refusals() :: :ok
@@ -502,7 +502,7 @@ defmodule Replay.Setups do
   `admin` with `Test1235`, `Test2`, `X37Del` and `X53A` (player A), and the account `testaccountB` with `X14B` and
   `X53B` (player B); the items are the snapshot "after s22" of its `-db.txt`, with the attributes of the `0x1047`
   of the login bursts (`zone#1` for `X53A`, `zone#2` for `X53B`). The account storage cen is 0 (the row is
-  seeded); the account storage items of the snapshot (box 6) are not seeded. Seed of the exception of ADR 0008:
+  seeded); the account storage items of the snapshot (box 6) are seeded with it. Seed of the exception of ADR 0008:
   the mushroom house 31000 in box 12 slot 0 of `X53B`, which its first burst does not show.
   """
   @spec items_bound_storage_arrange_equip_briefs() :: :ok

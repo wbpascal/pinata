@@ -7,9 +7,10 @@ defmodule Replay.Masks do
   received one. A field path is a field name or a list of names through nested structs and arrays. Every entry needs
   a reason. Ranges are whole bytes, a `bits` field masks its whole byte.
 
-  A mask path is a field path or one of three forms: `{:bits, field_path, mask}` excludes only the bits set in `mask`
+  A mask path is a field path or one of four forms: `{:bits, field_path, mask}` excludes only the bits set in `mask`
   of a one-byte field, `{:last, n}` the last `n` bytes of the payload, `{:from, fun}` everything from the offset
-  `fun.(payload)` to the end. A handle path is always a field path.
+  `fun.(payload)` to the end, `{:ranges, fun}` the byte ranges `fun.(payload)` returns as `{offset, size}`, computed
+  per payload and cut at its end. A handle path is always a field path.
 
   The handle namespace `:object` is bound per map (the map of a connection comes from `map_names/0`); `0xFFFF` in
   a 2-byte `:object` field means "no object" and passes unmapped. Every other namespace is global. Ground items and
@@ -28,6 +29,7 @@ defmodule Replay.Masks do
           | {:bits, field_path(), 1..255}
           | {:last, pos_integer()}
           | {:from, (binary() -> non_neg_integer())}
+          | {:ranges, (binary() -> [{non_neg_integer(), non_neg_integer()}])}
   @type mask :: {module(), path(), reason :: String.t()}
   @type handle :: {module(), field_path(), namespace :: atom(), reason :: String.t()}
 
@@ -93,6 +95,10 @@ defmodule Replay.Masks do
        "uninitialised memory (no bug id; Z12 §6, capture-validation batch 1): the original writes only bit 0 of the flag, bits 1 to 7 keep the shared send buffer; the rebuild sends 0"},
       {Proto.Packets.ItemSellItemInsertCmd, {:from, &Replay.Items.sell_tail/1},
        "uninitialised memory (P02-B16): the original sends a fixed 105 bytes, the bytes behind the item's attribute keep the shared send buffer; the rebuild sends 0"},
+      {Proto.Packets.ItemCellchangeCmd, {:ranges, &Replay.Items.cell_title/1},
+       "uninitialised memory (no bug id; Proto.Packets.ItemAttr, protocol.md \"Stale bytes\"): the original leaves the bytes behind the NUL of a weapon's user_title as its buffer held them when it creates the instance (&makeitem, a purchase); the rebuild sends 0. The text up to the NUL is compared"},
+      {Proto.Packets.ItemSellItemInsertCmd, {:ranges, &Replay.Items.sell_title/1},
+       "uninitialised memory (no bug id; Proto.Packets.ItemAttr, protocol.md \"Stale bytes\"): the buy-back entry of a weapon carries the stale bytes behind the NUL of its user_title; the rebuild sends 0. The text up to the NUL is compared"},
       {Proto.Packets.MenuOpenstorageCmd, {:last, 1},
        "uninitialised memory (P02-B17): the original adds one unwritten byte behind the items of a storage page; the rebuild sends 0"}
     ]
@@ -230,6 +236,7 @@ defmodule Replay.Masks do
 
   defp check_path!(_mod, {:last, n}) when is_integer(n) and n > 0, do: :ok
   defp check_path!(_mod, {:from, fun}) when is_function(fun, 1), do: :ok
+  defp check_path!(_mod, {:ranges, fun}) when is_function(fun, 1), do: :ok
 
   defp check_path!(mod, path) when is_atom(path) or (is_list(path) and path != []) do
     [name | _] = List.wrap(path)
@@ -249,6 +256,10 @@ defmodule Replay.Masks do
   def ranges(_mod, {:from, fun}, payload) do
     off = min(fun.(payload), byte_size(payload))
     [{off, byte_size(payload) - off}]
+  end
+
+  def ranges(_mod, {:ranges, fun}, payload) do
+    for {off, size} <- fun.(payload), off < byte_size(payload), do: {off, min(size, byte_size(payload) - off)}
   end
 
   def ranges(mod, {:bits, path, _mask}, payload), do: ranges(mod, path, payload)

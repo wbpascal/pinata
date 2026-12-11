@@ -14,9 +14,9 @@ defmodule Replay.ItemsTest do
   defp read(name), do: Transcript.read!(Path.join(@transcripts, name <> ".txt"))
 
   # the payload of a file line (file line = transcript index + 2)
-  defp payload_at(name, line) do
+  defp payload_at(name, line, opcode \\ 0x305C) do
     packet = Enum.find(read(name).packets, &(&1.index == line - 2))
-    assert packet.opcode == 0x305C
+    assert packet.opcode == opcode
     packet.payload
   end
 
@@ -76,6 +76,64 @@ defmodule Replay.ItemsTest do
     assert Items.sell_tail(boots) == 17
     unknown = Enum.find(0xFFFF..0//-1, &(GameData.fetch(GameData.ItemInfo, &1) == :error))
     assert Items.sell_tail(<<0::16, unknown::little-16, 0::808>>) == 4
+  end
+
+  test "title_stale/1, cell_title/1 and sell_title/1 on captured payloads" do
+    name = "26_11_16_46_items-merge-buyback-refusals"
+    assert Items.cell_title(payload_at(name, 152, 0x3001)) == [{33, 21}]
+    assert Items.cell_title(payload_at(name, 322, 0x3001)) == [{33, 21}]
+    assert Items.sell_title(payload_at(name, 314)) == [{31, 21}]
+
+    for line <- [147, 140, 143], do: assert(Items.cell_title(payload_at(name, line, 0x3001)) == [])
+    assert Items.sell_title(payload_at(name, 278)) == []
+
+    made = payload_at(name, 152, 0x3001)
+    <<head::binary-size(33), _title::binary-size(21), rest::binary>> = made
+    assert Items.cell_title(head <> "AB" <> <<0, 7::144>> <> rest) == [{35, 19}]
+    assert Items.cell_title(head <> String.duplicate("A", 21) <> rest) == [{54, 0}]
+
+    <<cells::binary-size(4), 252::little-16, attr::binary>> = made
+    path = {:ranges, &Items.cell_title/1}
+
+    assert Replay.Masks.zero(Proto.Packets.ItemCellchangeCmd, path, made) ==
+             <<cells::binary, 252::little-16, Items.without_stale(252, attr)::binary>>
+
+    assert Replay.Masks.zero(Proto.Packets.ItemCellchangeCmd, path, made) != made
+
+    assert Replay.Masks.zero(Proto.Packets.ItemCellchangeCmd, path, head <> "AB" <> <<0, 7::144>> <> rest) ==
+             head <> "AB" <> <<0::152>> <> rest
+
+    global = Replay.Masks.global()
+    assert Enum.any?(global, &match?({Proto.Packets.ItemCellchangeCmd, {:ranges, _}, _}, &1))
+    assert Enum.any?(global, &match?({Proto.Packets.ItemSellItemInsertCmd, {:ranges, _}, _}, &1))
+  end
+
+  test "storage_pages_in_order/1 sorts each run of 0x3C08 and nothing else" do
+    t = read("26_11_16_46_items-merge-buyback-refusals")
+
+    pages = fn t, range ->
+      for %{index: i, opcode: 0x3C08, payload: <<_::64, _, page, _::binary>>} <- t.packets, i in range, do: page
+    end
+
+    assert pages.(t, 185..188) == [2, 3, 0, 1]
+    assert pages.(t, 595..598) == [3, 0, 1, 2]
+    assert pages.(t, 832..835) == [0, 1, 2, 3]
+
+    sorted = Items.storage_pages_in_order(t)
+    for range <- [185..188, 595..598, 832..835], do: assert(pages.(sorted, range) == [0, 1, 2, 3])
+    assert Enum.map(sorted.packets, &Map.delete(&1, :payload)) == Enum.map(t.packets, &Map.delete(&1, :payload))
+
+    changed = for {a, b} <- Enum.zip(t.packets, sorted.packets), a.payload != b.payload, do: a.index
+    assert changed == [185, 186, 187, 188, 595, 596, 597, 598]
+
+    other =
+      parse("""
+      100.000000 zone#1 S 0x3C08 00000000000000001001000000
+      100.000001 zone#2 S 0x3C08 00000000000000001000000000
+      100.000002 zone#1 S 0x3C08 00000000000000001000000000
+      """)
+
+    assert Items.storage_pages_in_order(other) == other
   end
 
   test "from_burst/3 reads the 0x1047 of one connection" do

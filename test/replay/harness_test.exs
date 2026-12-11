@@ -872,13 +872,19 @@ defmodule Replay.HarnessTest do
       assert Masks.ranges(Reply, {:from, fn _ -> 20 end}, <<0::64>>) == [{8, 0}]
       assert Masks.ranges(Reply, {:bits, :handle, 0x0F}, <<0::64>>) == [{6, 2}]
       assert Masks.zero(Reply, {:last, 2}, <<1, 2, 3, 4, 5, 6, 7, 8>>) == <<1, 2, 3, 4, 5, 6, 0, 0>>
+      assert Masks.ranges(Reply, {:ranges, fn _ -> [{1, 2}, {6, 5}, {9, 1}] end}, <<0::64>>) == [{1, 2}, {6, 2}]
+
+      assert Masks.zero(Reply, {:ranges, fn _ -> [{1, 2}, {6, 5}] end}, <<1, 2, 3, 4, 5, 6, 7, 8>>) ==
+               <<1, 0, 0, 4, 5, 6, 0, 0>>
+
+      assert Masks.validate!([{Reply, {:ranges, fn _ -> [] end}, "r"}]) == :ok
 
       assert_raise ArgumentError, ~r/one-byte field/, fn -> Masks.zero(Reply, {:bits, :code, 0xFE}, <<0::64>>) end
       assert Masks.zero(Proto.Packets.CharClientItemCmd, {:bits, :flag, 0xFE}, <<0, 9, 0xD7>>) == <<0, 9, 1>>
 
       assert Masks.validate!([{Proto.Packets.CharClientItemCmd, {:bits, :flag, 0xFE}, "r"}]) == :ok
 
-      for path <- [{:bits, :flag, 0}, {:last, 0}, {:from, :nope}, {:other, 1}] do
+      for path <- [{:bits, :flag, 0}, {:last, 0}, {:from, :nope}, {:ranges, :nope}, {:other, 1}] do
         assert_raise ArgumentError, fn -> Masks.validate!([{Proto.Packets.CharClientItemCmd, path, "r"}]) end
       end
 
