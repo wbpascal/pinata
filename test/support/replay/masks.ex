@@ -188,7 +188,9 @@ defmodule Replay.Masks do
       {Proto.Packets.ActSomeoneemoticonstopCmd, :handle, :object, "object handle: the player whose emote stopped"},
       {Proto.Packets.ActSomeeonejumpCmd, :handle, :object, "object handle: the player that jumps"},
       {Proto.Packets.ActSomeonechangemodeCmd, :handle, :object, "object handle: the player that changed its stance"},
-      {Proto.Packets.BatAbstateresetCmd, :handle, :object, "object handle: the GM whose hide ended"}
+      {Proto.Packets.BatAbstateresetCmd, :handle, :object, "object handle: the GM whose hide ended"},
+      {Proto.Packets.SoulstoneHpSomeoneuseCmd, :player, :object, "object handle: the player that used an HP stone"},
+      {Proto.Packets.SoulstoneSpSomeoneuseCmd, :player, :object, "object handle: the player that used an SP stone"}
     ]
 
   defp brief_handles do
