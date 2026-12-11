@@ -15,7 +15,7 @@ Files that are not listed here are not read yet, and changing them has no effect
 | `shn/BadNameFilter.shn` | names a new character may not have | | [reference](../technical/tables.md#badnamefilter) |
 | `shn/MapInfo.shn` | maps: start map of a new character, sight radius, shown name, `&linkto` point | | [reference](../technical/tables.md#mapinfo) |
 | `shn/ItemInfo.shn` | items: class, type, equipment slot, stack size, level, prices | add an item, change a price | [reference](../technical/tables.md#iteminfo) |
-| `shn/ItemInfoServer.shn` | the server half of every item; an item without a row here is unknown to the server | add an item, change how long a dropped item lies on the ground | [reference](../technical/tables.md#iteminfoserver) |
+| `shn/ItemInfoServer.shn` | the server half of every item; an item without a row here is unknown to the server | add an item, change how long a dropped item lies on the ground, make an item a kingdom quest item | [reference](../technical/tables.md#iteminfoserver) |
 | `shn/ItemServerEquipTypeInfo.shn` | which equipment slot an item goes into and which slots it also covers | add an item | [reference](../technical/tables.md#itemserverequiptypeinfo) |
 | `shn/ItemSort.shn` | the order of the item groups when a player sorts the inventory; `ItemSort_Index` of `shn/ItemInfoServer.shn` names the group of an item | change the order in which the inventory is sorted | [reference](../technical/tables.md#itemsort) |
 | `shn/BelongTypeInfo.shn` | what may be done with an item (drop, sell, store, trade, delete) | add an item, forbid dropping or destroying an item | [reference](../technical/tables.md#belongtypeinfo) |
@@ -190,6 +190,15 @@ The client reads these values from the soul stone window and from map entry, so 
    (`ItemUseSkill` in `shn/ItemInfo.shn`) has its own row. When the name repeats, the last row counts.
 2. Ship the file to every client: it is one of the 49 checked tables.
 3. Start every node again.
+
+### Make an item a kingdom quest item
+
+1. In the item's row of `shn/ItemInfoServer.shn` (the row with the item's `ID`), set `KQItem` to `1`.
+2. The server then removes the item from the inventory and the equipment of a character at every map login (until
+   Kingdom Quests are built, every map counts as a map that is not a kingdom quest map); an item in the account
+   storage stays. Each removal writes a game log row `kq_item_removed`.
+3. No client file changes: `ItemInfoServer.shn` is a server table, not one of the 49 checked tables.
+4. Start every node again.
 
 ### Put an item in a shop
 

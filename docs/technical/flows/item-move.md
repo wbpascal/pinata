@@ -131,7 +131,7 @@ A `0x300B` or `0x300D` of the wrong size is dropped by `Net.Connection` like any
 
 - The 2016 binary answers a split with a closed storage with `0x443` (zone 0x539bde); `0x246` follows issue 161 and
   the capture of the closed move.
-- The end time of the stored items (issue 194) and the premium sizes of the storage.
+- The premium sizes of the storage.
 - Extra-inventory pages (`MoreInven`), the dead state (`0x242` / `0x442` answer only the step `:loading` now), the
   original's cell locks and its "split pending" state.
 

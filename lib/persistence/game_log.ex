@@ -37,7 +37,9 @@ defmodule Persistence.GameLog do
     :item_picked_up,
     :item_destroyed,
     :storage_cen_deposited,
-    :storage_cen_withdrawn
+    :storage_cen_withdrawn,
+    :item_expired,
+    :kq_item_removed
   ]
 
   @type type ::
@@ -68,6 +70,8 @@ defmodule Persistence.GameLog do
           | :soul_stone_used
           | :storage_cen_deposited
           | :storage_cen_withdrawn
+          | :item_expired
+          | :kq_item_removed
 
   @type fields :: %{
           optional(:account_id) => pos_integer(),

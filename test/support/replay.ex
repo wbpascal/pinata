@@ -505,9 +505,13 @@ defmodule Replay do
 
   defp drain_pending([], _packet, _ctx), do: :ok
 
-  defp drain_pending([<<opcode::little-16, payload::binary>> | _], packet, ctx) do
-    lines = ["extra packet: #{opcode_text(opcode)}", "payload: #{hex(payload)}"]
-    {:error, failure(:extra, ctx, %{packet | opcode: opcode}, "extra packet", lines)}
+  defp drain_pending([<<opcode::little-16, payload::binary>> | rest], packet, ctx) do
+    if MapSet.member?(ctx.extra, opcode) do
+      drain_pending(rest, packet, ctx)
+    else
+      lines = ["extra packet: #{opcode_text(opcode)}", "payload: #{hex(payload)}"]
+      {:error, failure(:extra, ctx, %{packet | opcode: opcode}, "extra packet", lines)}
+    end
   end
 
   defp drain(%TestClient{cipher: nil}, _packet, _ctx), do: :ok
@@ -527,9 +531,14 @@ defmodule Replay do
       {:ok, <<opcode::little-16, _::binary>>, client} when opcode in @timer_driven ->
         read_until_ack(client, packet, ctx)
 
-      {:ok, <<opcode::little-16, payload::binary>>, _client} ->
-        lines = ["extra packet: #{opcode_text(opcode)}", "payload: #{hex(payload)}"]
-        {:error, failure(:extra, ctx, %{packet | opcode: opcode}, "extra packet", lines)}
+      {:ok, <<opcode::little-16, payload::binary>>, client} ->
+        # an :extra deferral: the packet is dropped
+        if MapSet.member?(ctx.extra, opcode) do
+          read_until_ack(client, packet, ctx)
+        else
+          lines = ["extra packet: #{opcode_text(opcode)}", "payload: #{hex(payload)}"]
+          {:error, failure(:extra, ctx, %{packet | opcode: opcode}, "extra packet", lines)}
+        end
 
       {:error, :closed} ->
         :ok
