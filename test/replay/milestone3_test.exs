@@ -7,8 +7,8 @@ defmodule Replay.Milestone3Test do
   @moduletag capture_log: true
 
   # The client opcodes of milestone 3 (issue 167, point 3): the NPC click, the NPC menu answer and the end of trade,
-  # buy, sell, drop, pick-up, move, split, equip, ring equip, unequip, use, use abort, deposit, withdraw, auto-arrange, storage
-  # close, buy-back and the soul stones (buy and use, HP and SP). No item replay leaves one of them unsent or
+  # buy, sell, drop, pick-up, move, split, equip, ring equip, unequip, use, use abort, deposit, withdraw, auto-arrange,
+  # storage close, buy-back and the soul stones (buy and use, HP and SP). No item replay leaves one of them unsent or
   # replaces it.
   @item_opcodes [0x200A, 0x200B, 0x201D, 0x3003, 0x3006, 0x3007, 0x3009, 0x300B, 0x300D, 0x300F, 0x3010, 0x3012] ++
                   [0x3015, 0x3019, 0x301C, 0x301E, 0x304A, 0x304D, 0x3059, 0x5001, 0x5002, 0x5007, 0x5009]
