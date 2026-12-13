@@ -99,6 +99,7 @@ defmodule Replay.Masks do
        "uninitialised memory (P02-B16): the original sends a fixed 105 bytes, the bytes behind the item's attribute keep the shared send buffer; the rebuild sends 0"},
       {Proto.Packets.MenuOpenstorageCmd, {:last, 1},
        "uninitialised memory (P02-B17): the original adds one unwritten byte behind the items of a storage page; the rebuild sends 0"},
+      {Proto.Packets.ItemSellItemInsertCmd, {:ranges, &Replay.Items.title_stale(&1, 2)}, @title_stale},
       {Proto.Packets.ItemCellchangeCmd, {:ranges, &Replay.Items.title_stale(&1, 4)}, @title_stale},
       {Proto.Packets.ItemEquipchangeCmd, {:ranges, &Replay.Items.title_stale(&1, 3)}, @title_stale}
     ]

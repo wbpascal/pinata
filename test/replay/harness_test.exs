@@ -872,7 +872,7 @@ defmodule Replay.HarnessTest do
       assert Masks.ranges(Reply, {:from, fn _ -> 20 end}, <<0::64>>) == [{8, 0}]
       assert Masks.ranges(Reply, {:bits, :handle, 0x0F}, <<0::64>>) == [{6, 2}]
       # ranges behind the end are left out, a range across the end is cut
-      assert Masks.ranges(Reply, {:ranges, fn _ -> [{1, 2}, {6, 5}, {8, 1}] end}, <<0::64>>) == [{1, 2}, {6, 2}]
+      assert Masks.ranges(Reply, {:ranges, fn _ -> [{1, 2}, {6, 5}, {8, 1}, {9, 1}] end}, <<0::64>>) == [{1, 2}, {6, 2}]
       assert Masks.ranges(Reply, {:ranges, fn _ -> [] end}, <<0::64>>) == []
 
       assert Masks.zero(Reply, {:ranges, fn _ -> [{1, 2}, {6, 5}] end}, <<1, 2, 3, 4, 5, 6, 7, 8>>) ==
