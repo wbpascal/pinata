@@ -14,9 +14,9 @@ defmodule Replay.ItemsTest do
   defp read(name), do: Transcript.read!(Path.join(@transcripts, name <> ".txt"))
 
   # the payload of a file line (file line = transcript index + 2)
-  defp payload_at(name, line) do
+  defp payload_at(name, line, opcode \\ 0x305C) do
     packet = Enum.find(read(name).packets, &(&1.index == line - 2))
-    assert packet.opcode == 0x305C
+    assert packet.opcode == opcode
     packet.payload
   end
 
@@ -76,6 +76,104 @@ defmodule Replay.ItemsTest do
     assert Items.sell_tail(boots) == 17
     unknown = Enum.find(0xFFFF..0//-1, &(GameData.fetch(GameData.ItemInfo, &1) == :error))
     assert Items.sell_tail(<<0::16, unknown::little-16, 0::808>>) == 4
+  end
+
+  test "title_stale/2 for cell changes and buy-back entries on captured payloads" do
+    name = "26_11_16_46_items-merge-buyback-refusals"
+    assert Items.title_stale(payload_at(name, 152, 0x3001), 4) == [{34, 20}]
+    assert Items.title_stale(payload_at(name, 322, 0x3001), 4) == [{34, 20}]
+    assert Items.title_stale(payload_at(name, 314), 2) == [{32, 20}]
+
+    for line <- [147, 140, 143], do: assert(Items.title_stale(payload_at(name, line, 0x3001), 4) == [])
+    assert Items.title_stale(payload_at(name, 278), 2) == []
+
+    made = payload_at(name, 152, 0x3001)
+    <<head::binary-size(33), _title::binary-size(21), rest::binary>> = made
+    assert Items.title_stale(head <> "AB" <> <<0, 7::144>> <> rest, 4) == [{36, 18}]
+    assert Items.title_stale(head <> String.duplicate("A", 21) <> rest, 4) == []
+
+    <<cells::binary-size(4), 252::little-16, attr::binary>> = made
+    path = {:ranges, &Items.title_stale(&1, 4)}
+
+    assert Replay.Masks.zero(Proto.Packets.ItemCellchangeCmd, path, made) ==
+             <<cells::binary, 252::little-16, Items.without_stale(252, attr)::binary>>
+
+    assert Replay.Masks.zero(Proto.Packets.ItemCellchangeCmd, path, made) != made
+
+    assert Replay.Masks.zero(Proto.Packets.ItemCellchangeCmd, path, head <> "AB" <> <<0, 7::144>> <> rest) ==
+             head <> "AB" <> <<0::152>> <> rest
+
+    global = Replay.Masks.global()
+    assert Enum.any?(global, &match?({Proto.Packets.ItemCellchangeCmd, {:ranges, _}, _}, &1))
+    assert Enum.any?(global, &match?({Proto.Packets.ItemSellItemInsertCmd, {:ranges, _}, _}, &1))
+  end
+
+  test "storage_pages_in_order/1 sorts each run of 0x3C08 and nothing else" do
+    t = read("26_11_16_46_items-merge-buyback-refusals")
+
+    pages = fn t, range ->
+      for %{index: i, opcode: 0x3C08, payload: <<_::64, _, page, _::binary>>} <- t.packets, i in range, do: page
+    end
+
+    assert pages.(t, 185..188) == [2, 3, 0, 1]
+    assert pages.(t, 595..598) == [3, 0, 1, 2]
+    assert pages.(t, 832..835) == [0, 1, 2, 3]
+
+    sorted = Items.storage_pages_in_order(t)
+    for range <- [185..188, 595..598, 832..835], do: assert(pages.(sorted, range) == [0, 1, 2, 3])
+    assert Enum.map(sorted.packets, &Map.delete(&1, :payload)) == Enum.map(t.packets, &Map.delete(&1, :payload))
+
+    changed = for {a, b} <- Enum.zip(t.packets, sorted.packets), a.payload != b.payload, do: a.index
+    assert changed == [185, 186, 187, 188, 595, 596, 597, 598]
+
+    other =
+      parse("""
+      100.000000 zone#1 S 0x3C08 00000000000000001001000000
+      100.000001 zone#2 S 0x3C08 00000000000000001000000000
+      100.000002 zone#1 S 0x3C08 00000000000000001000000000
+      """)
+
+    assert Items.storage_pages_in_order(other) == other
+  end
+
+  test "title_stale/2 on captured 0x3001 and 0x3002 payloads, and the global masks that use it" do
+    shop = "26_11_15_buy-equip-storage-sell"
+    # the weapon 751 bought at 19.3 s and worn at 34.9 s: its title is a NUL and 20 stale bytes
+    <<cell_head::binary-size(6), cell_attr::binary>> = cell = payload_at(shop, 142, 0x3001)
+    <<equip_head::binary-size(5), equip_attr::binary>> = equip = payload_at(shop, 182, 0x3002)
+    assert <<_::32, 751::little-16>> = cell_head
+    assert <<_::24, 751::little-16>> = equip_head
+    assert Items.title_stale(cell, 4) == [{34, 20}]
+    assert Items.title_stale(equip, 3) == [{33, 20}]
+
+    mask = fn mod ->
+      assert [{^mod, path, reason}] = Enum.filter(Replay.Masks.global(), &(elem(&1, 0) == mod))
+      assert reason =~ "uninitialised memory"
+      path
+    end
+
+    cell_path = mask.(Proto.Packets.ItemCellchangeCmd)
+    equip_path = mask.(Proto.Packets.ItemEquipchangeCmd)
+
+    assert Replay.Masks.zero(Proto.Packets.ItemCellchangeCmd, cell_path, cell) ==
+             cell_head <> Items.without_stale(751, cell_attr)
+
+    assert Replay.Masks.zero(Proto.Packets.ItemEquipchangeCmd, equip_path, equip) ==
+             equip_head <> Items.without_stale(751, equip_attr)
+
+    assert Items.without_stale(751, cell_attr) != cell_attr
+
+    # the starting weapon 750 (a title of 21 NUL: the range holds zeros), an empty cell, the item 3004 (no weapon), a short payload
+    assert Items.title_stale(payload_at(shop, 183, 0x3001), 4) == [{34, 20}]
+    assert Items.title_stale(payload_at(shop, 248, 0x3001), 4) == []
+    assert Items.title_stale(payload_at(shop, 253, 0x3001), 4) == []
+    assert Items.title_stale(<<0, 0, 0, 0, 751::little-16, 0::80>>, 4) == []
+
+    # a title that fills its 21 bytes, and one whose only NUL is the last byte
+    weapon = fn title -> <<0::32, 751::little-16, 0::size(0x1B * 8), title::binary, 0::64>> end
+    assert Items.title_stale(weapon.(String.duplicate("a", 21)), 4) == []
+    assert Items.title_stale(weapon.(String.duplicate("a", 20) <> <<0>>), 4) == []
+    assert Items.title_stale(weapon.("abc" <> <<0>> <> String.duplicate("z", 17)), 4) == [{37, 17}]
   end
 
   test "from_burst/3 reads the 0x1047 of one connection" do
