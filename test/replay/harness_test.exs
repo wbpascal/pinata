@@ -871,13 +871,15 @@ defmodule Replay.HarnessTest do
       assert Masks.ranges(Reply, {:from, fn _ -> 3 end}, <<0::64>>) == [{3, 5}]
       assert Masks.ranges(Reply, {:from, fn _ -> 20 end}, <<0::64>>) == [{8, 0}]
       assert Masks.ranges(Reply, {:bits, :handle, 0x0F}, <<0::64>>) == [{6, 2}]
-      assert Masks.zero(Reply, {:last, 2}, <<1, 2, 3, 4, 5, 6, 7, 8>>) == <<1, 2, 3, 4, 5, 6, 0, 0>>
-      assert Masks.ranges(Reply, {:ranges, fn _ -> [{1, 2}, {6, 5}, {9, 1}] end}, <<0::64>>) == [{1, 2}, {6, 2}]
+      # ranges behind the end are left out, a range across the end is cut
+      assert Masks.ranges(Reply, {:ranges, fn _ -> [{1, 2}, {6, 5}, {8, 1}, {9, 1}] end}, <<0::64>>) == [{1, 2}, {6, 2}]
+      assert Masks.ranges(Reply, {:ranges, fn _ -> [] end}, <<0::64>>) == []
 
       assert Masks.zero(Reply, {:ranges, fn _ -> [{1, 2}, {6, 5}] end}, <<1, 2, 3, 4, 5, 6, 7, 8>>) ==
                <<1, 0, 0, 4, 5, 6, 0, 0>>
 
       assert Masks.validate!([{Reply, {:ranges, fn _ -> [] end}, "r"}]) == :ok
+      assert Masks.zero(Reply, {:last, 2}, <<1, 2, 3, 4, 5, 6, 7, 8>>) == <<1, 2, 3, 4, 5, 6, 0, 0>>
 
       assert_raise ArgumentError, ~r/one-byte field/, fn -> Masks.zero(Reply, {:bits, :code, 0xFE}, <<0::64>>) end
       assert Masks.zero(Proto.Packets.CharClientItemCmd, {:bits, :flag, 0xFE}, <<0, 9, 0xD7>>) == <<0, 9, 1>>

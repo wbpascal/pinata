@@ -88,34 +88,22 @@ defmodule Replay.Items do
   end
 
   @doc """
-  The stale bytes of `<<item_id::little-16, attr::binary>>` as `{offset, size}` ranges from the item ID on: for a
-  weapon (class 5) the bytes of `usertitle` (attribute offsets 0x1B to 0x2F) from its first NUL on, else none.
+  The byte ranges of a payload that hold the stale bytes behind the NUL of a weapon's `usertitle` (see
+  `without_stale/2`). The item record `<<item_id::little-16, attr::binary>>` starts at the offset `prefix` of the
+  payload: 4 in `0x3001`, 3 in `0x3002`, 2 in `0x305C`. `[]` for every other item, an empty cell (item ID `0xFFFF`), a title
+  without a NUL and a NUL in the last title byte.
   """
-  @spec title_stale(binary()) :: [{non_neg_integer(), non_neg_integer()}]
-  def title_stale(<<item_id::little-16, attr::binary>>) do
-    case {class_no(item_id), attr} do
-      {{:ok, 5}, <<_head::binary-size(0x1B), title::binary-size(21), _rest::binary>>} ->
-        [text | _] = :binary.split(title, <<0>>)
-        [{2 + 0x1B + byte_size(text), 21 - byte_size(text)}]
-
-      _other ->
-        []
+  @spec title_stale(binary(), non_neg_integer()) :: [{non_neg_integer(), pos_integer()}]
+  def title_stale(payload, prefix) do
+    with <<_::binary-size(^prefix), item_id::little-16, _::binary-size(0x1B), title::binary-size(21), _::binary>> <-
+           payload,
+         {:ok, 5} <- class_no(item_id),
+         [text, rest] when rest != "" <- :binary.split(title, <<0>>) do
+      [{prefix + 2 + 0x1B + byte_size(text) + 1, byte_size(rest)}]
+    else
+      _other -> []
     end
   end
-
-  def title_stale(_item), do: []
-
-  @doc "`title_stale/1` for a `0x3001` payload (the item starts behind the two locations)."
-  @spec cell_title(binary()) :: [{non_neg_integer(), non_neg_integer()}]
-  def cell_title(<<_cells::binary-size(4), item::binary>>),
-    do: for({off, size} <- title_stale(item), do: {off + 4, size})
-
-  def cell_title(_payload), do: []
-
-  @doc "`title_stale/1` for a `0x305C` payload (the item starts behind the buy-back handle)."
-  @spec sell_title(binary()) :: [{non_neg_integer(), non_neg_integer()}]
-  def sell_title(<<_handle::16, item::binary>>), do: for({off, size} <- title_stale(item), do: {off + 2, size})
-  def sell_title(_payload), do: []
 
   @doc """
   Reads `count` item records `<<datasize, location::little-16, item_id::little-16, attr::binary-size(datasize - 4)>>`

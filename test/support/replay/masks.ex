@@ -9,8 +9,8 @@ defmodule Replay.Masks do
 
   A mask path is a field path or one of four forms: `{:bits, field_path, mask}` excludes only the bits set in `mask`
   of a one-byte field, `{:last, n}` the last `n` bytes of the payload, `{:from, fun}` everything from the offset
-  `fun.(payload)` to the end, `{:ranges, fun}` the byte ranges `fun.(payload)` returns as `{offset, size}`, computed
-  per payload and cut at its end. A handle path is always a field path.
+  `fun.(payload)` to the end, `{:ranges, fun}` the `{offset, size}` byte ranges `fun.(payload)` returns. A handle
+  path is always a field path.
 
   The handle namespace `:object` is bound per map (the map of a connection comes from `map_names/0`); `0xFFFF` in
   a 2-byte `:object` field means "no object" and passes unmapped. Every other namespace is global. Ground items and
@@ -89,18 +89,19 @@ defmodule Replay.Masks do
            "uninitialised memory (W04-B4): the original never writes the count of the empty-whisper echo, the rebuild sends 0; the mask covers the count of every 0x200F, which test/whisper_test.exs checks instead"}
         ] ++ item_masks()
 
+  @title_stale "uninitialised memory (no bug id; test/shop_test.exs asserts the rebuild's zeros): a weapon the original creates keeps old stack bytes behind the NUL of its user title (attribute offsets 0x1B to 0x2F) and stores them; the rebuild sends 0"
+
   defp item_masks,
     do: [
       {Proto.Packets.CharClientItemCmd, {:bits, :flag, 0xFE},
        "uninitialised memory (no bug id; Z12 §6, capture-validation batch 1): the original writes only bit 0 of the flag, bits 1 to 7 keep the shared send buffer; the rebuild sends 0"},
       {Proto.Packets.ItemSellItemInsertCmd, {:from, &Replay.Items.sell_tail/1},
        "uninitialised memory (P02-B16): the original sends a fixed 105 bytes, the bytes behind the item's attribute keep the shared send buffer; the rebuild sends 0"},
-      {Proto.Packets.ItemCellchangeCmd, {:ranges, &Replay.Items.cell_title/1},
-       "uninitialised memory (no bug id; Proto.Packets.ItemAttr, protocol.md \"Stale bytes\"): the original leaves the bytes behind the NUL of a weapon's user_title as its buffer held them when it creates the instance (&makeitem, a purchase); the rebuild sends 0. The text up to the NUL is compared"},
-      {Proto.Packets.ItemSellItemInsertCmd, {:ranges, &Replay.Items.sell_title/1},
-       "uninitialised memory (no bug id; Proto.Packets.ItemAttr, protocol.md \"Stale bytes\"): the buy-back entry of a weapon carries the stale bytes behind the NUL of its user_title; the rebuild sends 0. The text up to the NUL is compared"},
       {Proto.Packets.MenuOpenstorageCmd, {:last, 1},
-       "uninitialised memory (P02-B17): the original adds one unwritten byte behind the items of a storage page; the rebuild sends 0"}
+       "uninitialised memory (P02-B17): the original adds one unwritten byte behind the items of a storage page; the rebuild sends 0"},
+      {Proto.Packets.ItemSellItemInsertCmd, {:ranges, &Replay.Items.title_stale(&1, 2)}, @title_stale},
+      {Proto.Packets.ItemCellchangeCmd, {:ranges, &Replay.Items.title_stale(&1, 4)}, @title_stale},
+      {Proto.Packets.ItemEquipchangeCmd, {:ranges, &Replay.Items.title_stale(&1, 3)}, @title_stale}
     ]
 
   defp card_collection_masks do
