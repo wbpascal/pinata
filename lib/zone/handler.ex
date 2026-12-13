@@ -95,7 +95,11 @@ defmodule Zone.Handler do
   the connection with `map instance lost`, a `{:error, :map_timeout}` with `map instance did not answer` (then
   `terminate/1` leaves and saves). A `{:error, {:removal_timeout, outcome}}` of a map change writes the line of the
   leave the connection saved itself, then closes with `map instance did not answer`; `terminate/1` then has nothing to
-  leave. A kick of this connection's
+  leave.
+
+  Removal (flow: `docs/technical/flows/item-removal.md`): after every `0x1803` the KQ items of the inventory and the
+  equipment are removed, and a per-minute check (`{:timer, :expiry}`, the field `expiry_timer?`) removes the expired
+  instances; both live in `Zone.Removal`, which the server starts (no `packet/2`). A kick of this connection's
   character (`{:cluster, :kicked}` from the session) closes the connection; `terminate/1` saves the player.
   """
 
@@ -170,7 +174,8 @@ defmodule Zone.Handler do
     :item_move,
     :storage,
     :arrange,
-    :equip
+    :equip,
+    :removal
   ]
 
   @enforce_keys [:checksums]
@@ -188,7 +193,8 @@ defmodule Zone.Handler do
     stone_timers: %{hp: :none, sp: :none},
     cooldowns: %{},
     arranged_at: :none,
-    auto_save?: false
+    auto_save?: false,
+    expiry_timer?: false
   ]
 
   @type t :: %__MODULE__{
@@ -205,7 +211,8 @@ defmodule Zone.Handler do
           stone_timers: Zone.SoulStone.timers(),
           cooldowns: Zone.ItemUse.cooldowns(),
           arranged_at: :none | integer(),
-          auto_save?: boolean()
+          auto_save?: boolean(),
+          expiry_timer?: boolean()
         }
 
   @impl Net.Handler
@@ -500,9 +507,11 @@ defmodule Zone.Handler do
         {%{state | step: :left, presence: :none, menu: :none, npc: :none},
          left(outcome, p) ++ [{:close, :warning, "map instance did not answer"}]}
 
-  # the cooldowns of item use end at every 0x1803 (Zone.ItemUse)
-  def handle_info(state, {:login_completed, {:ok, packets}}),
-    do: {%{state | step: :in_world, auto_save?: true, cooldowns: %{}}, for(p <- packets, do: {:send, p})}
+  # the cooldowns of item use end at every 0x1803 (Zone.ItemUse); the KQ items go after the burst (Zone.Removal)
+  def handle_info(state, {:login_completed, {:ok, packets}}) do
+    {state, removal} = Zone.Removal.login_complete(%{state | step: :in_world, auto_save?: true, cooldowns: %{}})
+    {state, for(p <- packets, do: {:send, p}) ++ removal}
+  end
 
   def handle_info(state, {:login_completed, {:error, :not_entered}}),
     do: {state, [{:close, :warning, "map login complete failed: not on the map"}]}
@@ -526,6 +535,7 @@ defmodule Zone.Handler do
   def handle_info(state, {:drop, result}), do: Zone.Drop.result(state, result)
   def handle_info(state, {:pick_up, result}), do: Zone.PickUp.result(state, result)
   def handle_info(state, {:equip, result}), do: Zone.Equip.result(state, result)
+  def handle_info(state, {:removal, result}), do: Zone.Removal.result(state, result)
 
   def handle_info(state, {:server_parameters, %{level: level, delay_s: delay}}),
     do: {state, [{:send, %MiscServerparameterAck{shout_level: level, shout_delay: delay}}]}
@@ -561,6 +571,9 @@ defmodule Zone.Handler do
 
   def handle_info(%__MODULE__{step: :in_world, presence: %Zone.Presence{} = p} = state, {:timer, :auto_save}),
     do: {state, [{:perform, {:auto_save, p}}]}
+
+  # the per-minute check of expired items (Zone.Removal)
+  def handle_info(state, {:timer, :expiry}), do: Zone.Removal.timer(state)
 
   # the queue timer of a soul stone use (Zone.SoulStone)
   def handle_info(state, {:timer, {:soul_stone, kind}}) when kind in [:hp, :sp], do: Zone.SoulStone.timer(state, kind)
@@ -650,6 +663,7 @@ defmodule Zone.Handler do
   def perform({:drop, request}), do: {:drop, Zone.Drop.perform(request)}
   def perform({:pick_up, request}), do: {:pick_up, Zone.PickUp.perform(request)}
   def perform({:equip, request}), do: {:equip, Zone.Equip.perform(request)}
+  def perform({:removal, request}), do: {:removal, Zone.Removal.perform(request)}
 
   def perform({:inform, p, handle}), do: {:informed, Zone.Presence.inform(p, handle)}
   def perform({:move, p, kind, from, to}), do: {:moved, Zone.Presence.move(p, kind, from, to)}

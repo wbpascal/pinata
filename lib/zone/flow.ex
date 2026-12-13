@@ -19,6 +19,9 @@ defmodule Zone.Flow do
   connection saved the leave itself), which the handler answers as well (the leave line, then
   `map instance did not answer`). `result/2` turns every other result into the new state and the
   effects. The request and result types are the flow's own `t:request/0` and `t:result/0`.
+
+  `Zone.Removal` has the same shape without `packet/2`, because the server starts it (after `0x1803`, and on the
+  per-minute timer).
   """
 
   @type effects :: [Net.Handler.effect()]

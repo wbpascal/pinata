@@ -148,6 +148,9 @@ Lines an administrator acts on:
 | `Zone: connection closed: sale failed: character <id>, item <item>, <reason>, peer <peer>` | error | a sale could not be written (`database failure`, or `the item state differs from the database`); nothing changed and the client is disconnected. For a database failure look for the `Persistence:` line before it; report the second |
 | `Zone: buy-back refused (0x<code>): <reason>, peer <peer>` | debug | a buy-back was refused (wrong mode, no open merchant, an open NPC without a buy-back list, out of range, no entry, level, not enough cen, inventory full); the player got the refusal and the entry stays. Nothing to do |
 | `Zone: connection closed: buy-back failed: character <id>, item <item>, <reason>, peer <peer>` | error | a buy-back could not be written (`database failure`, or `the item state differs from the database`); nothing changed and the client is disconnected. For a database failure look for the `Persistence:` line before it; report the second |
+| `Zone: connection closed: item expiry failed: character <id>, <reason>, peer <peer>` | error | the once-a-minute removal of expired items could not be written (`database failure`: look for the `Persistence` line before it; `the stored items differ from the item state`: something else changed the rows of the character while it was in the world); the client is disconnected and nothing was removed |
+| `Zone: connection closed: KQ item removal failed: character <id>, <reason>, peer <peer>` | error | the removal of the kingdom quest items at a map login could not be written (the same two reasons as for the item expiry); the client is disconnected and nothing was removed |
+| `Zone: items expired: character <id>, <n> item instances, peer <peer>` / `Zone: KQ items removed: character <id>, <n> item instances, peer <peer>` | debug | the check removed `<n>` instances |
 | `Zone: server menu answer dropped: too far from where the menu opened, peer <peer>` | debug | "Yes" at a gate menu after the player walked more than 1000 units away |
 | `Zone: item drop refused: character <id>: a worn item cannot be dropped yet, peer <peer>` | debug | the player tried to drop a worn item; this version drops only items of the inventory |
 | `Zone: item menu answer dropped: the cell changed, peer <peer>` / `… too far from where the menu opened, peer <peer>` / `… not on the map, peer <peer>` | debug | OK at a drop or destroy menu after the item moved, after the player walked more than 1000 units away, or after the player left the map; treated as Cancel |
@@ -247,6 +250,8 @@ A move inside one box (inventory or storage) writes no row; a move between the i
 | `gm_item_created` | a GM made an item with `&makeitem` | `account_id`, `character_id` (the GM's), `actor_account_id` (the GM's account), `item_key`, `item_id`, `count` (the lot), `details` `{"box": 9, "slot": s}` |
 | `gm_cen_added` | a GM added cen with `&getmoney` | `account_id`, `character_id`, `actor_account_id`, `cen_delta`, `cen_after` |
 | `gm_item_destroyed` | a GM emptied its inventory with `&cleariv`: one row per destroyed item | `account_id`, `character_id`, `actor_account_id`, `item_key`, `item_id`, `count` (the lot), `details` `{"box": 9, "slot": s}` |
+| `item_expired` | a character in the world holds an item whose end time has passed and the once-a-minute check removed it (inventory, equipment, or the open account storage): one row per instance | `account_id`, `character_id` (the character whose connection ran the check, also for the account storage), `item_key`, `item_id`, `count` (the lot), `details` `{"box": b, "slot": s, "expires_at": "<UTC time>"}` |
+| `kq_item_removed` | a character entered a map (`0x1803`) holding a kingdom quest item (`KQItem` 1 in `shn/ItemInfoServer.shn`) in the inventory or the equipment and the server removed it: one row per instance | `account_id`, `character_id`, `item_key`, `item_id`, `count` (the lot), `details` `{"box": b, "slot": s}` |
 
 | `item_merged` | a player drops a stack onto a stack of the same item in the inventory and the two become one | `account_id`, `character_id`, `item_key` (the stack that is gone), `item_id`, `count` (its lot), `details` `{"into_key": k}` (the stack that holds it now) |
 | `item_lot_moved` | a player drops a stack onto a stack of the same item that cannot take it all, and part of it fills the other up to the item's limit | `account_id`, `character_id`, `item_key` (the stack it came from), `item_id`, `count` (the moved lot), `details` `{"into_key": k}` |
@@ -406,6 +411,19 @@ SELECT world_id, account_id, cen FROM account_storages WHERE account_id = 7
 ```
 
 The game log rows of the storage are `item_moved`, `storage_cen_deposited` and `storage_cen_withdrawn` ("Game log"); the log lines are in "Server log". Deleting an account removes its storage with it.
+
+## Items the server removes
+
+Two cases remove an item without a player's request. An item with an end time expires: once a minute the server
+checks the items of every character in the world, in the inventory, in the equipment and in the account storage while
+the character has it open, and removes those whose end time has passed (compared by the minute). The first check
+comes 60 seconds after the map has loaded. The item disappears without a message and a worn piece comes off for the
+players in sight; until the check it can still be used and worn, as on the original server. An item in a closed
+account storage or of a character that is not in the world stays until its next check. Kingdom quest items
+(`KQItem` 1 in `shn/ItemInfoServer.shn`, for example the `Q_HpPotion` potions) are removed from the inventory and the
+equipment at every map login, because every map counts as a map that is not a kingdom quest map until Kingdom Quests
+are built; the account storage is not touched. Both write a game log row per item (`item_expired`,
+`kq_item_removed`, see "Game log").
 
 ## Rename items
 

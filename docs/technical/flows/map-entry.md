@@ -31,6 +31,7 @@ sequenceDiagram
         I-->>Z: mode 1, the second burst with the sight exchange
         Z->>M: map_login_done
         Z->>C: 0x10E4 … 0x245F (second burst)
+        Z->>C: 0x3001 / 0x3002 per KQ item of boxes 9 and 8 (item-removal.md)
         M->>C: 0x1097, 0x1012, 0x9414, 0x5826, 0x10D9, 0x0849, 0x182A
         C->>Z: 0x200B (no answer), 0x302C, 0x3020
         Z->>C: 0x302D, 0x3021 (empty)
@@ -112,6 +113,8 @@ The failed entry of the new connection of a map change does the same.
 | `0x3021 {0x1041, 3, 0}` | `0x3020` at the Zone | empty | 9 |
 | nothing | `0x200B` at the Zone | real | 2 |
 
+After every `0x1803`, after the second burst, the KQ items of boxes 9 and 8 are removed (`0x3001` / `0x3002` with item `0xFFFF`, [`item-removal.md`](item-removal.md)).
+
 After a map change (`0x1803` on the new Zone connection, or again after `0x1809`) the session sends only `0x5826` and `0x182A`, as in the capture `walk-run-portals` after each of its five changes ([`map-change.md`](map-change.md)).
 
 ## Map instance
@@ -169,7 +172,7 @@ All are masked in replays (`Replay.Masks.global/0`).
   mushroom house 31000 at a first map login).
 - An instance of an unknown item or with unreadable attributes is left out of `0x1047` with a `warning` line; the
   original stops the packet of the box at an unknown item ID.
-- An expired instance is listed as stored until its expiry is built (issue 194); the original lists it too.
+- An expired instance is in `0x1047` and expires at the first per-minute check ([`item-removal.md`](item-removal.md)); the original lists it too.
 - The answers to `0x7004`, `0x700C` and `0x7C06` come in request order; the original's `0x7C07` came between `0x7005` and `0x700D`.
 
 ## Not checked

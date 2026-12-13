@@ -61,6 +61,9 @@ sequenceDiagram
     end
 ```
 
+An expired or KQ worn piece leaves through `Zone.Removal` ([`item-removal.md`](item-removal.md)) with the same
+`Zone.Presence.equip/3` and the same `0x1C04` to the players in sight.
+
 ## Checks
 
 `0x300F`, in the order of `Zone.Equip.plan_equip/4`:

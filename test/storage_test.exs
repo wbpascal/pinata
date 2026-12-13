@@ -69,8 +69,8 @@ defmodule StorageTest do
     do: Factory.item_instance(%{owner: owner, box: box, slot: slot, item_id: item_id, lot: lot, attr: attr})
 
   # the character in the world with its cen
-  defp player!(account, name, money, seeds \\ fn _c -> :ok end) do
-    c = TestDriver.account(account, name, Map.merge(@raina, %{money: money}))
+  defp player!(account, name, money, seeds \\ fn _c -> :ok end, admin \\ 0) do
+    c = TestDriver.account(account, name, Map.merge(@raina, %{money: money, admin_level: admin}))
     seeds.(c)
     {c, in_world(endpoints(), account, name, [])}
   end
@@ -153,14 +153,30 @@ defmodule StorageTest do
     leave!([%{p | zone: zone}])
   end
 
-  # capture 53: the storage 3203 x 20 in cell 3, the inventory 3203 x 40 in cell 1 and the other cells but `free` full
+  # capture 53: the storage 3203 x 20 in cell 3, the inventory 3203 x 40 in cell 1 and the other cells but `free` full.
+  # The stack in cell 1 is made after the map login (the captured &makeitem, file lines 162 and 163): the map login
+  # removes a KQ item.
   defp capture53!(free) do
     fill = for slot <- 0..47, slot != 1, slot not in free, do: {slot, 751, 1}
 
-    player!("storage", "Stor1", 0, fn c ->
-      for {slot, item, lot} <- [{1, 3203, 40} | fill], do: seed({:character, c.id}, 9, slot, item, lot)
-      seed({:account, c.account_id}, 6, 3, 3203, 20)
-    end)
+    {c, p} =
+      player!(
+        "storage",
+        "Stor1",
+        0,
+        fn c ->
+          for {slot, item, lot} <- fill, do: seed({:character, c.id}, 9, slot, item, lot)
+          seed({:account, c.account_id}, 6, 3, 3203, 20)
+        end,
+        100
+      )
+
+    makeitem =
+      <<0x01, 0x20>> <> Base.decode16!("001b266d616b656974656d20515f4870506f74696f6e3130202d6c3430", case: :lower)
+
+    {bodies, zone} = p.zone |> send!(makeitem) |> bodies!()
+    assert bodies == [<<0x01, 0x30>> <> Base.decode16!("01240124830c28", case: :lower)]
+    {c, %{p | zone: zone}}
   end
 
   test "capture 53: closed 0x246, then a full inventory 0x20A" do

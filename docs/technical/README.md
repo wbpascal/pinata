@@ -37,7 +37,8 @@ merchant trade, buy-back, soul stones, item use, inventory moves, equipment and 
 [`flows/shop.md`](flows/shop.md), [`flows/buy-back.md`](flows/buy-back.md), [`flows/soul-stones.md`](flows/soul-stones.md),
 [`flows/character-rename.md`](flows/character-rename.md), [`flows/item-use.md`](flows/item-use.md),
 [`flows/item-move.md`](flows/item-move.md), [`flows/auto-arrange.md`](flows/auto-arrange.md),
-[`flows/equipment.md`](flows/equipment.md), [`flows/storage.md`](flows/storage.md)). Map instances relay player actions
+[`flows/equipment.md`](flows/equipment.md), [`flows/storage.md`](flows/storage.md),
+[`flows/item-removal.md`](flows/item-removal.md)). Map instances relay player actions
 and update sight; WorldManager handles
 whispers ([`flows/whisper.md`](flows/whisper.md)). `Persistence` owns
 `accounts`, `characters`, `item_instances`, `account_storages`, `character_skills`, `character_shortcuts` and `game_log`; the other

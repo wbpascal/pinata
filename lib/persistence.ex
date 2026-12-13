@@ -1509,6 +1509,37 @@ defmodule Persistence do
     end
   end
 
+  @typedoc "Why the server removes items: an end time that has passed, or a KQ item (`Zone.Removal`)."
+  @type removal :: :expired | :kq
+
+  @doc """
+  Deletes item instances that the server removes without a request (`Zone.Removal`), in one transaction with one
+  game log row per instance: `item_expired` (details `box`, `slot`, `expires_at` as ISO 8601 text) for `:expired`,
+  `kq_item_removed` (details `box`, `slot`) for `:kq`. The statements run in key order, each guarded by key, owner,
+  box, slot and lot (an instance of the account storage, box 6, belongs to no character). An instance that differs
+  from the stored row is `{:error, :mismatch}` and nothing is deleted or logged.
+  """
+  @spec remove_items(item_owner(), removal(), [item_instance(), ...]) :: :ok | {:error, :mismatch | :database}
+  def remove_items(owner, kind, [_ | _] = instances) when kind in [:expired, :kq] do
+    owner = Map.take(owner, [:world_id, :account_id, :character_id])
+    instances = Enum.sort_by(instances, & &1.key)
+    statements = for i <- instances, do: {:delete, expected(owner, i)}
+
+    log = fn _keys ->
+      for i <- instances, do: removal_log(owner, kind, i)
+    end
+
+    run_items("remove_items", statements, log)
+  end
+
+  defp removal_log(owner, :kq, i),
+    do: {:kq_item_removed, item_log(owner, i.key, i.item_id, i.lot, %{"box" => i.box, "slot" => i.slot})}
+
+  defp removal_log(owner, :expired, i) do
+    details = %{"box" => i.box, "slot" => i.slot, "expires_at" => DateTime.to_iso8601(i.expires_at)}
+    {:item_expired, item_log(owner, i.key, i.item_id, i.lot, details)}
+  end
+
   @type save_kind :: :auto | {:leave, non_neg_integer()} | {:map_change, non_neg_integer()}
 
   @type saved_character :: %{

@@ -374,8 +374,11 @@ defmodule DropTest do
     end
 
     test "the pick-up limit of a kingdom quest item: 0x34A, the item stays", %{map: map} do
-      {a, b} = two(%{}, [{4, 57_001, 1}, {5, 57_001, 1}])
-      {item, a, b} = drop!(a, b, map, @drop_req, 57_001)
+      # the KQ items are made after the map login (the captured &makeitem, 21 lines 653 and 655): the login removes them
+      {a, b} = two(%{admin_level: 100}, for(slot <- 0..3, do: {slot, 0, 1}))
+      {[_], a_zone} = a.zone |> send!(line("&makeitem KQ_Ice01")) |> bodies!()
+      {[_], a_zone} = a_zone |> send!(line("&makeitem KQ_Ice01")) |> bodies!()
+      {item, a, b} = drop!(%{a | zone: a_zone}, b, map, @drop_req, 57_001)
 
       {bodies, a_zone} = a.zone |> send!(pick(item)) |> bodies!()
       assert bodies == [ack(0xFFFF, 0, 0x34A, 0xFFFF)]

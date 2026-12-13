@@ -286,11 +286,11 @@ The moment after which an item instance may no longer exist. Most instances have
 _Avoid_: delete time, expiry date, duration
 
 **Expire**:
-The server removes an item instance from its box because its end time has passed. No player asked for it.
+The server removes an item instance from its box because its end time has passed. No player asked for it. The Zone connection of the character checks once a minute: inventory, equipment and the account storage while it is open. Until that check the instance can still be used and worn.
 _Avoid_: vanish (that is a ground item), destroy (that is a request), time out
 
 **KQ item**:
-An item a character may hold only on a Kingdom Quest map. The server removes it from inventory and equipment when its holder enters any other map. No player asked for it, and it has no end time.
+An item a character may hold only on a Kingdom Quest map (`KQItem` in `ItemInfoServer`). The server removes it from inventory and equipment at every map login on any other map; until Kingdom Quests are built that is every map. The account storage is not touched. No player asked for it, and it has no end time.
 _Avoid_: quest item, event item, destroy or expire (for its removal)
 
 **Soul stone**:
