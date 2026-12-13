@@ -36,7 +36,8 @@ defmodule Replay do
   with a time below the clock leaves it where it is. With `late_ms:` a server line of a `zone#` connection whose
   packet has not arrived gets a heartbeat round trip, then the clock moves on in steps of at most 100 ms and a round
   trip after each, until the packet is there or the clock ran `late_ms` ahead (tick-driven packets whose ticks the
-  original ran a little later than the capture's line). After every client packet of a Zone
+  original ran a little later than the capture's line). The same wait runs again after a packet of an `:extra`
+  deferral was dropped at that line. After every client packet of a Zone
   connection (except a client `0x0804`) the harness runs a heartbeat round trip; the server packets it reads are
   buffered and compared at their own transcript lines. After the built packet of an `:instead` deferral (on any
   connection kind) the harness runs a strict heartbeat round trip and drops the server packets it reads: the
@@ -435,11 +436,16 @@ defmodule Replay do
         compared(packet, received, state, ctx)
 
       {:ok, <<opcode::little-16, received::binary>>, state} ->
-        # an :extra deferral: the packet is dropped and the line waits for the next one
+        # an :extra deferral: the packet is dropped and the line waits for the next one, with its late_ms wait
+        # (late/4 did not run while the dropped packet was buffered)
         if MapSet.member?(ctx.extra, opcode),
-          do: received(packet, state, ctx),
+          do: after_extra(packet, state, ctx),
           else: unexpected(packet, opcode, received, ctx)
     end
+  end
+
+  defp after_extra(packet, state, ctx) do
+    with {:ok, state} <- late(packet, state, ctx, 0), do: received(packet, state, ctx)
   end
 
   defp unexpected(packet, opcode, received, ctx) do
