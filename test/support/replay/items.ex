@@ -1,8 +1,9 @@
 defmodule Replay.Items do
   @moduledoc """
   Item records of the replay harness: the wire size of an item's attribute, the records of `0x1047` and `0x3C08`,
-  the seeds that `Factory.item_instance/1` stores, the tail of `0x305C` behind the attribute and the comparison of
-  the database with a list written in the test (`docs/technical/testing.md`, "Database state after a transcript").
+  the seeds that `Factory.item_instance/1` stores, the tail of `0x305C` behind the attribute, the stale bytes of a
+  weapon's `usertitle` as mask ranges, the page order of `0x3C08` and the comparison of the database with a list
+  written in the test (`docs/technical/testing.md`, "Database state after a transcript").
 
   The size table follows the reconstruction (`docs/pseudocode/db/D07-character-reward-items.md` §1.3) and is checked
   against every item record of the transcripts (`test/replay/items_test.exs`); it is an oracle independent of
@@ -87,6 +88,24 @@ defmodule Replay.Items do
   end
 
   @doc """
+  The byte ranges of a payload that hold the stale bytes behind the NUL of a weapon's `usertitle` (see
+  `without_stale/2`). The item record `<<item_id::little-16, attr::binary>>` starts at the offset `prefix` of the
+  payload: 4 in `0x3001`, 3 in `0x3002`, 2 in `0x305C`. `[]` for every other item, an empty cell (item ID `0xFFFF`), a title
+  without a NUL and a NUL in the last title byte.
+  """
+  @spec title_stale(binary(), non_neg_integer()) :: [{non_neg_integer(), pos_integer()}]
+  def title_stale(payload, prefix) do
+    with <<_::binary-size(^prefix), item_id::little-16, _::binary-size(0x1B), title::binary-size(21), _::binary>> <-
+           payload,
+         {:ok, 5} <- class_no(item_id),
+         [text, rest] when rest != "" <- :binary.split(title, <<0>>) do
+      [{prefix + 2 + 0x1B + byte_size(text) + 1, byte_size(rest)}]
+    else
+      _other -> []
+    end
+  end
+
+  @doc """
   Reads `count` item records `<<datasize, location::little-16, item_id::little-16, attr::binary-size(datasize - 4)>>`
   (box = location >>> 10, slot = location &&& 0x3FF): the entries of `0x1047` after its 3 header bytes and of
   `0x3C08` after its 12. Returns the records and the rest.
@@ -107,6 +126,27 @@ defmodule Replay.Items do
   @spec sell_tail(binary()) :: non_neg_integer()
   def sell_tail(<<_handle::16, item_id::little-16, attr::binary>>), do: 4 + attr_size(item_id, attr)
   def sell_tail(payload), do: byte_size(payload)
+
+  @doc """
+  The transcript with the payloads of every run of consecutive server `0x3C08` lines of one connection sorted by
+  their page: the original sends the four pages of a storage opening in the order of its database answers, the
+  rebuild in page order 0 to 3 (`docs/technical/flows/storage.md`). Indices, times and every other line stay.
+  """
+  @spec storage_pages_in_order(Replay.Transcript.t()) :: Replay.Transcript.t()
+  def storage_pages_in_order(%Replay.Transcript{} = transcript) do
+    packets =
+      transcript.packets
+      |> Enum.chunk_by(&if(&1.dir == :server and &1.opcode == 0x3C08, do: {:pages, &1.conn}, else: {:other, &1.index}))
+      |> Enum.flat_map(fn run ->
+        payloads = run |> Enum.map(& &1.payload) |> Enum.sort_by(&storage_page/1)
+        for {packet, payload} <- Enum.zip(run, payloads), do: %{packet | payload: payload}
+      end)
+
+    %{transcript | packets: packets}
+  end
+
+  defp storage_page(<<_cen::64, _pages, page, _rest::binary>>), do: page
+  defp storage_page(_payload), do: 0
 
   @doc """
   The seeds of every server `0x1047` of the connection `conn` (a Zone connection is one map entry, so its name
