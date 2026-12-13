@@ -87,6 +87,24 @@ defmodule Replay.Items do
   end
 
   @doc """
+  The byte ranges of a payload that hold the stale bytes behind the NUL of a weapon's `usertitle` (see
+  `without_stale/2`). The item record `<<item_id::little-16, attr::binary>>` starts at the offset `prefix` of the
+  payload: 4 in `0x3001`, 3 in `0x3002`. `[]` for every other item, an empty cell (item ID `0xFFFF`), a title
+  without a NUL and a NUL in the last title byte.
+  """
+  @spec title_stale(binary(), non_neg_integer()) :: [{non_neg_integer(), pos_integer()}]
+  def title_stale(payload, prefix) do
+    with <<_::binary-size(^prefix), item_id::little-16, _::binary-size(0x1B), title::binary-size(21), _::binary>> <-
+           payload,
+         {:ok, 5} <- class_no(item_id),
+         [text, rest] when rest != "" <- :binary.split(title, <<0>>) do
+      [{prefix + 2 + 0x1B + byte_size(text) + 1, byte_size(rest)}]
+    else
+      _other -> []
+    end
+  end
+
+  @doc """
   Reads `count` item records `<<datasize, location::little-16, item_id::little-16, attr::binary-size(datasize - 4)>>`
   (box = location >>> 10, slot = location &&& 0x3FF): the entries of `0x1047` after its 3 header bytes and of
   `0x3C08` after its 12. Returns the records and the rest.

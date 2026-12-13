@@ -14,9 +14,9 @@ defmodule Replay.ItemsTest do
   defp read(name), do: Transcript.read!(Path.join(@transcripts, name <> ".txt"))
 
   # the payload of a file line (file line = transcript index + 2)
-  defp payload_at(name, line) do
+  defp payload_at(name, line, opcode \\ 0x305C) do
     packet = Enum.find(read(name).packets, &(&1.index == line - 2))
-    assert packet.opcode == 0x305C
+    assert packet.opcode == opcode
     packet.payload
   end
 
@@ -76,6 +76,46 @@ defmodule Replay.ItemsTest do
     assert Items.sell_tail(boots) == 17
     unknown = Enum.find(0xFFFF..0//-1, &(GameData.fetch(GameData.ItemInfo, &1) == :error))
     assert Items.sell_tail(<<0::16, unknown::little-16, 0::808>>) == 4
+  end
+
+  test "title_stale/2 on captured 0x3001 and 0x3002 payloads, and the global masks that use it" do
+    shop = "26_11_15_buy-equip-storage-sell"
+    # the weapon 751 bought at 19.3 s and worn at 34.9 s: its title is a NUL and 20 stale bytes
+    <<cell_head::binary-size(6), cell_attr::binary>> = cell = payload_at(shop, 142, 0x3001)
+    <<equip_head::binary-size(5), equip_attr::binary>> = equip = payload_at(shop, 182, 0x3002)
+    assert <<_::32, 751::little-16>> = cell_head
+    assert <<_::24, 751::little-16>> = equip_head
+    assert Items.title_stale(cell, 4) == [{34, 20}]
+    assert Items.title_stale(equip, 3) == [{33, 20}]
+
+    mask = fn mod ->
+      assert [{^mod, path, reason}] = Enum.filter(Replay.Masks.global(), &(elem(&1, 0) == mod))
+      assert reason =~ "uninitialised memory"
+      path
+    end
+
+    cell_path = mask.(Proto.Packets.ItemCellchangeCmd)
+    equip_path = mask.(Proto.Packets.ItemEquipchangeCmd)
+
+    assert Replay.Masks.zero(Proto.Packets.ItemCellchangeCmd, cell_path, cell) ==
+             cell_head <> Items.without_stale(751, cell_attr)
+
+    assert Replay.Masks.zero(Proto.Packets.ItemEquipchangeCmd, equip_path, equip) ==
+             equip_head <> Items.without_stale(751, equip_attr)
+
+    assert Items.without_stale(751, cell_attr) != cell_attr
+
+    # the starting weapon 750 (a title of 21 NUL: the range holds zeros), an empty cell, the item 3004 (no weapon), a short payload
+    assert Items.title_stale(payload_at(shop, 183, 0x3001), 4) == [{34, 20}]
+    assert Items.title_stale(payload_at(shop, 248, 0x3001), 4) == []
+    assert Items.title_stale(payload_at(shop, 253, 0x3001), 4) == []
+    assert Items.title_stale(<<0, 0, 0, 0, 751::little-16, 0::80>>, 4) == []
+
+    # a title that fills its 21 bytes, and one whose only NUL is the last byte
+    weapon = fn title -> <<0::32, 751::little-16, 0::size(0x1B * 8), title::binary, 0::64>> end
+    assert Items.title_stale(weapon.(String.duplicate("a", 21)), 4) == []
+    assert Items.title_stale(weapon.(String.duplicate("a", 20) <> <<0>>), 4) == []
+    assert Items.title_stale(weapon.("abc" <> <<0>> <> String.duplicate("z", 17)), 4) == [{37, 17}]
   end
 
   test "from_burst/3 reads the 0x1047 of one connection" do
