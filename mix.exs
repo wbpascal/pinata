@@ -67,7 +67,7 @@ defmodule Pinata.MixProject do
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:dialyxir, "~> 1.4", only: [:dev, :test], runtime: false},
       {:ecto_sql, "~> 3.14"},
-      {:postgrex, "~> 0.22.4"},
+      {:postgrex, "~> 0.23.1"},
       {:ecto_sqlite3, "~> 0.26.0"},
       {:stream_data, "~> 1.1", only: [:dev, :test]},
       {:mix_audit, "~> 2.1", only: [:dev, :test], runtime: false}
