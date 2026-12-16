@@ -918,6 +918,19 @@ defmodule Replay.HarnessTest do
       assert_raise ArgumentError, ~r/:added 2 names a client packet that is left out or replaced/, fn ->
         Replay.Deferrals.validate!([{:unsent, 2, [3], 3, "r"}, good], packets)
       end
+
+      # the harness drops a heartbeat wherever it arrives, so a required one would pass without a packet
+      assert_raise ArgumentError, ~r/:added 2 names a timer-driven opcode/, fn ->
+        Replay.Deferrals.validate!([put_elem(good, 2, %MiscHeartbeatReq{})], packets)
+      end
+    end
+
+    test "a client packet with an :added answer cannot be closed after" do
+      for opt <- [:close_after, :drop_after] do
+        assert_raise ArgumentError, ~r/client packet 2 has an :added answer and is closed after/, fn ->
+          run(Stub, @trigger <> "0100", [{opt, [2]}, deferrals: [{:added, 2, answer(), 3, "r"}]])
+        end
+      end
     end
   end
 

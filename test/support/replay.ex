@@ -44,7 +44,8 @@ defmodule Replay do
   replacement's own answers are not compared. Before the client packet of an `:added` deferral the harness runs a
   strict heartbeat round trip on that connection; a server packet read in it that no `:extra` deferral drops is an
   `:extra` failure, so the added line can only be matched by an answer to that client packet. The added lines
-  themselves move no clock and run no `before:`, `close_after:` or `drop_after:` of the client packet's index.
+  themselves move no clock and run no `before:` of the client packet's index; `close_after:` and `drop_after:` on that
+  index raise `ArgumentError`, the answer could not be read after the close.
 
   `unsent/3` and `assert_sent/3` check that no client packet of an opcode list is taken out or replaced by a
   deferral.
@@ -60,6 +61,10 @@ defmodule Replay do
   @timer_driven [0x0804, 0x080E, 0x0849]
 
   @opcodes_path Path.expand("../fixtures/opcodes.json", __DIR__)
+
+  @doc "The timer-driven opcodes the harness drops wherever they arrive; no line of them is compared."
+  @spec timer_driven() :: [0..0xFFFF]
+  def timer_driven, do: @timer_driven
 
   @doc "Replays a transcript; the first failure is returned."
   @spec run(Transcript.t(), keyword()) :: :ok | {:error, Failure.t()}
@@ -93,6 +98,14 @@ defmodule Replay do
     extra = for {:extra, mod, _m, _r} <- deferrals, into: MapSet.new(), do: mod.opcode()
     at = for {:payload, indices, mod, path, _m, _r} <- deferrals, do: {MapSet.new(indices), mod, path}
     added = for {:added, client, _packet, _m, _r} <- deferrals, into: MapSet.new(), do: client
+
+    for index <- opts[:close_after] ++ opts[:drop_after],
+        MapSet.member?(added, index),
+        do:
+          raise(
+            ArgumentError,
+            "client packet #{index} has an :added answer and is closed after (close_after:/drop_after:)"
+          )
 
     packets = transcript.packets |> Enum.filter(&played?(&1, Keyword.fetch!(opts, :stop), transcript.start))
     packets = Replay.Deferrals.apply(packets, deferrals, Masks.map_names() ++ opts[:map_names])

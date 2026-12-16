@@ -19,7 +19,7 @@ defmodule Replay.Deferrals do
   the expected difference of a fixed original-server bug: the built packet, a packet struct with the capture's handle
   values, is inserted as a server line of that connection right after the client packet and compared like a captured
   line; `Replay.run/2` requires the connection to be quiet before the client packet is sent, so a copy that arrived
-  earlier cannot stand in for it).
+  earlier cannot stand in for it; a timer-driven opcode, `Replay.timer_driven/0`, is refused).
 
   A `lists` entry of `:mobs` is `{module, array, handle_field, mob_id_field, max}`: the elements of a list packet
   that are monsters are taken out. Then a run of consecutive kept list packets of one connection (same opcode) has
@@ -146,6 +146,11 @@ defmodule Replay.Deferrals do
       do: raise(ArgumentError, "deferral :added #{inspect(client)} is not a client packet of the transcript")
 
     if not packet_struct?(packet), do: raise(ArgumentError, "deferral :added #{client} needs a packet struct")
+
+    if packet.__struct__.opcode() in Replay.timer_driven(),
+      do:
+        raise(ArgumentError, "deferral :added #{client} names a timer-driven opcode, which the harness never compares")
+
     :ok
   end
 
