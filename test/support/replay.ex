@@ -98,14 +98,7 @@ defmodule Replay do
     extra = for {:extra, mod, _m, _r} <- deferrals, into: MapSet.new(), do: mod.opcode()
     at = for {:payload, indices, mod, path, _m, _r} <- deferrals, do: {MapSet.new(indices), mod, path}
     added = for {:added, client, _packet, _m, _r} <- deferrals, into: MapSet.new(), do: client
-
-    for index <- opts[:close_after] ++ opts[:drop_after],
-        MapSet.member?(added, index),
-        do:
-          raise(
-            ArgumentError,
-            "client packet #{index} has an :added answer and is closed after (close_after:/drop_after:)"
-          )
+    :ok = open_after_added!(added, opts[:close_after] ++ opts[:drop_after])
 
     packets = transcript.packets |> Enum.filter(&played?(&1, Keyword.fetch!(opts, :stop), transcript.start))
     packets = Replay.Deferrals.apply(packets, deferrals, Masks.map_names() ++ opts[:map_names])
@@ -141,6 +134,18 @@ defmodule Replay do
       end
 
       Replay.Topology.all(TestClock, :reset, [])
+    end
+  end
+
+  # the answer line of an :added deferral runs after its client packet; a close there would leave nothing to read
+  defp open_after_added!(added, closed) do
+    case Enum.find(closed, &MapSet.member?(added, &1)) do
+      nil ->
+        :ok
+
+      index ->
+        raise ArgumentError,
+              "client packet #{index} has an :added answer and is closed after (close_after:/drop_after:)"
     end
   end
 
