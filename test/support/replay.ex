@@ -41,7 +41,10 @@ defmodule Replay do
   connection (except a client `0x0804`) the harness runs a heartbeat round trip; the server packets it reads are
   buffered and compared at their own transcript lines. After the built packet of an `:instead` deferral (on any
   connection kind) the harness runs a strict heartbeat round trip and drops the server packets it reads: the
-  replacement's own answers are not compared.
+  replacement's own answers are not compared. Before the client packet of an `:added` deferral the harness runs a
+  strict heartbeat round trip on that connection; a server packet read in it that no `:extra` deferral drops is an
+  `:extra` failure, so the added line can only be matched by an answer to that client packet. The added lines
+  themselves move no clock and run no `before:`, `close_after:` or `drop_after:` of the client packet's index.
 
   `unsent/3` and `assert_sent/3` check that no client packet of an opcode list is taken out or replaced by a
   deferral.
@@ -89,6 +92,7 @@ defmodule Replay do
     payload_all = for {:payload, mod, :all, _m, _r} <- deferrals, into: MapSet.new(), do: mod.opcode()
     extra = for {:extra, mod, _m, _r} <- deferrals, into: MapSet.new(), do: mod.opcode()
     at = for {:payload, indices, mod, path, _m, _r} <- deferrals, do: {MapSet.new(indices), mod, path}
+    added = for {:added, client, _packet, _m, _r} <- deferrals, into: MapSet.new(), do: client
 
     packets = transcript.packets |> Enum.filter(&played?(&1, Keyword.fetch!(opts, :stop), transcript.start))
     packets = Replay.Deferrals.apply(packets, deferrals, Masks.map_names() ++ opts[:map_names])
@@ -106,7 +110,8 @@ defmodule Replay do
       late_ms: opts[:late_ms],
       payload_all: payload_all,
       payload_at: at,
-      extra: extra
+      extra: extra,
+      added: added
     }
 
     previous = Application.fetch_env(:pinata, :clock_source)
@@ -198,6 +203,14 @@ defmodule Replay do
 
   defp walk([], state, _ctx), do: {:ok, state}
 
+  # the built answer of an :added deferral, compared at the time of its client packet
+  defp walk([%{added: true} = packet | rest], state, ctx) do
+    case step(packet, state, ctx) do
+      {:ok, state} -> walk(rest, state, ctx)
+      {:error, _failure} = error -> close_all(state, error)
+    end
+  end
+
   defp walk([packet | rest], state, ctx) do
     time = max(packet.time, state.clock)
     Replay.Topology.all(TestClock, :set, [time])
@@ -205,12 +218,37 @@ defmodule Replay do
     Map.get(ctx.before, packet.index, fn -> :ok end).()
     state = %{state | last: Map.put(state.last, packet.conn, packet.index)}
 
-    with {:ok, after_step} <- step(packet, state, ctx),
+    with {:ok, quiet} <- quiet_if_added(state, packet, ctx),
+         {:ok, after_step} <- step(packet, quiet, ctx),
          {:ok, after_sync} <- round_trip_if_due(after_step, packet, ctx),
          {:ok, after_drop} <- drop_if_due(close_if_due(after_sync, packet, ctx), packet, ctx) do
       walk(rest, after_drop, ctx)
     else
       {:error, _failure} = error -> close_all(state, error)
+    end
+  end
+
+  # The client packet of an :added deferral: everything the server sent on the connection before it is read, and
+  # anything but an :extra packet fails, so that only an answer to this packet can match the added line.
+  defp quiet_if_added(state, %{dir: :client} = packet, ctx) do
+    if MapSet.member?(ctx.added, packet.index),
+      do: with({:ok, state} <- round_trip(state, packet, ctx, true), do: quiet(state, packet, ctx)),
+      else: {:ok, state}
+  end
+
+  defp quiet_if_added(state, _packet, _ctx), do: {:ok, state}
+
+  defp quiet(state, packet, ctx) do
+    {bodies, pending} = Map.pop(state.pending, packet.conn, [])
+
+    case Enum.reject(bodies, fn <<opcode::little-16, _::binary>> -> MapSet.member?(ctx.extra, opcode) end) do
+      [] ->
+        {:ok, %{state | pending: pending}}
+
+      [<<opcode::little-16, payload::binary>> | _] ->
+        lines = ["extra packet: #{opcode_text(opcode)}", "payload: #{hex(payload)}"]
+        what = "packet before a client packet whose answer an :added deferral expects"
+        {:error, failure(:extra, ctx, %{packet | opcode: opcode}, what, lines)}
     end
   end
 
@@ -719,7 +757,7 @@ defmodule Replay do
         [
           "replay of #{ctx.capture} failed: #{what}",
           "connection: #{packet.conn}",
-          "packet index: #{packet.index}",
+          "packet index: #{packet.index}#{if Map.get(packet, :added, false), do: " (the answer of an :added deferral)"}",
           "opcode: #{opcode_text(packet.opcode)}" | lines
         ],
         "\n"

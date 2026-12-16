@@ -864,6 +864,63 @@ defmodule Replay.HarnessTest do
     end
   end
 
+  describe "added" do
+    defp answer, do: %Reply{code: 1, token: 0xDEADBEEF, handle: 7}
+    @second "100.700000 login#1 C 0x0807 "
+
+    test "the built answer is inserted after its client packet and compared like a captured line" do
+      lines = @trigger <> "0100"
+      assert {:error, %Failure{kind: :extra}} = run(Stub, lines)
+      assert run(Stub, lines, deferrals: [{:added, 2, answer(), 3, "r"}]) == :ok
+
+      assert {:error, %Failure{kind: :mismatch, index: 2, message: message}} =
+               run(Stub, lines, deferrals: [{:added, 2, %{answer() | code: 2}, 3, "r"}])
+
+      assert message =~ "packet index: 2 (the answer of an :added deferral)"
+
+      assert {:error, %Failure{kind: :missing}} =
+               run(Stub, @trigger <> "0300", deferrals: [{:added, 2, answer(), 3, "r"}])
+    end
+
+    test "a packet that arrived before the client packet cannot stand in for the answer" do
+      # seed 2 sends the reply twice: the second one is on the connection before the client packet 4
+      early = @trigger <> "0200\n" <> @reply <> "0100efbeadde0700\n" <> @second <> "0300"
+
+      assert {:error, %Failure{kind: :extra, index: 4, message: message}} =
+               run(Stub, early, deferrals: [{:added, 4, answer(), 3, "r"}])
+
+      assert message =~ "packet before a client packet whose answer an :added deferral expects"
+
+      quiet = @trigger <> "0100\n" <> @reply <> "0100efbeadde0700\n" <> @second <> "0100"
+      assert run(Stub, quiet, deferrals: [{:added, 4, answer(), 3, "r"}]) == :ok
+
+      # seed 6 sends a Box behind the reply: an :extra packet before the client packet is dropped
+      boxed = @trigger <> "0600\n" <> @reply <> "0100efbeadde0700\n" <> @second <> "0100"
+      assert {:error, %Failure{kind: :extra}} = run(Stub, boxed, deferrals: [{:added, 4, answer(), 3, "r"}])
+      assert run(Stub, boxed, deferrals: [{:added, 4, answer(), 3, "r"}, {:extra, Box, 3, "r"}]) == :ok
+    end
+
+    test "validation" do
+      packets = transcript(@trigger <> "0100\n" <> @reply <> "0100efbeadde0700").packets
+      good = {:added, 2, answer(), 3, "r"}
+      assert Replay.Deferrals.validate!([good], packets) == :ok
+
+      assert_raise ArgumentError, ~r/:added 3 is not a client packet/, fn ->
+        Replay.Deferrals.validate!([put_elem(good, 1, 3)], packets)
+      end
+
+      for packet <- [:nope, %{}] do
+        assert_raise ArgumentError, ~r/needs a packet struct/, fn ->
+          Replay.Deferrals.validate!([put_elem(good, 2, packet)], packets)
+        end
+      end
+
+      assert_raise ArgumentError, ~r/:added 2 names a client packet that is left out or replaced/, fn ->
+        Replay.Deferrals.validate!([{:unsent, 2, [3], 3, "r"}, good], packets)
+      end
+    end
+  end
+
   describe "unsent check" do
     @unsent_lines @trigger <>
                     "0100\n" <>

@@ -848,12 +848,12 @@ defmodule Replay.Milestone3Test do
   @scenario53_tick "B's position at the tick that brings it into A's sight (5840 / 8172 captured, 5836 / 8161 rebuilt): the original's tick phase and handling delays are not in the capture. No milestone removes it"
   @link_dir "the direction of a player after a &linkto inside the map: the original shows 90, as after a login (A at 4929, B at 5117 and 5299, whose directions before were other ones); the rebuild keeps the direction (Zone.Player.reset/2). No decision covers it"
   @short_move_dir "B's direction after its last move (88 captured, 89 rebuilt): the direction of a short move depends on the server position it starts from (tick phase, handling delay). No milestone removes it"
-  @equip_brief "A's brief in B's entry list after the equips at 2022.9 s and 2023.8 s: the original shows direction 90 and emote frame 0, the values of a new player, although A ran last with direction 4 (the list at 5101) and did not move since; the rebuild sends A's direction and the cleared emote frame 0xFFFF. Not in the bug register, no decision covers it"
+  @equip_brief "A's brief in B's entry list after the equips at 2022.9 s and 2023.8 s: the original shows direction 90 and emote frame 0, the values of a new player, although A ran last with direction 4 (the list at 5101) and did not move since; the rebuild sends A's direction and the cleared emote frame 0xFFFF. Not in the bug register, no decision covers it yet: issue 256 finds the cause and removes this entry or cites its decision here"
   @z18_b16 "Z18-B16 fixed (issue 173): the pick-up bit of 0x1C0B is the one of the entering player (0), the original sends the stored bit computed for the dropper (8). B's three 0x3009 (3113, 3116, 3127) are sent as captured and their 0x300A {0x345} compared. No milestone removes it"
   @scenario53_spot "the ground spot is the dropper's server position at the confirmation: the original's mover stood up to 5 units from the rebuild's (tick phase, handling delay, as for 0x3C01 in Replay.Masks); test/drop_test.exs compares the spot at a set position"
   @scenario53_handling "the server position of a mover at the instant of a request: the original handled the packet up to 45 ms after its capture line (the relay's own delay bounds it); test/movement_test.exs compares these fields with capture 45 at a set clock"
   @scenario53_dimension "the exchange of a dimension change (issue 154): at &dimension 1 (3722) and &dimension 0 (4561) the GM B gets the delete or the appear of every object whose sight changes, and A, who sees B again, its appear with the move sent behind it; the original sends none at the command (P02-B27) and shows B to A only at B's next move (4605, which is compared). No milestone removes it"
-  @p02_b27 "P02-B27 fixed for ground items (issues 169 and 191; capture-validation §31.5), the three expected differences: B gets 0x1805 {10505} at &dimension 1 (1781.747), no 0x1C0A at the 20 s re-broadcast (1796.889, index 4560) and 0x1C0A {10505} at &dimension 0 (1797.524). test/drop_test.exs checks the exchange (\"the dimension exchange\"). No milestone removes it"
+  @p02_b27 "P02-B27 fixed for ground items (issues 169 and 191; capture-validation §31.5), the three expected differences: B gets 0x1805 {10505} at &dimension 1 (1781.747, added after 3722), no 0x1C0A at the 20 s re-broadcast (1796.889, index 4560 absent; B's connection must be quiet before 4561) and 0x1C0A {10505} at &dimension 0 (1797.524, added after 4561, the payload of 4560). test/drop_test.exs checks the exchange (\"the dimension exchange\"). No milestone removes it"
   @scenario53_mob_inform "0x1C01 for a monster the client was shown in the P02-B27 storm and its 0x1C08 answer (mobs)"
 
   @scenario_53_deferrals [
@@ -912,9 +912,11 @@ defmodule Replay.Milestone3Test do
     {:extra, P.BriefinfoLogincharacterCmd, 2, @scenario53_dimension},
     {:extra, P.BriefinfoRegenmobCmd, 2, @scenario53_dimension},
     {:extra, P.ActSomeonemoverunCmd, 2, @scenario53_dimension},
-    {:extra, P.MapLogoutCmd, 3, @p02_b27},
+    {:added, 3722, %P.MapLogoutCmd{handle: 10_505}, 3, @p02_b27},
     {:absent, [4560], 3, @p02_b27},
-    {:extra, P.BriefinfoDropeditemCmd, 3, @p02_b27},
+    {:added, 4561,
+     %P.BriefinfoDropeditemCmd{handle: 10_505, item_id: 0, x: 7176, y: 8854, drop_mob_handle: 8013, attr: 8}, 3,
+     @p02_b27},
     {:unsent, 4564, [], 4, @scenario53_mob_inform},
     {:unsent, 4575, [], 4, @scenario53_mob_inform}
   ]

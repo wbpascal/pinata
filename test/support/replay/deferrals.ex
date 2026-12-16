@@ -12,9 +12,14 @@ defmodule Replay.Deferrals do
   transcript index), `{:instead, client_index, answer_indices, packet, milestone, reason}` (the built packet, a packet
   struct, is sent as built in place of the client packet, handle fields are not rewritten; the captured answers are
   left out, and `Replay.run/2` drops the server packets of the heartbeat round trip that follows on that
-  connection; packets the replacement causes on another connection are not dropped), `{:mobs, mobs, milestone, reason}` (the monsters of a map are left out per object) and
+  connection; packets the replacement causes on another connection are not dropped), `{:mobs, mobs, milestone, reason}` (the monsters of a map are left out per object),
   `{:extra, module, milestone, reason}` (the rebuild sends server packets of that module the capture does not have at
-  that place, a placeholder for an empty list the original leaves out; they are dropped).
+  that place, a placeholder for an empty list the original leaves out; they are dropped) and
+  `{:added, client_index, packet, milestone, reason}` (an answer to the client packet that the capture does not have,
+  the expected difference of a fixed original-server bug: the built packet, a packet struct with the capture's handle
+  values, is inserted as a server line of that connection right after the client packet and compared like a captured
+  line; `Replay.run/2` requires the connection to be quiet before the client packet is sent, so a copy that arrived
+  earlier cannot stand in for it).
 
   A `lists` entry of `:mobs` is `{module, array, handle_field, mob_id_field, max}`: the elements of a list packet
   that are monsters are taken out. Then a run of consecutive kept list packets of one connection (same opcode) has
@@ -43,6 +48,7 @@ defmodule Replay.Deferrals do
              pos_integer(), String.t()}
           | {:mobs, mobs(), pos_integer(), String.t()}
           | {:extra, module(), pos_integer(), String.t()}
+          | {:added, client_index :: pos_integer(), packet :: struct(), pos_integer(), String.t()}
 
   # Entries are added by the issue that defines each packet.
   @doc "Deferrals that apply to every replay."
@@ -57,16 +63,24 @@ defmodule Replay.Deferrals do
       check_shape!(entry, packets)
     end)
 
-    entries
-    |> Enum.flat_map(fn
-      {:unsent, client, _answers, _m, _r} -> [client]
-      {:instead, client, _answers, _packet, _m, _r} -> [client]
-      _other -> []
-    end)
+    deferred =
+      Enum.flat_map(entries, fn
+        {:unsent, client, _answers, _m, _r} -> [client]
+        {:instead, client, _answers, _packet, _m, _r} -> [client]
+        _other -> []
+      end)
+
+    deferred
     |> Enum.frequencies()
     |> Enum.each(fn {index, n} ->
       if n > 1, do: raise(ArgumentError, "client packet #{index} is deferred twice")
     end)
+
+    for {:added, client, _packet, _m, _r} <- entries,
+        client in deferred,
+        do: raise(ArgumentError, "deferral :added #{client} names a client packet that is left out or replaced")
+
+    :ok
   end
 
   defp check_common!(entry) when is_tuple(entry) and tuple_size(entry) >= 4 do
@@ -127,6 +141,14 @@ defmodule Replay.Deferrals do
     :ok
   end
 
+  defp check_shape!({:added, client, packet, _m, _r}, packets) do
+    if not Enum.any?(packets, &(&1.index == client and &1.dir == :client)),
+      do: raise(ArgumentError, "deferral :added #{inspect(client)} is not a client packet of the transcript")
+
+    if not packet_struct?(packet), do: raise(ArgumentError, "deferral :added #{client} needs a packet struct")
+    :ok
+  end
+
   defp check_shape!({:mobs, %{appear: a, lists: l, gone: g, about: ab, npc?: f}, _m, _r}, _packets)
        when is_list(a) and is_list(l) and is_list(g) and is_list(ab) and is_function(f, 2) do
     Masks.validate!(for({mod, handle, id} <- a, p <- [handle, id], do: {mod, p, "x"}))
@@ -151,19 +173,22 @@ defmodule Replay.Deferrals do
   Takes the deferred packets out of the transcript packets and adds `:scope` (the map name of the connection, `nil`
   before the first one; `map_names` are `{module, path}` of the server packets that carry it). Indices are untouched.
   A client packet of an `:instead` entry gets the opcode and payload of the built packet and the key `instead: true`.
+  The built packets of the `:added` entries of a client packet follow it, in entry order, as server lines of its
+  connection with its index, time and scope and the key `added: true`.
   """
   @spec apply([Replay.Transcript.packet()], [entry()], [{module(), Masks.field_path()}]) :: [map()]
   def apply(packets, entries, map_names) do
     mobs = for {:mobs, m, _, _} <- entries, do: m
     names = for {mod, path} <- map_names, do: {mod.opcode(), mod, path}
     instead = for {:instead, c, _answers, built, _, _} <- entries, into: %{}, do: {c, built}
+    added = Enum.group_by(for({:added, c, built, _, _} <- entries, do: {c, built}), &elem(&1, 0), &elem(&1, 1))
     ctx = %{unsent: taken_out(entries), absent: absent(entries), mobs: mobs, names: names, instead: instead}
 
     {kept, _state} =
       Enum.reduce(packets, {[], %{scope: %{}, excluded: %{}}}, fn packet, {kept, state} ->
         case one(packet, ctx, state) do
           {nil, state} -> {kept, state}
-          {packet, state} -> {[packet | kept], state}
+          {packet, state} -> {Enum.reverse(added_after(packet, added), [packet | kept]), state}
         end
       end)
 
@@ -226,6 +251,16 @@ defmodule Replay.Deferrals do
   end
 
   defp built(packet, _instead), do: packet
+
+  # the built answers of :added entries: server lines of the client packet's connection, index, time and scope
+  defp added_after(%{dir: :client, index: index} = client, added) do
+    for built <- Map.get(added, index, []) do
+      <<opcode::little-16, payload::binary>> = Proto.encode(built)
+      client |> Map.merge(%{dir: :server, opcode: opcode, payload: payload}) |> Map.put(:added, true)
+    end
+  end
+
+  defp added_after(_packet, _added), do: []
 
   defp with_scope(%{dir: :server} = packet, ctx, state) do
     case Enum.find(ctx.names, &(elem(&1, 0) == packet.opcode)) do
