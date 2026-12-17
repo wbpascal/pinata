@@ -27,13 +27,18 @@ defmodule Replay do
   packet; for state a later issue's packets would create), `timeout:` (ms to wait for a packet, 2000),
   `deferrals:` (per-test additions to `Replay.Deferrals`), `map_names:` (`{module, path}` of server packets that carry
   the map name, added to `Replay.Masks.map_names/0`), `tick_offset:` (ms, 0 or more, added to the first tick of a
-  train, see `TestClock`), `drop_after:` (packet indices; the harness kills the server side of that connection
-  after the packet, once that process has ended the callback it is in, and expects the connection to close) and
-  `late_ms:` (ms, default 0: how far the clock may run ahead of a Zone server line that has not arrived).
+  train, see `TestClock`), `timer_offsets:` (a map of a timer message to ms, negative allowed: in place of
+  `tick_offset:` for the first timer of a train with that message; for a timer whose phase differs from the
+  original's, such as the per-minute expiry check), `drop_after:` (packet indices; the harness kills the server
+  side of that connection after the packet, once that process has ended the callback it is in, and expects the
+  connection to close) and `late_ms:` (ms, default 0: how far the clock may run ahead of a Zone server line that
+  has not arrived).
 
   The test clock is moved to the time of every transcript line on every node of the topology
-  (`Replay.Topology.all/3`); due ticks (`Clock.send_after/3`) fire in order. The clock never runs backwards: a line
-  with a time below the clock leaves it where it is. With `late_ms:` a server line of a `zone#` connection whose
+  (`Replay.Topology.all/3`); due ticks (`Clock.send_after/3`) fire in order. At the end every connection is closed;
+  after a replay that passed the harness waits until its sessions have ended, under the test clock, and only then
+  restores the clock source and delivers the pending timers (`TestClock.reset/0`). The clock never runs backwards:
+  a line with a time below the clock leaves it where it is. With `late_ms:` a server line of a `zone#` connection whose
   packet has not arrived gets a heartbeat round trip, then the clock moves on in steps of at most 100 ms and a round
   trip after each, until the packet is there or the clock ran `late_ms` ahead (tick-driven packets whose ticks the
   original ran a little later than the capture's line). The same wait runs again after a packet of an `:extra`
@@ -82,6 +87,7 @@ defmodule Replay do
         deferrals: [],
         map_names: [],
         tick_offset: 0,
+        timer_offsets: %{},
         drop_after: [],
         late_ms: 0
       ])
@@ -123,10 +129,15 @@ defmodule Replay do
     previous = Application.fetch_env(:pinata, :clock_source)
     Replay.Topology.all(Application, :put_env, [:pinata, :clock_source, TestClock])
     Replay.Topology.all(TestClock, :tick_offset, [opts[:tick_offset]])
+    Replay.Topology.all(TestClock, :timer_offsets, [opts[:timer_offsets]])
     state = %{clients: %{}, order: [], bound: %{}, last: %{}, pending: %{}, clock: 0}
 
     try do
-      with {:ok, state} <- walk(packets, state, ctx), do: drain_all(state, ctx)
+      with {:ok, state} <- walk(packets, state, ctx),
+           :ok <- drain_all(state, ctx),
+           # every connection is closed: the server ends the sessions of the replay under the test clock, so a Zone
+           # connection does not save or run a timer that TestClock.reset/0 delivers under the real clock
+           do: TestSessions.wait_none(&Replay.Topology.call/4)
     after
       case previous do
         {:ok, source} -> Replay.Topology.all(Application, :put_env, [:pinata, :clock_source, source])

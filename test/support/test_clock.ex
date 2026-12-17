@@ -8,8 +8,10 @@ defmodule TestClock do
 
   `tick_offset/1` (milliseconds, 0 or more) is added once, to a timer scheduled from outside a running tick (the
   first tick of a train). A timer scheduled while `set/1` is firing a tick gets no offset, so the period stays exact
-  and the clock never runs backwards. `reset/0` erases the offset and delivers every pending timer at once without
-  waiting, because a map instance that waits for a dropped tick would never tick again.
+  and the clock never runs backwards. `timer_offsets/1` (a map of a timer message to milliseconds, negative allowed)
+  replaces that offset for a first timer with that message; a timer is never due before the clock. `reset/0` erases
+  the offsets and delivers every pending timer at once without waiting, because a map instance that waits for a
+  dropped tick would never tick again.
   """
   @behaviour Clock.Source
 
@@ -35,10 +37,20 @@ defmodule TestClock do
   @spec tick_offset(non_neg_integer()) :: :ok
   def tick_offset(ms) when is_integer(ms) and ms >= 0, do: :persistent_term.put({__MODULE__, :tick_offset}, ms)
 
-  @doc "Erases the offset and delivers all pending timers at once."
+  @doc "Sets the offsets in milliseconds per timer message, each in place of the tick offset for a first timer."
+  @spec timer_offsets(%{optional(term()) => integer()}) :: :ok
+  def timer_offsets(offsets) when is_map(offsets) do
+    if not Enum.all?(offsets, fn {_message, ms} -> is_integer(ms) end),
+      do: raise(ArgumentError, "a timer offset is whole milliseconds")
+
+    :persistent_term.put({__MODULE__, :timer_offsets}, offsets)
+  end
+
+  @doc "Erases the offsets and delivers all pending timers at once."
   @spec reset() :: :ok
   def reset do
     :persistent_term.erase({__MODULE__, :tick_offset})
+    :persistent_term.erase({__MODULE__, :timer_offsets})
 
     if Process.whereis(@agent) do
       timers = Agent.get_and_update(@agent, &{&1.timers, %{&1 | timers: [], firing?: false}})
@@ -51,10 +63,11 @@ defmodule TestClock do
   @impl Clock.Source
   def send_after(pid, message, ms) do
     ensure_agent()
-    offset = :persistent_term.get({__MODULE__, :tick_offset}, 0)
+    offsets = :persistent_term.get({__MODULE__, :timer_offsets}, %{})
+    offset = Map.get(offsets, message, :persistent_term.get({__MODULE__, :tick_offset}, 0))
 
     Agent.update(@agent, fn %{timers: timers, firing?: firing?} = state ->
-      due = now_us() + (ms + if(firing?, do: 0, else: offset)) * 1000
+      due = now_us() + max(ms + if(firing?, do: 0, else: offset), 0) * 1000
       %{state | timers: timers ++ [{due, pid, message}]}
     end)
   end

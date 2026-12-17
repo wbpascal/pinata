@@ -134,6 +134,24 @@ defmodule Replay.HarnessTest do
     end
   end
 
+  # forwards every message to the test process, an OTP process for TestClock.set/1 to wait for
+  defmodule Recorder do
+    @moduledoc false
+    use GenServer
+
+    @spec start_link(pid()) :: GenServer.on_start()
+    def start_link(test), do: GenServer.start_link(__MODULE__, test)
+
+    @impl GenServer
+    def init(test), do: {:ok, test}
+
+    @impl GenServer
+    def handle_info(message, test) do
+      send(test, {:recorded, message})
+      {:noreply, test}
+    end
+  end
+
   # the token is the clock at the moment the packet is handled
   defmodule Tokener do
     @moduledoc false
@@ -361,6 +379,35 @@ defmodule Replay.HarnessTest do
       assert run(Ticker, shifted, sync_after: [2], tick_offset: 50) == :ok
     end
 
+    test "timer_offsets moves the first timer of a train with that message only, also back" do
+      # the first tick 60 ms before the rebuild's (100.6 s), the second one 100 ms after it
+      early =
+        @trigger <>
+          "0100\n100.540000 login#1 S 0x7F01 0100efbeadde0700\n100.640000 login#1 S 0x7F01 0100efbeadde0700"
+
+      assert {:error, %Failure{kind: :missing}} = run(Ticker, early, sync_after: [2])
+      assert run(Ticker, early, sync_after: [2], timer_offsets: %{{:cluster, :tick} => -60}) == :ok
+
+      # it replaces tick_offset for its message; another message keeps tick_offset
+      assert run(Ticker, early, sync_after: [2], tick_offset: 50, timer_offsets: %{{:cluster, :tick} => -60}) == :ok
+
+      assert {:error, %Failure{kind: :missing}} =
+               run(Ticker, early, sync_after: [2], timer_offsets: %{{:cluster, :other} => -60})
+    end
+
+    test "a timer offset never makes a timer due before the clock" do
+      # a timer moved 4 s before the clock is due now, after a timer that was due now before it
+      recorder = start_supervised!({Recorder, self()})
+      TestClock.set(1_000_000)
+      TestClock.timer_offsets(%{back: -5_000})
+      TestClock.send_after(recorder, :now, 0)
+      TestClock.send_after(recorder, :back, 1000)
+      TestClock.set(1_000_000)
+      assert_received {:recorded, first}
+      assert_received {:recorded, second}
+      assert [first, second] == [:now, :back]
+    end
+
     test "late_ms lets the clock run ahead of a Zone line that has not arrived, and never back" do
       # the tick of 100.6 s is captured 50 ms before it
       early = "100.500000 zone#1 C 0x0807 0100\n100.550000 zone#1 S 0x7F01 0100efbeadde0700"
@@ -381,13 +428,15 @@ defmodule Replay.HarnessTest do
       assert run(Ticker, lines, conns: ["zone#1"], deferrals: extra, late_ms: 100) == :ok
     end
 
-    test "TestClock.reset delivers the pending timers and erases the offset" do
+    test "TestClock.reset delivers the pending timers and erases the offsets" do
       TestClock.tick_offset(5)
+      TestClock.timer_offsets(%{late: 5})
       TestClock.send_after(self(), :late, 1000)
       refute_received :late
       assert TestClock.reset() == :ok
       assert_received :late
       assert :persistent_term.get({TestClock, :tick_offset}, nil) == nil
+      assert :persistent_term.get({TestClock, :timer_offsets}, nil) == nil
     end
   end
 
