@@ -44,7 +44,7 @@ defmodule Replay do
   replacement's own answers are not compared. Before the client packet of an `:added` deferral the harness runs a
   strict heartbeat round trip on that connection; a server packet read in it that no `:extra` deferral drops is an
   `:extra` failure, so the added line can only be matched by an answer to that client packet. The added lines
-  themselves move no clock and run no `before:` of the client packet's index; `close_after:` and `drop_after:` on that
+  themselves move no clock, also not through `late_ms:`, and run no `before:` of the client packet's index; `close_after:` and `drop_after:` on that
   index raise `ArgumentError`, the answer could not be read after the close.
 
   `unsent/3` and `assert_sent/3` check that no client packet of an opcode list is taken out or replaced by a
@@ -221,9 +221,10 @@ defmodule Replay do
 
   defp walk([], state, _ctx), do: {:ok, state}
 
-  # the built answer of an :added deferral, compared at the time of its client packet
+  # the built answer of an :added deferral, read at the clock of its client packet: no late_ms wait, so a timer reply
+  # of a later time cannot stand in for it
   defp walk([%{added: true} = packet | rest], state, ctx) do
-    case step(packet, state, ctx) do
+    case received(packet, state, ctx) do
       {:ok, state} -> walk(rest, state, ctx)
       {:error, _failure} = error -> close_all(state, error)
     end
@@ -499,6 +500,8 @@ defmodule Replay do
           else: unexpected(packet, opcode, received, ctx)
     end
   end
+
+  defp after_extra(%{added: true} = packet, state, ctx), do: received(packet, state, ctx)
 
   defp after_extra(packet, state, ctx) do
     with {:ok, state} <- late(packet, state, ctx, 0), do: received(packet, state, ctx)

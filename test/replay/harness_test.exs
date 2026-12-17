@@ -925,6 +925,43 @@ defmodule Replay.HarnessTest do
       end
     end
 
+    test "the answer is read at the clock of its client packet, late_ms does not move it" do
+      # 2 schedules a tick reply for 100.6 s, the trigger 3 at 100.55 s answers nothing
+      lines = "100.500000 zone#1 C 0x0807 0100\n100.550000 zone#1 C 0x0807 0100"
+      added = [{:added, 3, answer(), 3, "r"}]
+
+      for late_ms <- [0, 100] do
+        assert {:error, %Failure{kind: :missing, index: 3}} =
+                 run(Ticker, lines, conns: ["zone#1"], deferrals: added, late_ms: late_ms)
+      end
+    end
+
+    test "a client packet with :added answers that a :mobs exclusion takes out raises" do
+      lines =
+        "100.100000 zone#1 S 0x7F03 #{@a}\n100.110000 zone#1 S 0x7F01 0200000000000b00\n100.150000 zone#1 C 0x0807 0b00"
+
+      packets = transcript(lines, ["zone#1"]).packets
+
+      # the seed line is 1; the appear 3 shows the mob 0x0b, the client packet 4 is about it
+      assert_raise ArgumentError, ~r/:added 4 names a client packet that a deferral takes out/, fn ->
+        Replay.Deferrals.apply(packets, [{:mobs, mobs(), 3, "r"}, {:added, 4, answer(), 3, "r"}], [{Enter, :map}])
+      end
+    end
+
+    test "added list answers keep their packet borders under :mobs" do
+      lines = "100.100000 zone#1 S 0x7F03 #{@a}\n100.150000 zone#1 C 0x0807 0100"
+      packets = transcript(lines, ["zone#1"]).packets
+      one = %Box{head: 0, inner: %Item{id: 0, qty: 0}, items: [%Item{id: 0x0A, qty: 1}]}
+      deferrals = [{:mobs, mobs(), 3, "r"}, {:added, 3, one, 3, "r"}, {:added, 3, one, 3, "r"}]
+
+      assert [{3, "00000000010a0001"}, {3, "00000000010a0001"}] =
+               for(
+                 p <- Replay.Deferrals.apply(packets, deferrals, [{Enter, :map}]),
+                 p.opcode == 0x7F02,
+                 do: {p.index, Base.encode16(p.payload, case: :lower)}
+               )
+    end
+
     test "a client packet with an :added answer cannot be closed after" do
       for opt <- [:close_after, :drop_after] do
         assert_raise ArgumentError, ~r/client packet 2 has an :added answer and is closed after/, fn ->

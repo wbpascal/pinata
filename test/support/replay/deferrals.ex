@@ -179,7 +179,8 @@ defmodule Replay.Deferrals do
   before the first one; `map_names` are `{module, path}` of the server packets that carry it). Indices are untouched.
   A client packet of an `:instead` entry gets the opcode and payload of the built packet and the key `instead: true`.
   The built packets of the `:added` entries of a client packet follow it, in entry order, as server lines of its
-  connection with its index, time and scope and the key `added: true`.
+  connection with its index, time and scope and the key `added: true`; the list repacking of `:mobs` leaves them as
+  they are. A client packet with `:added` entries that a `:mobs` exclusion takes out raises `ArgumentError`.
   """
   @spec apply([Replay.Transcript.packet()], [entry()], [{module(), Masks.field_path()}]) :: [map()]
   def apply(packets, entries, map_names) do
@@ -192,7 +193,7 @@ defmodule Replay.Deferrals do
     {kept, _state} =
       Enum.reduce(packets, {[], %{scope: %{}, excluded: %{}}}, fn packet, {kept, state} ->
         case one(packet, ctx, state) do
-          {nil, state} -> {kept, state}
+          {nil, state} -> {kept, taken_out!(packet, added, state)}
           {packet, state} -> {Enum.reverse(added_after(packet, added), [packet | kept]), state}
         end
       end)
@@ -213,7 +214,8 @@ defmodule Replay.Deferrals do
   defp repack(packets, []), do: packets
 
   defp repack(packets, lists) do
-    list = fn p -> if p.dir == :server, do: find(lists, p.opcode) end
+    # an :added answer is never cut again: each entry requires its own packet
+    list = fn p -> if p.dir == :server and not Map.get(p, :added, false), do: find(lists, p.opcode) end
 
     packets
     |> Enum.chunk_by(&if(list.(&1), do: {&1.conn, &1.opcode}, else: {:single, &1.index}))
@@ -256,6 +258,12 @@ defmodule Replay.Deferrals do
   end
 
   defp built(packet, _instead), do: packet
+
+  # a client packet with :added answers that a :mobs exclusion takes out (validate!/2 has refused :unsent and :instead)
+  defp taken_out!(%{dir: :client, index: index}, added, _state) when is_map_key(added, index),
+    do: raise(ArgumentError, "deferral :added #{index} names a client packet that a deferral takes out")
+
+  defp taken_out!(_packet, _added, state), do: state
 
   # the built answers of :added entries: server lines of the client packet's connection, index, time and scope
   defp added_after(%{dir: :client, index: index} = client, added) do
