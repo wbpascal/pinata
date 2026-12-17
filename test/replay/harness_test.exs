@@ -134,6 +134,39 @@ defmodule Replay.HarnessTest do
     end
   end
 
+  # seed 1: the connection joins the session group {:session, 4242} and replies; seed 2: a process that is not the
+  # connection joins {:session, 4244} and stays. Its end takes 100 ms, as a save, and keeps the clock source it ended
+  # under.
+  defmodule Sessioner do
+    @moduledoc false
+    @behaviour Net.Handler
+
+    @reply %Reply{code: 1, token: 0xDEADBEEF, handle: 7}
+
+    @impl Net.Handler
+    def init(_settings), do: %{}
+
+    @impl Net.Handler
+    def handle_packet(state, %MiscSeedAck{seed: 1}) do
+      :ok = :pg.join(Cluster.Registry.scope(), {:session, 4242}, self())
+      {state, [{:send, @reply}]}
+    end
+
+    def handle_packet(state, %MiscSeedAck{seed: 2}) do
+      stays = spawn(fn -> Process.sleep(:infinity) end)
+      :ok = :pg.join(Cluster.Registry.scope(), {:session, 4244}, stays)
+      :persistent_term.put({__MODULE__, :stays}, stays)
+      {state, [{:send, @reply}]}
+    end
+
+    @impl Net.Handler
+    def terminate(_state) do
+      Process.sleep(100)
+      :persistent_term.put({__MODULE__, :ended_under}, Application.fetch_env(:pinata, :clock_source))
+      []
+    end
+  end
+
   # forwards every message to the test process, an OTP process for TestClock.set/1 to wait for
   defmodule Recorder do
     @moduledoc false
@@ -395,6 +428,23 @@ defmodule Replay.HarnessTest do
                run(Ticker, early, sync_after: [2], timer_offsets: %{{:cluster, :other} => -60})
     end
 
+    test "a malformed offset raises before the clock source of any node is switched" do
+      sources = fn ->
+        for part <- [:login, :wm, :zone],
+            do: Replay.Topology.call(part, Application, :fetch_env, [:pinata, :clock_source])
+      end
+
+      before = sources.()
+
+      assert_raise ArgumentError, ~r/^timer_offsets:/, fn ->
+        run(Ticker, @tick_lines, timer_offsets: %{{:cluster, :tick} => "-60"})
+      end
+
+      assert_raise ArgumentError, ~r/^tick_offset:/, fn -> run(Ticker, @tick_lines, tick_offset: -1) end
+      assert sources.() == before
+      assert Application.fetch_env(:pinata, :clock_source) == hd(before)
+    end
+
     test "a timer offset never makes a timer due before the clock" do
       # a timer moved 4 s before the clock is due now, after a timer that was due now before it
       recorder = start_supervised!({Recorder, self()})
@@ -437,6 +487,52 @@ defmodule Replay.HarnessTest do
       assert_received :late
       assert :persistent_term.get({TestClock, :tick_offset}, nil) == nil
       assert :persistent_term.get({TestClock, :timer_offsets}, nil) == nil
+    end
+  end
+
+  describe "the end of a replay" do
+    setup do
+      on_exit(fn ->
+        with stays when is_pid(stays) <- :persistent_term.get({Sessioner, :stays}, nil), do: Process.exit(stays, :kill)
+        :persistent_term.erase({Sessioner, :stays})
+        :persistent_term.erase({Sessioner, :ended_under})
+      end)
+    end
+
+    @joins @trigger <> "0100\n" <> @reply <> "0100efbeadde0700"
+
+    defp ended_under, do: :persistent_term.get({Sessioner, :ended_under}, :running)
+
+    test "the session of a replay that passed ends under the test clock" do
+      assert run(Sessioner, @joins) == :ok
+      assert ended_under() == {:ok, TestClock}
+    end
+
+    test "the session of a replay that failed ends under the test clock" do
+      mismatch = @trigger <> "0100\n" <> @reply <> "0100aaaaaaaa0700"
+      assert {:error, %Failure{kind: :mismatch}} = run(Sessioner, mismatch)
+      assert ended_under() == {:ok, TestClock}
+    end
+
+    test "after an exception the replay's sockets are closed and its session ends under the test clock" do
+      # the reply (3) shows that the server has joined the session; the hook of the next client packet raises
+      lines = @joins <> "\n100.700000 login#1 C 0x0807 0300"
+      hook = %{4 => fn -> raise "hook" end}
+      assert_raise RuntimeError, "hook", fn -> run(Sessioner, lines, before: hook) end
+      assert ended_under() == {:ok, TestClock}
+    end
+
+    test "a session from before the replay is not waited for" do
+      other = spawn(fn -> Process.sleep(:infinity) end)
+      on_exit(fn -> Process.exit(other, :kill) end)
+      :ok = :pg.join(Cluster.Registry.scope(), {:session, 4243}, other)
+      assert run(Sessioner, @joins) == :ok
+      assert ended_under() == {:ok, TestClock}
+    end
+
+    test "a session of a passed replay that is still running after 3 s fails it" do
+      lines = @trigger <> "0200\n" <> @reply <> "0100efbeadde0700"
+      assert_raise RuntimeError, ~r/^session processes of the replay are still running/, fn -> run(Sessioner, lines) end
     end
   end
 

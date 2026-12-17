@@ -35,9 +35,11 @@ defmodule Replay do
   has not arrived).
 
   The test clock is moved to the time of every transcript line on every node of the topology
-  (`Replay.Topology.all/3`); due ticks (`Clock.send_after/3`) fire in order. At the end every connection is closed;
-  after a replay that passed the harness waits until its sessions have ended, under the test clock, and only then
-  restores the clock source and delivers the pending timers (`TestClock.reset/0`). The clock never runs backwards:
+  (`Replay.Topology.all/3`); due ticks (`Clock.send_after/3`) fire in order. At the end, whether the replay passed,
+  failed or raised, the harness closes every socket it opened and waits until the sessions it started have ended,
+  under the test clock (sessions from before the replay are not waited for; one still running after 3 s fails a
+  replay that passed), and only then restores the clock source and delivers the pending timers
+  (`TestClock.reset/0`). Malformed offsets raise before the clock source is switched. The clock never runs backwards:
   a line with a time below the clock leaves it where it is. With `late_ms:` a server line of a `zone#` connection whose
   packet has not arrived gets a heartbeat round trip, then the clock moves on in steps of at most 100 ms and a round
   trip after each, until the packet is there or the clock ran `late_ms` ahead (tick-driven packets whose ticks the
@@ -126,18 +128,23 @@ defmodule Replay do
       added: added
     }
 
+    :ok = offsets!(opts)
     previous = Application.fetch_env(:pinata, :clock_source)
-    Replay.Topology.all(Application, :put_env, [:pinata, :clock_source, TestClock])
-    Replay.Topology.all(TestClock, :tick_offset, [opts[:tick_offset]])
-    Replay.Topology.all(TestClock, :timer_offsets, [opts[:timer_offsets]])
-    state = %{clients: %{}, order: [], bound: %{}, last: %{}, pending: %{}, clock: 0}
+    sockets_before = sockets()
+    sessions_before = TestSessions.all()
 
     try do
-      with {:ok, state} <- walk(packets, state, ctx),
-           :ok <- drain_all(state, ctx),
-           # every connection is closed: the server ends the sessions of the replay under the test clock, so a Zone
-           # connection does not save or run a timer that TestClock.reset/0 delivers under the real clock
-           do: TestSessions.wait_none(&Replay.Topology.call/4)
+      Replay.Topology.all(Application, :put_env, [:pinata, :clock_source, TestClock])
+      Replay.Topology.all(TestClock, :tick_offset, [opts[:tick_offset]])
+      Replay.Topology.all(TestClock, :timer_offsets, [opts[:timer_offsets]])
+      state = %{clients: %{}, order: [], bound: %{}, last: %{}, pending: %{}, clock: 0}
+      with {:ok, state} <- walk(packets, state, ctx), do: drain_all(state, ctx)
+    catch
+      kind, reason ->
+        _ended = finish(sockets_before, sessions_before)
+        :erlang.raise(kind, reason, __STACKTRACE__)
+    else
+      result -> finished(result, finish(sockets_before, sessions_before))
     after
       case previous do
         {:ok, source} -> Replay.Topology.all(Application, :put_env, [:pinata, :clock_source, source])
@@ -146,6 +153,40 @@ defmodule Replay do
 
       Replay.Topology.all(TestClock, :reset, [])
     end
+  end
+
+  # Before the clock source is switched, so that a malformed offset leaves every node as it was.
+  defp offsets!(opts) do
+    tick = opts[:tick_offset]
+    timers = opts[:timer_offsets]
+
+    if not (is_integer(tick) and tick >= 0),
+      do: raise(ArgumentError, "tick_offset: is whole milliseconds, 0 or more, got #{inspect(tick)}")
+
+    if not (is_map(timers) and Enum.all?(timers, fn {_message, ms} -> is_integer(ms) end)),
+      do: raise(ArgumentError, "timer_offsets: maps a timer message to whole milliseconds, got #{inspect(timers)}")
+
+    :ok
+  end
+
+  # The end of every replay (passed, failed or raised), before the clock source is restored: the sockets the replay
+  # opened are closed and the sessions it started end under the test clock, so that no Zone connection saves, or
+  # runs a timer that TestClock.reset/0 delivers, under the real clock. Sessions from before the replay are left.
+  defp finish(sockets_before, sessions_before) do
+    for socket <- sockets() -- sockets_before, do: :gen_tcp.close(socket)
+    TestSessions.wait_ended(sessions_before)
+  end
+
+  defp finished(result, :ok), do: result
+  defp finished(:ok, {:error, left}), do: raise("session processes of the replay are still running: #{inspect(left)}")
+  defp finished(result, {:error, _left}), do: result
+
+  # the TCP sockets of the calling process: the test clients of a replay are among them
+  defp sockets do
+    for port <- Port.list(),
+        Port.info(port, :connected) == {:connected, self()},
+        Port.info(port, :name) == {:name, ~c"tcp_inet"},
+        do: port
   end
 
   # the answer line of an :added deferral runs after its client packet; a close there would leave nothing to read
