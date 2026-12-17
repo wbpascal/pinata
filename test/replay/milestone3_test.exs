@@ -721,4 +721,273 @@ defmodule Replay.Milestone3Test do
       late_ms: 200
     )
   end
+
+  # one :absent deferral per stand-in that scenario 53 needs
+  @scenario53_unbuilt [
+    {:absent, U.CharUseitemMinimonUseBroadCmd, 9, "the mini-mon broadcast of a player that enters (charged items)"},
+    {:absent, U.BriefinfoAbstateChangeCmd, 4, "the abstate 291 of the login protection (abstates)"},
+    {:absent, U.BriefinfoAbstateChangeListCmd, 4, "the abstate list of a player in sight (abstates)"},
+    {:absent, U.BatAbstatesetCmd, 4, "the abstate set of a player in sight (abstates)"},
+    {:absent, U.ActScriptMsgCmd, 11,
+     "the script message E_Olympic of a map script, relayed by WorldManager (Z09-B72; scripts)"},
+    {:absent, U.BatTargetinfoCmd, 4,
+     "0x2402 target info, the answer to the target select 0x2401 (combat); the 0x2401 and 0x2408 are sent as captured and the rebuild drops them"},
+    {:absent, U.BatCeaseFireCmd, 4, "0x243D cease fire after a target select or an NPC click (combat)"},
+    {:absent, U.QuestScriptCmdReq, 5,
+     "the quest dialog 0x4401 the original opens at Storage Keeper Raina (134, 289) and Blacksmith James (453) (quests); the client's 0x201D {1} is sent as captured"},
+    {:absent, U.KqListAddAck, 10, "the Kingdom Quest list 0x581D (Kingdom Quest)"}
+  ]
+
+  @scenario53_from "the address of the capture's client in the \"From\" notice; the rebuild sends the address of the test client. No milestone removes it"
+  @scenario53_box_12 "box 12 of 0x1047: the mini-house items (the mushroom house 31000) are not loaded; the rebuild sends no box 12, as the original for an empty box (mini-house). B's first burst (zone#2) has none: the original creates the house behind it, the setup seeds it (issue 167, point 6)"
+  @scenario53_1035 "the late and the once-a-minute 0x1035, and the 0x1035 after a drop, an equip and an unequip (parameters; issue 167); the built one behind each 0x1803 stays"
+  @scenario53_kq_race "order race of the original (its 0x581C comes after the WorldManager burst); the answer is checked by test/map_entry_test.exs"
+  @scenario53_kq_again "a later 0x581B of the session (one per &linkto), answered by nothing: with the first one left out (the order race) the rebuild would answer this one with 0x581C; only the first of a session is answered (test/map_entry_test.exs)"
+  @scenario53_inventory_race "order race of the original: 0x302C and 0x3020 sent before the end of the 0x1803 burst are answered inside it; the rebuild answers after it (test/map_entry_test.exs). No milestone removes it"
+  @scenario53_order "the HP change counter of 0x240E is the rebuild's own until combat (Zone.SoulStone): the original counts on across a &linkto on one connection (2, 3, up to 10 on zone#6), the rebuild sends 1 in every entry burst (Zone.Player.reset/2)"
+  @scenario53_lists "the list borders of an entry with a player in sight: the original sends a full list of 28 (NPCs and monsters), the player list 0x1C07, then the rest; the rebuild's lists hold no monsters, so its first list holds 28 NPCs. The two lists are not consecutive, so the :mobs deferral cannot join them"
+  @scenario53_entry_stop "the 0x2013 the original sends to the players in sight inside the 0x1803 of an arriving player, between the abstate packets of the login protection and 0x112C; its cause is not reconstructed"
+  @scenario53_monsters "the moves and deletes of the monsters of the map (mobs): between &dimension 1 (3722) and &dimension 0 (4561) the original deletes and shows them again on every step (P02-B27), so the :mobs deferral alone loses track of them"
+
+  # the first server packet with `opcode` behind the client packet `c` on its connection
+  defp answer(t, c, opcode) do
+    Enum.find(t.packets, &(&1.index > c.index and &1.conn == c.conn and &1.dir == :server and &1.opcode == opcode))
+  end
+
+  # What the transcript itself gives, part 1: the "From" notices, box 12, the two NPC lists around a player list and
+  # the 0x2013 inside an entry burst.
+  defp scenario_53_bursts(t) do
+    from =
+      for %{dir: :server, opcode: 0x2011, payload: <<_unused, _len, "From ", _::binary>>, index: i} <- t.packets, do: i
+
+    box_12 = for %{dir: :server, opcode: 0x1047, payload: <<_count, 12, _::binary>>, index: i} <- t.packets, do: i
+
+    [
+      {:payload, from, P.ActNoticeCmd, :all, 2, @scenario53_from},
+      {:absent, box_12, 11, @scenario53_box_12},
+      {:payload, around(t, [0x1C09, 0x1C07, 0x1C09], [0, 2]), P.BriefinfoMobCmd, :all, 4, @scenario53_lists},
+      {:absent, around(t, [0x1C18, 0x2013, 0x112C], [1]), 4, @scenario53_entry_stop}
+    ]
+  end
+
+  # Part 2, per 0x1803 (a login or a &linkto): every 0x1035 of a Zone connection but the first behind each 0x1803, and
+  # the 0x240E of every entry burst but the first of its connection.
+  defp scenario_53_entries(t) do
+    entries = for %{dir: :client, opcode: 0x1803} = c <- t.packets, do: c
+    built = MapSet.new(entries, &answer(t, &1, 0x1035).index)
+    late = for %{dir: :server, opcode: 0x1035, conn: "zone#" <> _, index: i} <- t.packets, i not in built, do: i
+
+    orders =
+      entries
+      |> Enum.group_by(& &1.conn)
+      |> Enum.flat_map(fn {_conn, [_first | later]} -> Enum.map(later, &answer(t, &1, 0x240E).index) end)
+      |> Enum.sort()
+
+    [{:absent, late, 4, @scenario53_1035}, {:payload, orders, P.BatHpchangeCmd, :order, 4, @scenario53_order}]
+  end
+
+  # Part 3, the order races: 0x302C and 0x3020 with their answers 0x302D and 0x3021, the first 0x581B of each
+  # WorldManager connection with its 0x581C, and the later 0x581B.
+  defp scenario_53_races(t) do
+    inventory =
+      for %{dir: :client, opcode: op} = c <- t.packets, op in [0x302C, 0x3020] do
+        {:unsent, c.index, [answer(t, c, op + 1).index], 2, @scenario53_inventory_race}
+      end
+
+    kq =
+      t.packets
+      |> Enum.filter(&match?(%{dir: :client, opcode: 0x581B}, &1))
+      |> Enum.group_by(& &1.conn)
+      |> Enum.flat_map(fn {_conn, [first | later]} ->
+        [{:unsent, first.index, [answer(t, first, 0x581C).index], 10, @scenario53_kq_race}] ++
+          for(c <- later, do: {:unsent, c.index, [], 10, @scenario53_kq_again})
+      end)
+
+    inventory ++ kq
+  end
+
+  # Part 4: the moves, stops and deletes of every handle that a 0x1C08 shows as a monster.
+  defp scenario_53_monsters(t) do
+    monsters =
+      for %{dir: :server, opcode: 0x1C08, payload: <<h::little-16, _mode, mob_id::little-16, _::binary>>} <- t.packets,
+          not npc?("RouN", mob_id),
+          into: MapSet.new(),
+          do: h
+
+    packets =
+      for %{dir: :server, opcode: op, payload: <<h::little-16, _::binary>>, index: i} <- t.packets,
+          op in [0x2018, 0x201A, 0x2013, 0x1C0E],
+          h in monsters,
+          do: i
+
+    [{:absent, packets, 4, @scenario53_monsters}]
+  end
+
+  # the indices at the positions `take` of every run of consecutive server packets of one Zone connection with the
+  # opcodes `run`
+  defp around(t, run, take) do
+    t.packets
+    |> Enum.filter(&(&1.dir == :server and String.starts_with?(&1.conn, "zone#")))
+    |> Enum.group_by(& &1.conn)
+    |> Enum.flat_map(fn {_conn, ps} ->
+      ps
+      |> Enum.chunk_every(length(run), 1, :discard)
+      |> Enum.filter(&(Enum.map(&1, fn p -> p.opcode end) == run))
+      |> Enum.flat_map(fn chunk -> Enum.map(take, &Enum.at(chunk, &1).index) end)
+    end)
+    |> Enum.sort()
+  end
+
+  @kick "issue 167, point 12: &linkto onto blocked ground with no free cell in reach. The original kicks B with 0x0C17 {0x685} and keeps the old position; the rebuild puts the player on the regen point (docs/technical/flows/map-change.md). The line is unsent, the 0x0C17 absent, and the Zone connection is closed by close_after at its last played packet; of the original's two 0x1805 to A that close causes the first. No milestone removes it"
+  @kick_unseen "issue 167, point 12, as the other four kicks; B stood at 8000 / 7050, 2049 units from A, so the close sends A no 0x1805 and both of the original's are left out. No milestone removes it"
+  @link_unseen "the original sends A the 0x1805 of B's &linkto although A was not shown B at that time (B 1684 to 3000 units from A at 7238 / 8952, sight 1600; no 0x1C06 since the last 0x1805); the rebuild sends it only to the players that see B (docs/technical/sight.md). No decision covers it"
+  @scenario53_border "an NPC appear at the sight border (1600 units): the original's server position of a runner differs from the rebuild's by its tick phase and handling delay. 155: the NPC 9361 (5645 / 8924) was in sight since the entry and A's run ends 1599.8 units from it by the client's own points; the original sends its appear again. 541: a second appear of the NPC 5605, 46 ms after the first (540), while A runs along its border. No milestone removes it"
+  @kq_place "the map and position of X53B in the character list (sKQMapName, nKQCoord): the original writes them at every logout (empty after the prep, RouN 6921 / 8657 after the first session); the rebuild keeps the stored value (Kingdom Quest)"
+  @stop_position "the server position of a player at its last stop: the original handled the stop up to 45 ms after its capture line, so the position differs by 1 to 5 units (A stands at 7238 / 8952 from 567 s on, the rebuild has 7233 / 8950); test/movement_test.exs compares these fields with capture 45 at a set clock. No milestone removes it"
+  @saved_position "the position the session before saved, B's server position at its last stop: 1 to 2 units from the original's (handling delay, as @stop_position). No milestone removes it"
+  @scenario53_tick "B's position at the tick that brings it into A's sight (5840 / 8172 captured, 5836 / 8161 rebuilt): the original's tick phase and handling delays are not in the capture. No milestone removes it"
+  @link_dir "the direction of a player after a &linkto inside the map: the original shows 90, as after a login (A at 4929, B at 5117 and 5299, whose directions before were other ones); the rebuild keeps the direction (Zone.Player.reset/2). No decision covers it"
+  @short_move_dir "B's direction after its last move (88 captured, 89 rebuilt): the direction of a short move depends on the server position it starts from (tick phase, handling delay). No milestone removes it"
+  @equip_brief "A's brief in B's entry list after the equips at 2022.9 s and 2023.8 s: the original shows direction 90 and emote frame 0, the values of a new player, although A ran last with direction 4 (the list at 5101) and did not move since; the rebuild sends A's direction and the cleared emote frame 0xFFFF. Not in the bug register, no decision covers it yet: issue 256 finds the cause and removes this entry or cites its decision here"
+  @z18_b16 "Z18-B16 fixed (issue 173): the pick-up bit of 0x1C0B is the one of the entering player (0), the original sends the stored bit computed for the dropper (8). B's three 0x3009 (3113, 3116, 3127) are sent as captured and their 0x300A {0x345} compared. No milestone removes it"
+  @scenario53_spot "the ground spot is the dropper's server position at the confirmation: the original's mover stood up to 5 units from the rebuild's (tick phase, handling delay, as for 0x3C01 in Replay.Masks); test/drop_test.exs compares the spot at a set position"
+  @scenario53_handling "the server position of a mover at the instant of a request: the original handled the packet up to 45 ms after its capture line (the relay's own delay bounds it); test/movement_test.exs compares these fields with capture 45 at a set clock"
+  @scenario53_dimension "the exchange of a dimension change (issue 154): at &dimension 1 (3722) and &dimension 0 (4561) the GM B gets the delete or the appear of every object whose sight changes, and A, who sees B again, its appear with the move sent behind it; the original sends none at the command (P02-B27) and shows B to A only at B's next move (4605, which is compared). No milestone removes it"
+  @p02_b27 "P02-B27 fixed for ground items (issues 169 and 191; capture-validation §31.5), the three expected differences: B gets 0x1805 {10505} at &dimension 1 (1781.747, added after 3722), no 0x1C0A at the 20 s re-broadcast (1796.889, index 4560 absent; B's connection must be quiet before 4561) and 0x1C0A {10505} at &dimension 0 (1797.524, added after 4561, the payload of 4560). test/drop_test.exs checks the exchange (\"the dimension exchange\"). No milestone removes it"
+  @scenario53_mob_inform "0x1C01 for a monster the client was shown in the P02-B27 storm and its 0x1C08 answer (mobs)"
+
+  @scenario_53_deferrals [
+    # -- the quest dialogs of Raina and James
+    {:extra, P.ActNpcmenuopenReq, 5,
+     "the NPC menu 0x201C the rebuild sends for the clicks on Storage Keeper Raina (131, 287) and Blacksmith James (450) where the capture has the quest dialog 0x4401 (quests; issue 167, point 13); the client's 0x201D {1} is sent as captured and the storage pages and the shop are compared. The 0x201C of Healer Julia (589) is compared"},
+    # -- sight
+    {:absent, [155, 541], 2, @scenario53_border},
+    {:absent, [412, 1034, 4966, 5154, 5338], 4,
+     "0x1C0E of object 14204: no packet of the capture introduces this handle, it is not a player and not an NPC of the rebuild (objects)"},
+    # -- &getmoney
+    {:absent, [515], 3,
+     "Z11-B32 fixed (issue 186): the original sends 0x300A after the 0x1033 of &getmoney, the rebuild does not. No milestone removes it"},
+    # -- B's first map login
+    {:payload, [994], P.ChargedBoothslotsizeCmd, :size, 6,
+     "the booth slot count of the new character X53B (booth size); the placeholder sends 5"},
+    {:absent, [1048], 9, "the 0x9010 at 993.7 s with the item change of the mushroom house (charged items)"},
+    {:absent, [1016, 1049], 11,
+     "the 0x3001 of the mushroom house 31000 in box 12: the original creates it at B's first map login (1016) and sets its end time at 993.7 s (1049); the setup seeds the house (mini-house; issue 167, point 6)"},
+    # -- the five kicks
+    {:unsent, 1156, [1157, 1159], 2, @kick},
+    {:unsent, 1326, [1327, 1329], 2, @kick},
+    {:unsent, 1546, [1547, 1549], 2, @kick},
+    {:unsent, 1853, [1854, 1855, 1856], 2, @kick_unseen},
+    {:unsent, 2739, [2740, 2742], 2, @kick},
+    {:payload, [1189, 1352, 1572, 1884, 2779], P.UserLoginworldAck, [:avatars, :kq_map_name], 10, @kq_place},
+    {:payload, [1189, 1352, 1572, 1884, 2779], P.UserLoginworldAck, [:avatars, :kq_x], 10, @kq_place},
+    {:payload, [1189, 1352, 1572, 1884, 2779], P.UserLoginworldAck, [:avatars, :kq_y], 10, @kq_place},
+    {:payload, [1582], P.CharClientBaseCmd, :x, 2, @saved_position},
+    {:payload, [1199, 1362, 1582], P.CharClientBaseCmd, :y, 2, @saved_position},
+    {:payload, [1598], P.MapLoginAck, :x, 2, @saved_position},
+    {:payload, [1215, 1378, 1598], P.MapLoginAck, :y, 2, @saved_position},
+    {:payload, [1673], P.BriefinfoLogincharacterCmd, :x, 2, @saved_position},
+    {:payload, [1301, 1456, 1673], P.BriefinfoLogincharacterCmd, :y, 2, @saved_position},
+    # -- &linkto
+    {:absent, [1787, 2011, 2078, 2147, 2213, 2281, 3007], 2, @link_unseen},
+    {:payload, [4929, 5117, 5299], P.BriefinfoLogincharacterCmd, :dir, 2, @link_dir},
+    # -- positions of standing players
+    {:payload, [1053], P.BriefinfoLogincharacterCmd, :x, 2, @stop_position},
+    {:payload, [1053, 4605], P.BriefinfoLogincharacterCmd, :y, 2, @stop_position},
+    {:payload, [1055], P.BriefinfoLogincharacterCmd, :x, 2, @scenario53_tick},
+    {:payload, [1055], P.BriefinfoLogincharacterCmd, :y, 2, @scenario53_tick},
+    {:payload, [1276, 1428, 1657, 2322, 2438, 2526, 2601, 2683, 2872, 3048, 4914], P.BriefinfoCharacterCmd,
+     [:chars, :x], 2, @stop_position},
+    {:payload, [1276, 1428, 1657, 2322, 2438, 2526, 2601, 2683, 2872, 3048, 4914, 5101, 5283], P.BriefinfoCharacterCmd,
+     [:chars, :y], 2, @stop_position},
+    {:payload, [4914], P.BriefinfoCharacterCmd, [:chars, :dir], 2, @short_move_dir},
+    {:payload, [5283], P.BriefinfoCharacterCmd, [:chars, :dir], 3, @equip_brief},
+    {:payload, [5283], P.BriefinfoCharacterCmd, [:chars, :emoticon_frame], 3, @equip_brief},
+    # -- the ground item of B's entry
+    {:payload, [3050], P.BriefinfoItemonfieldCmd, [:items, :attr], 3, @z18_b16},
+    {:payload, [3050], P.BriefinfoItemonfieldCmd, [:items, :x], 3, @scenario53_spot},
+    {:payload, [3050], P.BriefinfoItemonfieldCmd, [:items, :y], 3, @scenario53_spot},
+    # -- &dimension
+    {:extra, P.BriefinfoBriefinfodeleteCmd, 2, @scenario53_dimension},
+    {:extra, P.BriefinfoLogincharacterCmd, 2, @scenario53_dimension},
+    {:extra, P.BriefinfoRegenmobCmd, 2, @scenario53_dimension},
+    {:extra, P.ActSomeonemoverunCmd, 2, @scenario53_dimension},
+    {:added, 3722, %P.MapLogoutCmd{handle: 10_505}, 3, @p02_b27},
+    {:absent, [4560], 3, @p02_b27},
+    {:added, 4561,
+     %P.BriefinfoDropeditemCmd{handle: 10_505, item_id: 0, x: 7176, y: 8854, drop_mob_handle: 8013, attr: 8}, 3,
+     @p02_b27},
+    {:unsent, 4564, [], 4, @scenario53_mob_inform},
+    {:unsent, 4575, [], 4, @scenario53_mob_inform}
+  ]
+
+  @scenario_53_masks [
+    {P.BriefinfoDropeditemCmd, :x, @scenario53_spot},
+    {P.BriefinfoDropeditemCmd, :y, @scenario53_spot},
+    {P.ActSomeonemovewalkCmd, :from_x, @scenario53_handling},
+    {P.ActSomeonemovewalkCmd, :from_y, @scenario53_handling},
+    {P.ActSomeonemoverunCmd, :from_x, @scenario53_handling},
+    {P.ActSomeonemoverunCmd, :from_y, @scenario53_handling},
+    {P.ActSomeonestopCmd, :x, @scenario53_handling},
+    {P.ActSomeonestopCmd, :y, @scenario53_handling}
+  ]
+
+  # Scenarios 53 and 55, two clients, played to the end. zone#1 is A (X53A, admin level 100); zone#2 to zone#7 are
+  # the six logins of B (X53B, admin level 100).
+  test "26_12_04_53_items-bound-storage-arrange-equip-briefs" do
+    :ok = Replay.Setups.items_bound_storage_arrange_equip_briefs()
+    t = read("26_12_04_53_items-bound-storage-arrange-equip-briefs") |> Replay.Items.storage_pages_in_order()
+    admin_levels = admin_levels(t)
+
+    deferrals =
+      @scenario21_entry ++
+        @scenario53_unbuilt ++
+        scenario_53_bursts(t) ++
+        scenario_53_entries(t) ++
+        scenario_53_races(t) ++
+        scenario_53_monsters(t) ++
+        admin_levels ++
+        @scenario_53_deferrals ++
+        [
+          {:absent, server(t, [0x581F, 0x5824]), 10, "the Kingdom Quest notices 0x581F and 0x5824 (Kingdom Quest)"},
+          {:absent, server(t, [0x0845]), 6,
+           "0x0845, the spam filter row of the account admin after each map login of A (issue 167, point 12; chat options)"},
+          {:absent, server(t, [0x2002]), 4, "the chat lines 0x2002 of the mobs (mobs)"}
+        ]
+
+    # no item packet is left out or replaced; of the GM command lines only the &adminlevel of the order race and the
+    # five &linkto onto blocked ground
+    Replay.assert_sent(t, @item_opcodes, deferrals: deferrals)
+    order_race = for {:unsent, i, _answers, _m, _r} <- admin_levels, do: i
+    assert Replay.unsent(t, [0x2001], deferrals: deferrals) == Enum.sort(order_race ++ [1156, 1326, 1546, 1853, 2739])
+
+    ring = fn -> Replay.Topology.all(Application, :put_env, [:pinata, :random_source, TestRandomRing]) end
+    rand = fn -> Replay.Topology.all(Application, :delete_env, [:pinata, :random_source]) end
+    on_exit(rand)
+
+    Replay.assert_replay(t,
+      stop: :end,
+      endpoints: Replay.Topology.endpoints(),
+      deferrals: deferrals,
+      masks: @scenario_53_masks,
+      close_after: [1147, 1321, 1530, 1846, 2708],
+      before: %{2483 => ring, 2487 => rand, 2912 => ring, 2916 => rand},
+      late_ms: 200
+    )
+
+    # the snapshot "after logout" of re-data/captures/26_12_04_53_items-bound-storage-arrange-equip-briefs-db.txt
+    # (item ID 0 is LeatherBoots; lot NULL is written 1)
+    admin = admin_id()
+
+    Replay.Items.assert_database(
+      cen: [{17, 100_680}, {18, 0}],
+      storage_cen: [{admin, 0}],
+      items: [
+        {{:character, 17},
+         [{8, 10, 200, 1}, {8, 12, 250, 1}, {9, 0, 3500, 19}, {9, 3, 352, 1}, {9, 4, 0, 1}, {12, 0, 31_000, 1}]},
+        {{:character, 18}, [{9, 0, 46_003, 1}, {12, 0, 31_000, 1}]},
+        {{:account, admin}, [{6, 0, 750, 1}, {6, 1, 3004, 1}, {6, 2, 3005, 1}]}
+      ]
+    )
+  end
 end

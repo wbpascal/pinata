@@ -1,7 +1,7 @@
 defmodule ArrangeTest do
   # End-to-end over real sockets: the auto-arrange 0x304A (docs/technical/flows/auto-arrange.md). Players from the
   # test driver. The bytes are those of scenario 55 of capture-validation §30.2 / §30.3 (transcript 53, file lines 732
-  # to 747, 839 and 850); the tests are hand-written until the replay of scenario 53 exists.
+  # to 747, 839 and 850); test/replay/milestone3_test.exs replays the capture.
   use ExUnit.Case, async: false
   import TestDriver, only: [in_world: 4, endpoints: 0, wait_until: 1, leave!: 1]
 

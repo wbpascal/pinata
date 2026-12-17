@@ -161,5 +161,6 @@ state a fresh `Zone.Items.load/3` returns.
 `test/zone/arrange_test.exs` (the flow without sockets: scenario 55 step for step, the key parts, a merge over `MaxLot`,
 three part stacks, the last-equal pick, the budget and its continuation, every check, a refused step, the failures)
 and `test/arrange_test.exs` (over sockets: scenario 55 with the bytes of transcript 53, lines 732 to 747, 839 and 850,
-and the refusal with a server menu open). The tests are hand-written until the replay of scenario 53 exists.
+and the refusal with a server menu open). The replay of scenario 53 (`test/replay/milestone3_test.exs`) plays the four
+presses of the capture as well.
 `test/persistence/item_moves_test.exs` and `test/persistence/game_log_test.exs` test `arrange_items/3`.

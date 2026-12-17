@@ -158,6 +158,7 @@ defmodule TestPeers do
     _ = :peer.call(pid, Code, :require_file, [Path.expand("test_clock.ex", __DIR__)], @call_timeout)
     _ = :peer.call(pid, Code, :require_file, [Path.expand("test_map_table.ex", __DIR__)], @call_timeout)
     _ = :peer.call(pid, Code, :require_file, [Path.expand("test_random_spot.ex", __DIR__)], @call_timeout)
+    _ = :peer.call(pid, Code, :require_file, [Path.expand("test_random_ring.ex", __DIR__)], @call_timeout)
     {pid, node}
   end
 

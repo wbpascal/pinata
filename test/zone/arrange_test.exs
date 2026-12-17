@@ -1,8 +1,8 @@
 defmodule Zone.ArrangeTest do
   # The auto-arrange flow (Zone.Arrange) called directly: the test process is the connection, a map instance RouN of
   # world 200, TestFlow runs the effects. No sockets (docs/technical/flow-modules.md, "Testing a flow"). The bytes of
-  # scenario 55 are those of capture-validation §30.2 / §30.3 (transcript 53); the tests are hand-written until the
-  # replay of scenario 53 exists.
+  # scenario 55 are those of capture-validation §30.2 / §30.3 (transcript 53);
+  # test/replay/milestone3_test.exs replays the capture.
   use ExUnit.Case, async: false
 
   import Ecto.Query
