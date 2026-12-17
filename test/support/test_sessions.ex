@@ -39,34 +39,6 @@ defmodule TestSessions do
   end
 
   @doc """
-  The session processes (`{part, group, pid}`) on the test VM and on the nodes of the topology, each pid once. The
-  replay harness takes it before a replay and waits with `wait_ended/1` for the sessions the replay started.
-  """
-  @spec all() :: [{atom(), term(), pid()}]
-  def all, do: Enum.uniq_by(left(&here/4) ++ left(&Replay.Topology.call/4), &elem(&1, 2))
-
-  @doc """
-  Polls every 20 ms, 3 s at most, until every session process of `all/0` that is not in `before` has ended; then
-  `{:error, left}` with the ones still running. Sessions in `before` are not waited for.
-  """
-  @spec wait_ended([{atom(), term(), pid()}]) :: :ok | {:error, [{atom(), term(), pid()}]}
-  def wait_ended(before) when is_list(before), do: wait_ended(MapSet.new(before, &elem(&1, 2)), 150)
-
-  defp wait_ended(before, tries) do
-    case Enum.reject(all(), &MapSet.member?(before, elem(&1, 2))) do
-      [] ->
-        :ok
-
-      left when tries == 0 ->
-        {:error, left}
-
-      _left ->
-        Process.sleep(20)
-        wait_ended(before, tries - 1)
-    end
-  end
-
-  @doc """
   Empties the accounts table (characters and items go with their account) after `wait_none/0`. The only place of
   the tests that empties the accounts table (`test/test_sessions_test.exs` checks that): a Zone connection of the
   test before saves while it ends, and a save after the delete finds no row and writes `save at leave failed: ...,

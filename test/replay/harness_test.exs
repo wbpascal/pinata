@@ -134,9 +134,9 @@ defmodule Replay.HarnessTest do
     end
   end
 
-  # seed 1: the connection joins the session group {:session, 4242} and replies; seed 2: a process that is not the
-  # connection joins {:session, 4244} and stays. Its end takes 100 ms, as a save, and keeps the clock source it ended
-  # under.
+  # seed 1: a login (the connection joins the session group {:session, 4242}); its end takes 100 ms, as a save, and
+  # keeps the clock source it ended under. Seed 3: the same login, an end without a trace. Seed 2: its end takes
+  # 3.5 s. Every seed is answered with one reply.
   defmodule Sessioner do
     @moduledoc false
     @behaviour Net.Handler
@@ -144,27 +144,29 @@ defmodule Replay.HarnessTest do
     @reply %Reply{code: 1, token: 0xDEADBEEF, handle: 7}
 
     @impl Net.Handler
-    def init(_settings), do: %{}
+    def init(_settings), do: :quiet
 
     @impl Net.Handler
-    def handle_packet(state, %MiscSeedAck{seed: 1}) do
+    def handle_packet(_state, %MiscSeedAck{seed: seed}) when seed in [1, 3] do
       :ok = :pg.join(Cluster.Registry.scope(), {:session, 4242}, self())
-      {state, [{:send, @reply}]}
+      {if(seed == 1, do: :record, else: :quiet), [{:send, @reply}]}
     end
 
-    def handle_packet(state, %MiscSeedAck{seed: 2}) do
-      stays = spawn(fn -> Process.sleep(:infinity) end)
-      :ok = :pg.join(Cluster.Registry.scope(), {:session, 4244}, stays)
-      :persistent_term.put({__MODULE__, :stays}, stays)
-      {state, [{:send, @reply}]}
-    end
+    def handle_packet(_state, %MiscSeedAck{seed: 2}), do: {:slow, [{:send, @reply}]}
 
     @impl Net.Handler
-    def terminate(_state) do
+    def terminate(:record) do
       Process.sleep(100)
       :persistent_term.put({__MODULE__, :ended_under}, Application.fetch_env(:pinata, :clock_source))
       []
     end
+
+    def terminate(:slow) do
+      Process.sleep(3500)
+      []
+    end
+
+    def terminate(:quiet), do: []
   end
 
   # forwards every message to the test process, an OTP process for TestClock.set/1 to wait for
@@ -492,11 +494,7 @@ defmodule Replay.HarnessTest do
 
   describe "the end of a replay" do
     setup do
-      on_exit(fn ->
-        with stays when is_pid(stays) <- :persistent_term.get({Sessioner, :stays}, nil), do: Process.exit(stays, :kill)
-        :persistent_term.erase({Sessioner, :stays})
-        :persistent_term.erase({Sessioner, :ended_under})
-      end)
+      on_exit(fn -> :persistent_term.erase({Sessioner, :ended_under}) end)
     end
 
     @joins @trigger <> "0100\n" <> @reply <> "0100efbeadde0700"
@@ -522,17 +520,37 @@ defmodule Replay.HarnessTest do
       assert ended_under() == {:ok, TestClock}
     end
 
-    test "a session from before the replay is not waited for" do
-      other = spawn(fn -> Process.sleep(:infinity) end)
-      on_exit(fn -> Process.exit(other, :kill) end)
-      :ok = :pg.join(Cluster.Registry.scope(), {:session, 4243}, other)
-      assert run(Sessioner, @joins) == :ok
-      assert ended_under() == {:ok, TestClock}
+    test "a listener that a before: hook opens stays open" do
+      hook = %{2 => fn -> send(self(), {:listener, :gen_tcp.listen(0, [:binary])}) end}
+      assert run(Sessioner, @joins, before: hook) == :ok
+      assert_received {:listener, {:ok, listener}}
+      assert {:ok, _address} = :inet.sockname(listener)
+      :ok = :gen_tcp.close(listener)
     end
 
-    test "a session of a passed replay that is still running after 3 s fails it" do
+    test "a client of the caller that logs in during the replay is neither waited for nor closed" do
+      %{"login" => {host, port}} = endpoints = listen(Sessioner)
+      {:ok, _seed, other} = host |> TestClient.connect(port) |> TestClient.recv_raw()
+
+      # the login of the other client (seed 3) on the same server, after the replay has started, before its own (2)
+      login = fn ->
+        {:ok, other} = TestClient.send_raw(other, <<0x07, 0x08, 3, 0>>)
+        {:ok, _reply, _other} = TestClient.recv_raw(other)
+        :ok
+      end
+
+      assert run(Sessioner, @joins, endpoints: endpoints, before: %{2 => login}) == :ok
+      assert ended_under() == {:ok, TestClock}
+      assert {:ok, _address} = :inet.peername(other.socket)
+      TestClient.close(other)
+    end
+
+    test "a server connection of a passed replay whose end takes over 3 s fails it" do
       lines = @trigger <> "0200\n" <> @reply <> "0100efbeadde0700"
-      assert_raise RuntimeError, ~r/^session processes of the replay are still running/, fn -> run(Sessioner, lines) end
+
+      assert_raise RuntimeError, ~r/^server connections of the replay are still running/, fn ->
+        run(Sessioner, lines)
+      end
     end
   end
 

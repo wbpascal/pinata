@@ -36,22 +36,22 @@ defmodule Replay do
 
   The test clock is moved to the time of every transcript line on every node of the topology
   (`Replay.Topology.all/3`); due ticks (`Clock.send_after/3`) fire in order. At the end, whether the replay passed,
-  failed or raised, the harness closes every socket it opened and waits until the sessions it started have ended,
-  under the test clock (sessions from before the replay are not waited for; one still running after 3 s fails a
-  replay that passed), and only then restores the clock source and delivers the pending timers
-  (`TestClock.reset/0`). Malformed offsets raise before the clock source is switched. The clock never runs backwards:
-  a line with a time below the clock leaves it where it is. With `late_ms:` a server line of a `zone#` connection whose
-  packet has not arrived gets a heartbeat round trip, then the clock moves on in steps of at most 100 ms and a round
-  trip after each, until the packet is there or the clock ran `late_ms` ahead (tick-driven packets whose ticks the
-  original ran a little later than the capture's line). The same wait runs again after a packet of an `:extra`
-  deferral was dropped at that line. After every client packet of a Zone
-  connection (except a client `0x0804`) the harness runs a heartbeat round trip; the server packets it reads are
-  buffered and compared at their own transcript lines. After the built packet of an `:instead` deferral (on any
-  connection kind) the harness runs a strict heartbeat round trip and drops the server packets it reads: the
-  replacement's own answers are not compared. Before the client packet of an `:added` deferral the harness runs a
-  strict heartbeat round trip on that connection; a server packet read in it that no `:extra` deferral drops is an
-  `:extra` failure, so the added line can only be matched by an answer to that client packet. The added lines
-  themselves move no clock, also not through `late_ms:`, and run no `before:` of the client packet's index; `close_after:` and `drop_after:` on that
+  failed or raised, the harness closes the sockets it opened itself and waits until the server-side connection process
+  of each has ended, under the test clock (other sockets of the caller and other connections of the server are left
+  alone; a process still running after 3 s fails a replay that passed), and only then restores the clock source and
+  delivers the pending timers (`TestClock.reset/0`). Malformed offsets raise before the clock source is switched. The
+  clock never runs backwards: a line with a time below the clock leaves it where it is. With `late_ms:` a server line
+  of a `zone#` connection whose packet has not arrived gets a heartbeat round trip, then the clock moves on in steps
+  of at most 100 ms and a round trip after each, until the packet is there or the clock ran `late_ms` ahead
+  (tick-driven packets whose ticks the original ran a little later than the capture's line). The same wait runs again
+  after a packet of an `:extra` deferral was dropped at that line. After every client packet of a Zone connection
+  (except a client `0x0804`) the harness runs a heartbeat round trip; the server packets it reads are buffered and
+  compared at their own transcript lines. After the built packet of an `:instead` deferral (on any connection kind)
+  the harness runs a strict heartbeat round trip and drops the server packets it reads: the replacement's own answers
+  are not compared. Before the client packet of an `:added` deferral the harness runs a strict heartbeat round trip on
+  that connection; a server packet read in it that no `:extra` deferral drops is an `:extra` failure, so the added
+  line can only be matched by an answer to that client packet. The added lines themselves move no clock, also not
+  through `late_ms:`, and run no `before:` of the client packet's index; `close_after:` and `drop_after:` on that
   index raise `ArgumentError`, the answer could not be read after the close.
 
   `unsent/3` and `assert_sent/3` check that no client packet of an opcode list is taken out or replaced by a
@@ -125,13 +125,12 @@ defmodule Replay do
       payload_all: payload_all,
       payload_at: at,
       extra: extra,
-      added: added
+      added: added,
+      tracked: {__MODULE__, :tracked, make_ref()}
     }
 
     :ok = offsets!(opts)
     previous = Application.fetch_env(:pinata, :clock_source)
-    sockets_before = sockets()
-    sessions_before = TestSessions.all()
 
     try do
       Replay.Topology.all(Application, :put_env, [:pinata, :clock_source, TestClock])
@@ -141,10 +140,10 @@ defmodule Replay do
       with {:ok, state} <- walk(packets, state, ctx), do: drain_all(state, ctx)
     catch
       kind, reason ->
-        _ended = finish(sockets_before, sessions_before)
+        _ended = finish(ctx)
         :erlang.raise(kind, reason, __STACKTRACE__)
     else
-      result -> finished(result, finish(sockets_before, sessions_before))
+      result -> finished(result, finish(ctx))
     after
       case previous do
         {:ok, source} -> Replay.Topology.all(Application, :put_env, [:pinata, :clock_source, source])
@@ -169,24 +168,100 @@ defmodule Replay do
     :ok
   end
 
-  # The end of every replay (passed, failed or raised), before the clock source is restored: the sockets the replay
-  # opened are closed and the sessions it started end under the test clock, so that no Zone connection saves, or
-  # runs a timer that TestClock.reset/0 delivers, under the real clock. Sessions from before the replay are left.
-  defp finish(sockets_before, sessions_before) do
-    for socket <- sockets() -- sockets_before, do: :gen_tcp.close(socket)
-    TestSessions.wait_ended(sessions_before)
+  # The end of every replay (passed, failed or raised), before the clock source is restored: the harness closes the
+  # sockets it opened that are still open and waits until the server-side connection process of every socket it
+  # closed has ended, so that no Zone connection saves, or runs a timer that TestClock.reset/0 delivers, under the
+  # real clock. Other sockets of the caller and other connections of the server are not touched or waited for.
+  defp finish(ctx) do
+    for socket <- Map.keys(tracked(ctx).open), do: close_socket(ctx, socket)
+    %{ending: ending} = Process.delete(ctx.tracked) || %{ending: []}
+    await_ended(ending, 150)
   end
 
   defp finished(result, :ok), do: result
-  defp finished(:ok, {:error, left}), do: raise("session processes of the replay are still running: #{inspect(left)}")
+
+  defp finished(:ok, {:error, left}),
+    do: raise("server connections of the replay are still running: #{inspect(left)}")
+
   defp finished(result, {:error, _left}), do: result
 
-  # the TCP sockets of the calling process: the test clients of a replay are among them
-  defp sockets do
-    for port <- Port.list(),
-        Port.info(port, :connected) == {:connected, self()},
-        Port.info(port, :name) == {:name, ~c"tcp_inet"},
-        do: port
+  # -- the connections of the replay
+  #
+  # The sockets the harness opened, with the part each connects to, and the server-side connection processes of the
+  # ones it closed. They live in the process dictionary under the key of the run, because an exception loses the
+  # state of the walk. A process is looked up by the ports of the socket right before the close. A connection the
+  # server closed itself has no port left to find it by and needs no wait: Thousand Island runs the handler's
+  # terminate (Net.Connection.handle_close/2) before it closes the socket.
+
+  defp tracked(ctx), do: Process.get(ctx.tracked, %{open: %{}, ending: []})
+
+  defp track(ctx, %TestClient{socket: socket}, part) do
+    tracked = tracked(ctx)
+    Process.put(ctx.tracked, %{tracked | open: Map.put(tracked.open, socket, part)})
+    :ok
+  end
+
+  defp close_socket(ctx, socket) do
+    tracked = tracked(ctx)
+    {part, open} = Map.pop(tracked.open, socket)
+    ending = if part == nil, do: [], else: server_side(socket, part)
+    :ok = :gen_tcp.close(socket)
+    Process.put(ctx.tracked, %{tracked | open: open, ending: tracked.ending ++ ending})
+    :ok
+  end
+
+  # polls every 20 ms, `tries` times at most
+  defp await_ended(processes, tries) do
+    case Enum.filter(processes, fn {call, pid} -> call.(Process, :alive?, [pid]) end) do
+      [] ->
+        :ok
+
+      alive when tries == 0 ->
+        {:error, Enum.map(alive, &elem(&1, 1))}
+
+      alive ->
+        Process.sleep(20)
+        await_ended(alive, tries - 1)
+    end
+  end
+
+  # The server-side connection process of an open socket, with the call that reaches its node: the owner of the port
+  # whose peer is the socket's port and whose own port is the one the socket connected to. The test VM first
+  # (hand-made listeners live there), then the node of the part; stops at the first match. Four calls per node (a
+  # peer runs no harness code): the ports, their info, their peer and own addresses.
+  defp server_side(socket, part) do
+    with {:ok, local_port} <- :inet.port(socket),
+         {:ok, {_address, server_port}} <- :inet.peername(socket) do
+      Enum.find_value([&apply/3, &Replay.Topology.call(part, &1, &2, &3)], [], &owned(&1, local_port, server_port))
+    else
+      {:error, _reason} -> []
+    end
+  end
+
+  # the server-side processes on the node of `call`, each with the call; nil when there is none
+  defp owned(call, local_port, server_port) do
+    case owners(call, local_port, server_port) do
+      [] -> nil
+      pids -> Enum.map(pids, &{call, &1})
+    end
+  end
+
+  defp owners(call, peer_port, own_port) do
+    ports = call.(Port, :list, [])
+
+    {tcp, owners} =
+      ports
+      |> Enum.zip(call.(Enum, :map, [ports, &Port.info/1]))
+      |> Enum.flat_map(fn
+        {port, info} when is_list(info) -> if info[:name] == ~c"tcp_inet", do: [{port, info[:connected]}], else: []
+        {_port, nil} -> []
+      end)
+      |> Enum.unzip()
+
+    peers = call.(Enum, :map, [tcp, &:inet.peername/1])
+    names = call.(Enum, :map, [tcp, &:inet.sockname/1])
+
+    for {owner, {:ok, {_a, ^peer_port}}, {:ok, {_b, ^own_port}}} <- Enum.zip([owners, peers, names]), do: owner
   end
 
   # the answer line of an :added deferral runs after its client packet; a close there would leave nothing to read
@@ -278,7 +353,7 @@ defmodule Replay do
   defp walk([%{added: true} = packet | rest], state, ctx) do
     case received(packet, state, ctx) do
       {:ok, state} -> walk(rest, state, ctx)
-      {:error, _failure} = error -> close_all(state, error)
+      {:error, _failure} = error -> close_all(ctx, error)
     end
   end
 
@@ -295,7 +370,7 @@ defmodule Replay do
          {:ok, after_drop} <- drop_if_due(close_if_due(after_sync, packet, ctx), packet, ctx) do
       walk(rest, after_drop, ctx)
     else
-      {:error, _failure} = error -> close_all(state, error)
+      {:error, _failure} = error -> close_all(ctx, error)
     end
   end
 
@@ -389,7 +464,7 @@ defmodule Replay do
   # The client closed this connection after the packet; the transcript holds no TCP close.
   defp close_if_due(state, packet, ctx) do
     if packet.index in ctx.close_after do
-      TestClient.close(Map.fetch!(state.clients, packet.conn))
+      :ok = close_socket(ctx, Map.fetch!(state.clients, packet.conn).socket)
       remove(state, packet.conn)
     else
       state
@@ -409,15 +484,10 @@ defmodule Replay do
   defp drop_if_due(state, packet, ctx) do
     if packet.index in ctx.drop_after and Map.has_key?(state.clients, packet.conn) do
       client = Map.fetch!(state.clients, packet.conn)
-      [kind | _] = String.split(packet.conn, "#")
-      {:ok, local_port} = :inet.port(client.socket)
-      {:ok, {_address, server_port}} = :inet.peername(client.socket)
-
-      :ok =
-        kill_server_side(local_port, server_port, Map.fetch!(%{"login" => :login, "wm" => :wm, "zone" => :zone}, kind))
+      :ok = kill_server_side(client.socket, part(packet.conn))
 
       with :ok <- read_until_closed(client, packet, ctx) do
-        TestClient.close(client)
+        :ok = close_socket(ctx, client.socket)
         {:ok, remove(state, packet.conn)}
       end
     else
@@ -425,21 +495,19 @@ defmodule Replay do
     end
   end
 
-  # A port matches by both ends: its peer is the client's port, its own port the one the client connected to.
-  # The test VM first (hand-made listeners live there), then the node of the part; stops at the first match.
-  defp kill_server_side(local_port, server_port, part) do
-    Enum.reduce_while([&apply/3, &Replay.Topology.call(part, &1, &2, &3)], :ok, fn call, :ok ->
-      killed =
-        for port <- call.(Port, :list, []),
-            call.(Port, :info, [port, :name]) == {:name, ~c"tcp_inet"},
-            match?({:ok, {_address, ^local_port}}, call.(:inet, :peername, [port])),
-            match?({:ok, {_address, ^server_port}}, call.(:inet, :sockname, [port])),
-            {:connected, pid} <- [call.(Port, :info, [port, :connected])],
-            :ok <- [settle(call, pid)],
-            do: call.(Process, :exit, [pid, :kill])
+  # the server-side connection process (server_side/2) ends the callback it is in, then it is killed
+  defp kill_server_side(socket, part) do
+    for {call, pid} <- server_side(socket, part) do
+      :ok = settle(call, pid)
+      call.(Process, :exit, [pid, :kill])
+    end
 
-      if killed == [], do: {:cont, :ok}, else: {:halt, :ok}
-    end)
+    :ok
+  end
+
+  defp part(conn) do
+    [kind | _] = String.split(conn, "#")
+    Map.fetch!(%{"login" => :login, "wm" => :wm, "zone" => :zone}, kind)
   end
 
   # The owner ends the callback it is in (all sends of the packet it handles) before it is killed.
@@ -474,6 +542,7 @@ defmodule Replay do
       [kind | _] = String.split(conn, "#")
       {host, port} = Map.fetch!(ctx.endpoints, kind)
       client = TestClient.connect(host, port)
+      :ok = track(ctx, client, part(conn))
       %{state | clients: Map.put(state.clients, conn, client), order: state.order ++ [conn]}
     end
   end
@@ -617,7 +686,7 @@ defmodule Replay do
         end
       end)
 
-    close_all(state, result)
+    close_all(ctx, result)
   end
 
   defp drain_pending([], _packet, _ctx), do: :ok
@@ -665,8 +734,8 @@ defmodule Replay do
     end
   end
 
-  defp close_all(state, result) do
-    Enum.each(state.clients, fn {_conn, client} -> TestClient.close(client) end)
+  defp close_all(ctx, result) do
+    for socket <- Map.keys(tracked(ctx).open), do: close_socket(ctx, socket)
     result
   end
 
