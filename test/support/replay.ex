@@ -189,7 +189,7 @@ defmodule Replay do
   #
   # The sockets the harness opened, with the part each connects to, and the server-side connection processes of the
   # ones it closed. They live in the process dictionary under the key of the run, because an exception loses the
-  # state of the walk. A process is looked up by the ports of the socket right before the close. A connection the
+  # state of the walk. A process is looked up by both ends of the socket right before the close. A connection the
   # server closed itself has no port left to find it by and needs no wait: Thousand Island runs the handler's
   # terminate (Net.Connection.handle_close/2) before it closes the socket.
 
@@ -226,27 +226,30 @@ defmodule Replay do
   end
 
   # The server-side connection process of an open socket, with the call that reaches its node: the owner of the port
-  # whose peer is the socket's port and whose own port is the one the socket connected to. The test VM first
-  # (hand-made listeners live there), then the node of the part; stops at the first match. Four calls per node (a
-  # peer runs no harness code): the ports, their info, their peer and own addresses.
+  # that is the other end of the same connection, its peer the socket's own address and port, its own address and
+  # port the socket's peer. Port numbers alone are not unique: a connection between the same two port numbers on
+  # other addresses (IPv6) is another connection. Listeners and the clients connect over IPv4 to 127.0.0.1, so both
+  # ends see the same addresses. The test VM first (hand-made listeners live there), then the node of the part; stops
+  # at the first match. Four calls per node (a peer runs no harness code): the ports, their info, their peer and own
+  # addresses.
   defp server_side(socket, part) do
-    with {:ok, local_port} <- :inet.port(socket),
-         {:ok, {_address, server_port}} <- :inet.peername(socket) do
-      Enum.find_value([&apply/3, &Replay.Topology.call(part, &1, &2, &3)], [], &owned(&1, local_port, server_port))
+    with {:ok, local} <- :inet.sockname(socket),
+         {:ok, remote} <- :inet.peername(socket) do
+      Enum.find_value([&apply/3, &Replay.Topology.call(part, &1, &2, &3)], [], &owned(&1, local, remote))
     else
       {:error, _reason} -> []
     end
   end
 
   # the server-side processes on the node of `call`, each with the call; nil when there is none
-  defp owned(call, local_port, server_port) do
-    case owners(call, local_port, server_port) do
+  defp owned(call, local, remote) do
+    case owners(call, local, remote) do
       [] -> nil
       pids -> Enum.map(pids, &{call, &1})
     end
   end
 
-  defp owners(call, peer_port, own_port) do
+  defp owners(call, peer, own) do
     ports = call.(Port, :list, [])
 
     {tcp, owners} =
@@ -261,7 +264,7 @@ defmodule Replay do
     peers = call.(Enum, :map, [tcp, &:inet.peername/1])
     names = call.(Enum, :map, [tcp, &:inet.sockname/1])
 
-    for {owner, {:ok, {_a, ^peer_port}}, {:ok, {_b, ^own_port}}} <- Enum.zip([owners, peers, names]), do: owner
+    for {owner, {:ok, ^peer}, {:ok, ^own}} <- Enum.zip([owners, peers, names]), do: owner
   end
 
   # the answer line of an :added deferral runs after its client packet; a close there would leave nothing to read

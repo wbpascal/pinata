@@ -545,6 +545,36 @@ defmodule Replay.HarnessTest do
       TestClient.close(other)
     end
 
+    test "a connection of the caller between the same port numbers on other addresses is neither waited for nor closed" do
+      %{"login" => {_host, port}} = endpoints = listen(Sessioner)
+      hook = %{2 => fn -> send(self(), {:twin, twin(port)}) end}
+      assert run(Sessioner, @joins, endpoints: endpoints, before: hook) == :ok
+      assert_received {:twin, {listener, client, accepted}}
+      assert ended_under() == {:ok, TestClock}
+      assert {:ok, _address} = :inet.peername(accepted)
+      Enum.each([accepted, client, listener], &:gen_tcp.close/1)
+    end
+
+    # An IPv6 connection of the test process between the same two port numbers as the replay's open connection to
+    # `server_port` (127.0.0.1): its accepted end has the peer port and the own port of the replay's server side.
+    defp twin(server_port) do
+      [local_port] =
+        for socket <- Port.list(),
+            Port.info(socket, :connected) == {:connected, self()},
+            Port.info(socket, :name) == {:name, ~c"tcp_inet"},
+            match?({:ok, {{127, 0, 0, 1}, ^server_port}}, :inet.peername(socket)),
+            {:ok, {_address, port}} <- [:inet.sockname(socket)],
+            do: port
+
+      loopback = {0, 0, 0, 0, 0, 0, 0, 1}
+      {:ok, listener} = :gen_tcp.listen(server_port, [:inet6, :binary, ip: loopback, active: false])
+      # with ip: the bind is on ::1 alone; on :: (dual stack) the port would be taken by the replay's IPv4 socket
+      options = [:inet6, :binary, ip: loopback, port: local_port, active: false]
+      {:ok, client} = :gen_tcp.connect(loopback, server_port, options)
+      {:ok, accepted} = :gen_tcp.accept(listener, 1000)
+      {listener, client, accepted}
+    end
+
     test "a server connection of a passed replay whose end takes over 3 s fails it" do
       lines = @trigger <> "0200\n" <> @reply <> "0100efbeadde0700"
 
