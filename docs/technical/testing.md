@@ -465,14 +465,15 @@ Windows is supported in single-node mode with SQLite ([`install.md`](../user/ins
 
 The checkout is LF on every platform: `.gitattributes` sets `* text=auto eol=lf`, and `original-data/** -text` keeps the original data byte-identical. The transcript reader and the generated-file comparisons rely on LF.
 
-Two tags exclude tests where they cannot work; `test_helper.exs` decides and prints the reason:
+Three tags exclude tests where they cannot work; `test_helper.exs` decides and prints the reason:
 
 | Tag | Excluded when | Tests |
 |---|---|---|
 | `:symlink` | creating a probe symlink fails: Windows without the symlink privilege (Developer Mode off, shell not elevated) | `test/game_data/import_test.exs` "symlinks in the source are not followed", `test/game_data/game_data_test.exs` "does not enter symlinked directories" |
 | `:unix_file_modes` | always on Windows: `File.chmod/2` does not take away the read right there | `test/game_data/import_test.exs` "an unreadable file in the source fails the import" |
+| `:dual_stack` | a probe listener on `::` that also accepts IPv4 (`[:inet6, ipv6_v6only: false]`, Thousand Island's TCP transport) fails: Windows (the inet driver refuses the option with `einval`) or a host without IPv6 | `test/replay/harness_test.exs` "the session of a replay through a dual-stack listener ends under the test clock", "the server side of a connection through a dual-stack listener is killed" |
 
-GitHub's Windows runners run elevated, so the `:symlink` tests run in `check-windows`.
+GitHub's Windows runners run elevated, so the `:symlink` tests run in `check-windows`; the `:dual_stack` tests are excluded there.
 
 `test/game_data/import_test.exs` "a source path with backslashes or pattern characters imports the same files" runs on every platform: on Windows it gives the source as a backslash path, elsewhere the folder name holds a backslash; both, and `[` or `{`, used to be read as wildcard syntax.
 
