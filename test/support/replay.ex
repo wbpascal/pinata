@@ -228,14 +228,14 @@ defmodule Replay do
   # The server-side connection process of an open socket, with the call that reaches its node: the owner of the port
   # that is the other end of the same connection, its peer the socket's own address and port, its own address and
   # port the socket's peer. Port numbers alone are not unique: a connection between the same two port numbers on
-  # other addresses (IPv6) is another connection. Listeners and the clients connect over IPv4 to 127.0.0.1, so both
-  # ends see the same addresses. The test VM first (hand-made listeners live there), then the node of the part; stops
-  # at the first match. Four calls per node (a peer runs no harness code): the ports, their info, their peer and own
-  # addresses.
+  # other addresses (IPv6) is another connection. A dual-stack socket (IPv6, bound to ::) reports an IPv4 end as an
+  # IPv4-mapped IPv6 address (::ffff:127.0.0.1), so both ends are compared as IPv4 then (ipv4/1). The test VM first
+  # (hand-made listeners live there), then the node of the part; stops at the first match. Four calls per node (a
+  # peer runs no harness code): the ports, their info, their peer and own addresses.
   defp server_side(socket, part) do
     with {:ok, local} <- :inet.sockname(socket),
          {:ok, remote} <- :inet.peername(socket) do
-      Enum.find_value([&apply/3, &Replay.Topology.call(part, &1, &2, &3)], [], &owned(&1, local, remote))
+      Enum.find_value([&apply/3, &Replay.Topology.call(part, &1, &2, &3)], [], &owned(&1, ipv4(local), ipv4(remote)))
     else
       {:error, _reason} -> []
     end
@@ -264,8 +264,15 @@ defmodule Replay do
     peers = call.(Enum, :map, [tcp, &:inet.peername/1])
     names = call.(Enum, :map, [tcp, &:inet.sockname/1])
 
-    for {owner, {:ok, ^peer}, {:ok, ^own}} <- Enum.zip([owners, peers, names]), do: owner
+    for {owner, {:ok, peer_of}, {:ok, own_of}} <- Enum.zip([owners, peers, names]),
+        ipv4(peer_of) == peer and ipv4(own_of) == own,
+        do: owner
   end
+
+  # An IPv4-mapped IPv6 address (::ffff:0:0/96) is the IPv4 address it carries; every other address stays as it is
+  # (:inet.ipv4_mapped_ipv6_address/1 alone would also turn ::1 into 0.0.0.1).
+  defp ipv4({{0, 0, 0, 0, 0, 0xFFFF, _high, _low} = mapped, port}), do: {:inet.ipv4_mapped_ipv6_address(mapped), port}
+  defp ipv4(address), do: address
 
   # the answer line of an :added deferral runs after its client packet; a close there would leave nothing to read
   defp open_after_added!(added, closed) do

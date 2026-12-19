@@ -303,6 +303,21 @@ defmodule Replay.HarnessTest do
     %{"login" => {~c"127.0.0.1", port}, "zone" => {~c"127.0.0.1", port}}
   end
 
+  # A listener on :: that also accepts IPv4 (dual stack), with the options of Net.Listener otherwise: the server
+  # side of an IPv4 connection reports both of its ends as IPv4-mapped IPv6 addresses (::ffff:127.0.0.1).
+  defp listen_dual_stack(handler) do
+    options = [
+      port: 0,
+      handler_module: Net.Connection,
+      handler_options: %{handler: handler, limits: @limits, settings: %{connection: @limits}, part: "Net"},
+      read_timeout: :infinity,
+      transport_options: [:inet6, ipv6_v6only: false]
+    ]
+
+    {:ok, {_address, port}} = ThousandIsland.listener_info(start_supervised!({ThousandIsland, options}))
+    %{"login" => {~c"127.0.0.1", port}, "zone" => {~c"127.0.0.1", port}}
+  end
+
   # one seed line per connection first
   defp transcript(lines, conns \\ ["login#1"]) do
     seeds = for conn <- conns, do: "100.000000 #{conn} S 0x0807 6301\n"
@@ -517,6 +532,11 @@ defmodule Replay.HarnessTest do
       lines = @joins <> "\n100.700000 login#1 C 0x0807 0300"
       hook = %{4 => fn -> raise "hook" end}
       assert_raise RuntimeError, "hook", fn -> run(Sessioner, lines, before: hook) end
+      assert ended_under() == {:ok, TestClock}
+    end
+
+    test "the session of a replay through a dual-stack listener ends under the test clock" do
+      assert run(Sessioner, @joins, endpoints: listen_dual_stack(Sessioner)) == :ok
       assert ended_under() == {:ok, TestClock}
     end
 
@@ -889,6 +909,12 @@ defmodule Replay.HarnessTest do
     test "the server side of the connection is killed and the client sees the close" do
       lines = @trigger <> "0100\n" <> @reply <> "0100efbeadde0700"
       assert run(Stub, lines, drop_after: [3]) == :ok
+    end
+
+    test "the server side of a connection through a dual-stack listener is killed" do
+      lines = @trigger <> "0100\n" <> @reply <> "0100efbeadde0700"
+      assert run(Stub, lines, drop_after: [3], endpoints: listen_dual_stack(Stub)) == :ok
+      assert run(Stub, "", drop_after: [1], endpoints: listen_dual_stack(Stub)) == :ok
     end
 
     test "a packet the transcript does not hold is an extra packet" do
