@@ -99,4 +99,18 @@ file_modes =
       []
   end
 
-ExUnit.start(exclude: symlink ++ file_modes)
+# Tests tagged :dual_stack start a Thousand Island listener on :: that also accepts IPv4 (transport options
+# [:inet6, ipv6_v6only: false], as here). The inet driver on Windows refuses the option (einval), and a host without
+# IPv6 has no such listener; the tests are excluded there.
+dual_stack =
+  case ThousandIsland.Transports.TCP.listen(0, [:inet6, ipv6_v6only: false]) do
+    {:ok, listener} ->
+      :ok = :gen_tcp.close(listener)
+      []
+
+    {:error, reason} ->
+      IO.puts("Excluding :dual_stack tests: no dual-stack listener on this host (#{:inet.format_error(reason)}).")
+      [:dual_stack]
+  end
+
+ExUnit.start(exclude: symlink ++ file_modes ++ dual_stack)

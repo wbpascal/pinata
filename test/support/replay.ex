@@ -175,7 +175,7 @@ defmodule Replay do
   defp finish(ctx) do
     for socket <- Map.keys(tracked(ctx).open), do: close_socket(ctx, socket)
     %{ending: ending} = Process.delete(ctx.tracked) || %{ending: []}
-    await_ended(ending, 150)
+    await_ended(ending)
   end
 
   defp finished(result, :ok), do: result
@@ -210,20 +210,35 @@ defmodule Replay do
     :ok
   end
 
-  # polls every 20 ms, `tries` times at most
-  defp await_ended(processes, tries) do
-    case Enum.filter(processes, fn {call, pid} -> call.(Process, :alive?, [pid]) end) do
-      [] ->
-        :ok
+  # Polls every 20 ms until a real timer of 3 s fires: a count of sleeps would wait longer where the system timer is
+  # coarse (Windows), and the clock source is still the test clock.
+  defp await_ended(processes) do
+    deadline = make_ref()
+    timer = Process.send_after(self(), deadline, 3000)
+    result = poll_ended(alive(processes), deadline)
+    _ = Process.cancel_timer(timer)
 
-      alive when tries == 0 ->
-        {:error, Enum.map(alive, &elem(&1, 1))}
-
-      alive ->
-        Process.sleep(20)
-        await_ended(alive, tries - 1)
+    receive do
+      ^deadline -> result
+    after
+      0 -> result
     end
   end
+
+  defp poll_ended([], _deadline), do: :ok
+
+  defp poll_ended(processes, deadline) do
+    receive do
+      ^deadline -> left(alive(processes))
+    after
+      20 -> poll_ended(alive(processes), deadline)
+    end
+  end
+
+  defp left([]), do: :ok
+  defp left(alive), do: {:error, Enum.map(alive, &elem(&1, 1))}
+
+  defp alive(processes), do: Enum.filter(processes, fn {call, pid} -> call.(Process, :alive?, [pid]) end)
 
   # The server-side connection process of an open socket, with the call that reaches its node: the owner of the port
   # that is the other end of the same connection, its peer the socket's own address and port, its own address and

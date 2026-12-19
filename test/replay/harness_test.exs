@@ -136,7 +136,7 @@ defmodule Replay.HarnessTest do
 
   # seed 1: a login (the connection joins the session group {:session, 4242}); its end takes 100 ms, as a save, and
   # keeps the clock source it ended under. Seed 3: the same login, an end without a trace. Seed 2: its end takes
-  # 3.5 s. Every seed is answered with one reply.
+  # 4 s. Every seed is answered with one reply.
   defmodule Sessioner do
     @moduledoc false
     @behaviour Net.Handler
@@ -162,7 +162,7 @@ defmodule Replay.HarnessTest do
     end
 
     def terminate(:slow) do
-      Process.sleep(3500)
+      Process.sleep(4000)
       []
     end
 
@@ -535,6 +535,7 @@ defmodule Replay.HarnessTest do
       assert ended_under() == {:ok, TestClock}
     end
 
+    @tag :dual_stack
     test "the session of a replay through a dual-stack listener ends under the test clock" do
       assert run(Sessioner, @joins, endpoints: listen_dual_stack(Sessioner)) == :ok
       assert ended_under() == {:ok, TestClock}
@@ -911,6 +912,7 @@ defmodule Replay.HarnessTest do
       assert run(Stub, lines, drop_after: [3]) == :ok
     end
 
+    @tag :dual_stack
     test "the server side of a connection through a dual-stack listener is killed" do
       lines = @trigger <> "0100\n" <> @reply <> "0100efbeadde0700"
       assert run(Stub, lines, drop_after: [3], endpoints: listen_dual_stack(Stub)) == :ok
