@@ -722,6 +722,61 @@ defmodule Replay.Milestone3Test do
     )
   end
 
+  # the stand-ins that scenario 21c needs, one :absent deferral each
+  @scenario21c_unbuilt [
+    {:absent, U.BriefinfoAbstateChangeCmd, 4,
+     "the abstates 345, 291 (the login protection), 422, 424, 425, 427 and 728 of Test1235 in its own brief (abstates)"},
+    {:absent, U.BatAbstateinformCmd, 4,
+     "the abstates 422, 424, 425 and 427 without end and 728 of Test1235 (abstates)"},
+    {:absent, U.KqListAddAck, 10, "the Kingdom Quest list 0x581D behind the 0x581C (Kingdom Quest)"},
+    {:absent, U.KqListDeleteAck, 10, "the Kingdom Quest list update 0x581E at 31 s (Kingdom Quest)"},
+    {:absent, U.KqJoiningAlarmEndCmd, 10,
+     "the ends of five Kingdom Quest joining alarms 0x5825 at 31 s (Kingdom Quest)"}
+  ]
+
+  # Scenario 21c, one client: Test1235 (zone#1, admin level 100) with the Leather Boots at inventory cell 27 whose end
+  # time (2020-01-01 00:00) has passed (capture-validation §21.2). Played to the end: the login, the map entry (the
+  # boots stay in the entry burst), a short walk, and the expiry 0x3001 {0x241B, 0x241B, 0xFFFF} (183), the last
+  # packet of zone#1. The setup is the login burst alone (issue 167, point 5).
+  #
+  # The expiry phase (issue 167, point 15): the original checks at the WorldManager's minute change, at 66.104 s, 54.9 s
+  # after the 0x1803 (49); the rebuild checks 60 s after the 0x1803 of the connection, at 71.17 s, behind the
+  # transcript's end (66.169 s). The offset of -5 100 ms puts the rebuild's first check at 66.07 s. Only the order is
+  # compared: every offset that puts the check behind the last compared line of zone#1 and before 183 passes; the
+  # expiry time is not asserted.
+  test "26_11_15_21c_expired-item" do
+    :ok = Replay.Setups.expired_item()
+    t = read("26_11_15_21c_expired-item")
+
+    deferrals =
+      @scenario21_entry ++
+        @scenario21c_unbuilt ++
+        computed(t) ++
+        admin_levels(t) ++
+        [{:unsent, 54, [119], 2, @scenario21_inventory_race}]
+
+    # no item packet is left out or replaced, and of the GM command lines only the &adminlevel of the order race
+    Replay.assert_sent(t, @item_opcodes, deferrals: deferrals)
+    assert Replay.unsent(t, [0x2001], deferrals: deferrals) == [50]
+
+    Replay.assert_replay(t,
+      stop: :end,
+      endpoints: Replay.Topology.endpoints(),
+      deferrals: deferrals,
+      timer_offsets: %{{:timer, :expiry} => -5_100}
+    )
+
+    # the boots are deleted (the original's 0x3459 DESTROY_REQ of their key, §21.2); the 30 other instances of the
+    # burst stay
+    kept =
+      for s <- Replay.Items.from_burst(t, "zone#1", {:character, 2}),
+          {s.box, s.slot} != {9, 27},
+          do: {s.box, s.slot, s.item_id, s.lot}
+
+    assert length(kept) == 30
+    Replay.Items.assert_database(items: [{{:character, 2}, kept}])
+  end
+
   # one :absent deferral per stand-in that scenario 53 needs
   @scenario53_unbuilt [
     {:absent, U.CharUseitemMinimonUseBroadCmd, 9, "the mini-mon broadcast of a player that enters (charged items)"},
