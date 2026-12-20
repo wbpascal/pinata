@@ -134,6 +134,59 @@ defmodule Replay.HarnessTest do
     end
   end
 
+  # seed 1: a login (the connection joins the session group {:session, 4242}); its end takes 100 ms, as a save, and
+  # keeps the clock source it ended under. Seed 3: the same login, an end without a trace. Seed 2: its end takes
+  # 4 s. Every seed is answered with one reply.
+  defmodule Sessioner do
+    @moduledoc false
+    @behaviour Net.Handler
+
+    @reply %Reply{code: 1, token: 0xDEADBEEF, handle: 7}
+
+    @impl Net.Handler
+    def init(_settings), do: :quiet
+
+    @impl Net.Handler
+    def handle_packet(_state, %MiscSeedAck{seed: seed}) when seed in [1, 3] do
+      :ok = :pg.join(Cluster.Registry.scope(), {:session, 4242}, self())
+      {if(seed == 1, do: :record, else: :quiet), [{:send, @reply}]}
+    end
+
+    def handle_packet(_state, %MiscSeedAck{seed: 2}), do: {:slow, [{:send, @reply}]}
+
+    @impl Net.Handler
+    def terminate(:record) do
+      Process.sleep(100)
+      :persistent_term.put({__MODULE__, :ended_under}, Application.fetch_env(:pinata, :clock_source))
+      []
+    end
+
+    def terminate(:slow) do
+      Process.sleep(4000)
+      []
+    end
+
+    def terminate(:quiet), do: []
+  end
+
+  # forwards every message to the test process, an OTP process for TestClock.set/1 to wait for
+  defmodule Recorder do
+    @moduledoc false
+    use GenServer
+
+    @spec start_link(pid()) :: GenServer.on_start()
+    def start_link(test), do: GenServer.start_link(__MODULE__, test)
+
+    @impl GenServer
+    def init(test), do: {:ok, test}
+
+    @impl GenServer
+    def handle_info(message, test) do
+      send(test, {:recorded, message})
+      {:noreply, test}
+    end
+  end
+
   # the token is the clock at the moment the packet is handled
   defmodule Tokener do
     @moduledoc false
@@ -250,6 +303,21 @@ defmodule Replay.HarnessTest do
     %{"login" => {~c"127.0.0.1", port}, "zone" => {~c"127.0.0.1", port}}
   end
 
+  # A listener on :: that also accepts IPv4 (dual stack), with the options of Net.Listener otherwise: the server
+  # side of an IPv4 connection reports both of its ends as IPv4-mapped IPv6 addresses (::ffff:127.0.0.1).
+  defp listen_dual_stack(handler) do
+    options = [
+      port: 0,
+      handler_module: Net.Connection,
+      handler_options: %{handler: handler, limits: @limits, settings: %{connection: @limits}, part: "Net"},
+      read_timeout: :infinity,
+      transport_options: [:inet6, ipv6_v6only: false]
+    ]
+
+    {:ok, {_address, port}} = ThousandIsland.listener_info(start_supervised!({ThousandIsland, options}))
+    %{"login" => {~c"127.0.0.1", port}, "zone" => {~c"127.0.0.1", port}}
+  end
+
   # one seed line per connection first
   defp transcript(lines, conns \\ ["login#1"]) do
     seeds = for conn <- conns, do: "100.000000 #{conn} S 0x0807 6301\n"
@@ -361,6 +429,52 @@ defmodule Replay.HarnessTest do
       assert run(Ticker, shifted, sync_after: [2], tick_offset: 50) == :ok
     end
 
+    test "timer_offsets moves the first timer of a train with that message only, also back" do
+      # the first tick 60 ms before the rebuild's (100.6 s), the second one 100 ms after it
+      early =
+        @trigger <>
+          "0100\n100.540000 login#1 S 0x7F01 0100efbeadde0700\n100.640000 login#1 S 0x7F01 0100efbeadde0700"
+
+      assert {:error, %Failure{kind: :missing}} = run(Ticker, early, sync_after: [2])
+      assert run(Ticker, early, sync_after: [2], timer_offsets: %{{:cluster, :tick} => -60}) == :ok
+
+      # it replaces tick_offset for its message; another message keeps tick_offset
+      assert run(Ticker, early, sync_after: [2], tick_offset: 50, timer_offsets: %{{:cluster, :tick} => -60}) == :ok
+
+      assert {:error, %Failure{kind: :missing}} =
+               run(Ticker, early, sync_after: [2], timer_offsets: %{{:cluster, :other} => -60})
+    end
+
+    test "a malformed offset raises before the clock source of any node is switched" do
+      sources = fn ->
+        for part <- [:login, :wm, :zone],
+            do: Replay.Topology.call(part, Application, :fetch_env, [:pinata, :clock_source])
+      end
+
+      before = sources.()
+
+      assert_raise ArgumentError, ~r/^timer_offsets:/, fn ->
+        run(Ticker, @tick_lines, timer_offsets: %{{:cluster, :tick} => "-60"})
+      end
+
+      assert_raise ArgumentError, ~r/^tick_offset:/, fn -> run(Ticker, @tick_lines, tick_offset: -1) end
+      assert sources.() == before
+      assert Application.fetch_env(:pinata, :clock_source) == hd(before)
+    end
+
+    test "a timer offset never makes a timer due before the clock" do
+      # a timer moved 4 s before the clock is due now, after a timer that was due now before it
+      recorder = start_supervised!({Recorder, self()})
+      TestClock.set(1_000_000)
+      TestClock.timer_offsets(%{back: -5_000})
+      TestClock.send_after(recorder, :now, 0)
+      TestClock.send_after(recorder, :back, 1000)
+      TestClock.set(1_000_000)
+      assert_received {:recorded, first}
+      assert_received {:recorded, second}
+      assert [first, second] == [:now, :back]
+    end
+
     test "late_ms lets the clock run ahead of a Zone line that has not arrived, and never back" do
       # the tick of 100.6 s is captured 50 ms before it
       early = "100.500000 zone#1 C 0x0807 0100\n100.550000 zone#1 S 0x7F01 0100efbeadde0700"
@@ -381,13 +495,113 @@ defmodule Replay.HarnessTest do
       assert run(Ticker, lines, conns: ["zone#1"], deferrals: extra, late_ms: 100) == :ok
     end
 
-    test "TestClock.reset delivers the pending timers and erases the offset" do
+    test "TestClock.reset delivers the pending timers and erases the offsets" do
       TestClock.tick_offset(5)
+      TestClock.timer_offsets(%{late: 5})
       TestClock.send_after(self(), :late, 1000)
       refute_received :late
       assert TestClock.reset() == :ok
       assert_received :late
       assert :persistent_term.get({TestClock, :tick_offset}, nil) == nil
+      assert :persistent_term.get({TestClock, :timer_offsets}, nil) == nil
+    end
+  end
+
+  describe "the end of a replay" do
+    setup do
+      on_exit(fn -> :persistent_term.erase({Sessioner, :ended_under}) end)
+    end
+
+    @joins @trigger <> "0100\n" <> @reply <> "0100efbeadde0700"
+
+    defp ended_under, do: :persistent_term.get({Sessioner, :ended_under}, :running)
+
+    test "the session of a replay that passed ends under the test clock" do
+      assert run(Sessioner, @joins) == :ok
+      assert ended_under() == {:ok, TestClock}
+    end
+
+    test "the session of a replay that failed ends under the test clock" do
+      mismatch = @trigger <> "0100\n" <> @reply <> "0100aaaaaaaa0700"
+      assert {:error, %Failure{kind: :mismatch}} = run(Sessioner, mismatch)
+      assert ended_under() == {:ok, TestClock}
+    end
+
+    test "after an exception the replay's sockets are closed and its session ends under the test clock" do
+      # the reply (3) shows that the server has joined the session; the hook of the next client packet raises
+      lines = @joins <> "\n100.700000 login#1 C 0x0807 0300"
+      hook = %{4 => fn -> raise "hook" end}
+      assert_raise RuntimeError, "hook", fn -> run(Sessioner, lines, before: hook) end
+      assert ended_under() == {:ok, TestClock}
+    end
+
+    @tag :dual_stack
+    test "the session of a replay through a dual-stack listener ends under the test clock" do
+      assert run(Sessioner, @joins, endpoints: listen_dual_stack(Sessioner)) == :ok
+      assert ended_under() == {:ok, TestClock}
+    end
+
+    test "a listener that a before: hook opens stays open" do
+      hook = %{2 => fn -> send(self(), {:listener, :gen_tcp.listen(0, [:binary])}) end}
+      assert run(Sessioner, @joins, before: hook) == :ok
+      assert_received {:listener, {:ok, listener}}
+      assert {:ok, _address} = :inet.sockname(listener)
+      :ok = :gen_tcp.close(listener)
+    end
+
+    test "a client of the caller that logs in during the replay is neither waited for nor closed" do
+      %{"login" => {host, port}} = endpoints = listen(Sessioner)
+      {:ok, _seed, other} = host |> TestClient.connect(port) |> TestClient.recv_raw()
+
+      # the login of the other client (seed 3) on the same server, after the replay has started, before its own (2)
+      login = fn ->
+        {:ok, other} = TestClient.send_raw(other, <<0x07, 0x08, 3, 0>>)
+        {:ok, _reply, _other} = TestClient.recv_raw(other)
+        :ok
+      end
+
+      assert run(Sessioner, @joins, endpoints: endpoints, before: %{2 => login}) == :ok
+      assert ended_under() == {:ok, TestClock}
+      assert {:ok, _address} = :inet.peername(other.socket)
+      TestClient.close(other)
+    end
+
+    test "a connection of the caller between the same port numbers on other addresses is neither waited for nor closed" do
+      %{"login" => {_host, port}} = endpoints = listen(Sessioner)
+      hook = %{2 => fn -> send(self(), {:twin, twin(port)}) end}
+      assert run(Sessioner, @joins, endpoints: endpoints, before: hook) == :ok
+      assert_received {:twin, {listener, client, accepted}}
+      assert ended_under() == {:ok, TestClock}
+      assert {:ok, _address} = :inet.peername(accepted)
+      Enum.each([accepted, client, listener], &:gen_tcp.close/1)
+    end
+
+    # An IPv6 connection of the test process between the same two port numbers as the replay's open connection to
+    # `server_port` (127.0.0.1): its accepted end has the peer port and the own port of the replay's server side.
+    defp twin(server_port) do
+      [local_port] =
+        for socket <- Port.list(),
+            Port.info(socket, :connected) == {:connected, self()},
+            Port.info(socket, :name) == {:name, ~c"tcp_inet"},
+            match?({:ok, {{127, 0, 0, 1}, ^server_port}}, :inet.peername(socket)),
+            {:ok, {_address, port}} <- [:inet.sockname(socket)],
+            do: port
+
+      loopback = {0, 0, 0, 0, 0, 0, 0, 1}
+      {:ok, listener} = :gen_tcp.listen(server_port, [:inet6, :binary, ip: loopback, active: false])
+      # with ip: the bind is on ::1 alone; on :: (dual stack) the port would be taken by the replay's IPv4 socket
+      options = [:inet6, :binary, ip: loopback, port: local_port, active: false]
+      {:ok, client} = :gen_tcp.connect(loopback, server_port, options)
+      {:ok, accepted} = :gen_tcp.accept(listener, 1000)
+      {listener, client, accepted}
+    end
+
+    test "a server connection of a passed replay whose end takes over 3 s fails it" do
+      lines = @trigger <> "0200\n" <> @reply <> "0100efbeadde0700"
+
+      assert_raise RuntimeError, ~r/^server connections of the replay are still running/, fn ->
+        run(Sessioner, lines)
+      end
     end
   end
 
@@ -696,6 +910,13 @@ defmodule Replay.HarnessTest do
     test "the server side of the connection is killed and the client sees the close" do
       lines = @trigger <> "0100\n" <> @reply <> "0100efbeadde0700"
       assert run(Stub, lines, drop_after: [3]) == :ok
+    end
+
+    @tag :dual_stack
+    test "the server side of a connection through a dual-stack listener is killed" do
+      lines = @trigger <> "0100\n" <> @reply <> "0100efbeadde0700"
+      assert run(Stub, lines, drop_after: [3], endpoints: listen_dual_stack(Stub)) == :ok
+      assert run(Stub, "", drop_after: [1], endpoints: listen_dual_stack(Stub)) == :ok
     end
 
     test "a packet the transcript does not hold is an extra packet" do
