@@ -168,6 +168,19 @@ sequenceDiagram
   `Cluster.Sessions.leave_world/1` for that connection while the connection reserves, the connection answers the
   leave `:ok` (the player is saved and off the map); the session then has no Zone connection and refuses the
   reserve, and the old connection closes with `map change failed: no session`.
+- **Known limit: a late reserve** (PR #228). The connection waits 5 s for the answer to `reserve`. A session that is
+  alive but busy for longer (a slow database call) looks to it like a session that is gone: it writes `world_lost`
+  (`no_session`) and closes with `map change failed: no session`; no `0x180A` is sent. The request stays in the
+  session's mailbox, and nothing withdraws it: the session accepts it when it gets there, before it sees the
+  connection end, and holds a map-login ticket for a stay that the game log has closed. Then either
+  - the ticket is dropped as above, and the session writes a second row, `world_lost` (`ticket_dropped`), for the
+    same stay; or
+  - a client that sends `0x1801` without a `0x180A` redeems it. It enters the target map with the parked player, and
+    the stay goes on after its `world_lost` row, without a new `world_entered` row, up to its own `world_left` or
+    `world_lost` row.
+
+  Only the game log is wrong: the player was saved and taken off the old map before the reserve, and the arrival
+  reads the items and the cen again.
 - A redeem from another node answers `:wrong_node` (`0x1804 {0x141}`) and keeps it; another character name answers
   `:wrong_character`. Only a success uses it up.
 - **The client never arrives**: the player is saved (old map and position) and removed already. When the session

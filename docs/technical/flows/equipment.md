@@ -48,6 +48,7 @@ sequenceDiagram
         P-->>Z: :ok
         Z->>M: equipment(handle, look, [{slot, :empty}])
         M->>O: 0x1C04 {slot}
+        M-->>Z: :ok
         Z->>C: 0x3002 {slot, empty}, 0x3001 {inventory cell}
         Z->>C: 0x3011 {0x281}
     end

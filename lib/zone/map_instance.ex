@@ -93,6 +93,7 @@ defmodule Zone.MapInstance do
   then `0x1805`; the picker's own `0x1805` comes in the reply.
   Ground items stay when their dropper leaves and die with the map instance; the dropped inventory item is
   game-logged, but the ground-item state itself is not persisted.
+
   Equipment (flow: `docs/technical/flows/equipment.md`): `equipment/4` sets the equipment look of a player after an
   equip or unequip and pushes one brief per changed slot to the players in sight that are shown it; the player
   itself gets none (its connection sent its own packets). A player that enters sight later gets the look in its
