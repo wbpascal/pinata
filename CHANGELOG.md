@@ -52,6 +52,7 @@ A character has an inventory: items can be moved, split, stacked, sorted, worn, 
 - A buy-back refused for the item's level tells the client so ("Please check item purchase level."); the original sent the refusal as a purchase answer that the client ignores (Z04-B2) (#198).
 - A soul stone use that waits for the end of the cooldown is checked again when it is carried out: with full HP or SP, or a dead character, nothing happens and no stone is spent; the original spent the stone (Z30-B2) (#199).
 - A deposit or withdrawal of cen at the account storage with nothing to move now shows "Not enough money to deposit." / "Not enough money to withdraw."; the original sent a short packet that the client misread (Z04-B8) (#200).
+- A player who comes into sight after another player equipped an item sees that player's real direction and emote; the original showed the direction of the login and no emote until the player moved (Z05-B13) (#256).
 
 ### Moving from the previous version
 

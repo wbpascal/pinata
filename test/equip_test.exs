@@ -138,6 +138,18 @@ defmodule EquipTest do
     {%{a | zone: a_zone}, %{b | zone: b_zone}}
   end
 
+  # the brief of a player in the 0x1C07 of a newcomer's map entry
+  defp brief_of(newcomer, handle) do
+    chars =
+      for body <- newcomer.second,
+          op(body) == 0x1C07,
+          {:ok, %BriefinfoCharacterCmd{chars: cs}} = Proto.decode(body),
+          x <- cs,
+          do: x
+
+    Enum.find(chars, &(&1.handle == handle))
+  end
+
   defp cells(c), do: Factory.item_instances({:character, c.id})
 
   # -- tests
@@ -181,20 +193,41 @@ defmodule EquipTest do
 
     c = in_world(endpoints(), "equipc", "EquipC", create: %{})
 
-    chars =
-      for body <- c.second,
-          op(body) == 0x1C07,
-          {:ok, %BriefinfoCharacterCmd{chars: cs}} = Proto.decode(body),
-          x <- cs,
-          do: x
-
-    assert %{equip: equip} = Enum.find(chars, &(&1.handle == a.handle))
+    assert %{equip: equip} = brief_of(c, a.handle)
     look = Map.new(Enum.zip(Persistence.Equipment.look_slots(), equip))
     assert look[12] == @sword
     assert look[10] == @shield
     assert Enum.count(equip, &(&1 != 0xFFFF)) == 2
 
     leave!([%{a | zone: a_zone}, %{b | zone: b_zone}, c])
+  end
+
+  # Z05-B13 fixed (issue 256): the original runs its login initialiser after an equip, so the newcomer of scenario 55
+  # sees the direction of the login data (90) and no emote
+  test "a newcomer sees the direction and the emote state the wearer had before the equip" do
+    {_c, a, b} = two!()
+    {:ok, map} = Zone.MapInstance.whereis(0, "RouN")
+    %{x: x, y: y, dir: 90} = :sys.get_state(map).players[a.handle]
+
+    # 50 units along x: direction 45; then emote 23, frozen at frame 300
+    run = <<0x19, 0x20, x::little-32, y::little-32, x + 50::little-32, y::little-32>>
+    {[], a_zone} = a.zone |> send!(run) |> bodies!(@wearer_opcodes)
+    {[_emote], a_zone} = a_zone |> send!(<<0x20, 0x20, 23>>) |> bodies!([0x2021])
+    {[_stop], a_zone} = a_zone |> send!(<<0x22, 0x20, 23, 300::little-16>>) |> bodies!([0x2023])
+
+    for slot <- [1, 3], reduce: a_zone do
+      zone ->
+        {bodies, zone} = zone |> send!(<<0x0F, 0x30, slot>>) |> bodies!([0x3011])
+        assert bodies == [<<0x11, 0x30, 0x81, 0x02>>]
+        zone
+    end
+
+    c = in_world(endpoints(), "equipc", "EquipC", create: %{})
+    brief = brief_of(c, a.handle)
+    assert %{dir: 45, emoticon_id: 23, emoticon_frame: 300} = brief
+    assert @sword in brief.equip and @shield in brief.equip
+
+    leave!([a, b, c])
   end
 
   test "a refusal keeps the connection open, and a valid equip works after it" do
