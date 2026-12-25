@@ -126,5 +126,6 @@ account storage, a character that is not in the world, the buy-back list and gro
 `test/zone/removal_test.exs` (flow tests through `TestFlow`), `test/item_removal_test.exs` (sockets, the test clock),
 `test/persistence/game_log_test.exs` (`remove_items/3`). The replay of scenario 21c (`test/replay/milestone3_test.exs`)
 plays the expiry of the captured boots to the transcript's end; the first check is moved 5.1 s earlier by the replay
-option `timer_offsets:`, so only its order is compared (`docs/technical/testing.md`, "Clock"). The replay of scenario
-53 plays the removal of the two KQ potions at the map login.
+option `timer_offsets:`, so only its order is compared (`docs/technical/testing.md`, "Clock"). The replay of
+`26_11_15_idle_in_world` (`test/replay/milestone2_test.exs`) compares the `0x3002` of the two worn pieces the same way
+(19.7 s earlier). The replay of scenario 53 plays the removal of the two KQ potions at the map login.

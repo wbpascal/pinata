@@ -114,17 +114,12 @@ defmodule Replay.Milestone2Test do
     apply(Replay.Setups, setup, [])
     transcript = "transcripts/#{name}.txt" |> Path.expand(__DIR__) |> Replay.Transcript.read!()
 
-    Replay.assert_replay(transcript,
-      stop: stop,
-      endpoints: Replay.Topology.endpoints(),
-      deferrals: (opts[:deferrals] || []) ++ from_notices(transcript) ++ box_12(transcript) ++ admin_levels(transcript),
-      close_after: opts[:close_after] || [],
-      drop_after: opts[:drop_after] || [],
-      late_ms: opts[:late_ms] || 0,
-      masks: opts[:masks] || [],
-      tick_offset: opts[:tick_offset] || 0,
-      before: opts[:before] || %{},
-      handles: opts[:handles] || []
+    deferrals =
+      (opts[:deferrals] || []) ++ from_notices(transcript) ++ box_12(transcript) ++ admin_levels(transcript)
+
+    Replay.assert_replay(
+      transcript,
+      Keyword.merge(opts, stop: stop, endpoints: Replay.Topology.endpoints(), deferrals: deferrals)
     )
   end
 
@@ -222,17 +217,14 @@ defmodule Replay.Milestone2Test do
   ]
 
   # Behind the map entry (140): mob moves (milestone 4), the reset of abstate 291 with its 0x1035 at 145 and 146
-  # (milestone 4), the expiry of the pick-up mini-mon at 161 to 168 (milestones 3 and 9), the Kingdom Quest notices
-  # (milestone 10) and the leave: 0x2012 (a stop, relayed to nobody in sight), 0x1071 and the option saves get no
-  # answer, 0x0C18 {0} ends the session.
+  # (milestone 4), the 0x1035, HP and SP around the expiry of the pick-up mini-mon at 161 to 168 (milestones 4 and 9;
+  # the two 0x3002 at 163 and 164 are compared), the Kingdom Quest notices (milestone 10) and the leave: 0x2012 (a
+  # stop, relayed to nobody in sight), 0x1071 and the option saves get no answer, 0x0C18 {0} ends the session.
   @idle_deferrals @deferrals ++
                     @in_world ++
                     [
                       {:unsent, 44, [46], 2, @prison_race},
                       {:unsent, 52, [127, 128, 129, 130], 10, @kq_race},
-                      {:absent, [163, 164], 3,
-                       "the expiry of the pick-up mini-mon and of the second piece (items): the original checks at the minute change of its WorldManager (here 76 s after the map login), the rebuild 60 s after the 0x1803 and then every minute (issue 194), so its 0x3002 come at other times"},
-                      {:extra, P.ItemEquipchangeCmd, 3, "the 0x3002 of the rebuild's own expiry check (issue 194)"},
                       {:absent, [167, 168], 9,
                        "HP and SP after the expiry of the pick-up mini-mon (charged items); the built 0x240E and 0x240F stay"},
                       {:absent, [146, 161, 162, 166], 4,
@@ -241,8 +233,15 @@ defmodule Replay.Milestone2Test do
                        "the rebuild closes the Zone connection when the session ends (0x0C18 {0} on the WorldManager connection, one line earlier); the client's copy on the Zone connection would race that close. No milestone removes it"}
                     ]
 
+  # The expiry phase (issue 167, point 15): the original's per-minute check comes 40.4 s after the 0x1803 (53), at
+  # 82.144 s, the rebuild's 60 s after it. The offset of -19 700 ms puts the rebuild's first check at 82.08 s, before
+  # 163. The bytes and the order of the two 0x3002 are compared, not the time of the check (as in scenario 21c).
   test "26_11_15_idle_in_world",
-    do: replay("26_11_15_idle_in_world", :idle_in_world, :end, deferrals: @idle_deferrals)
+    do:
+      replay("26_11_15_idle_in_world", :idle_in_world, :end,
+        deferrals: @idle_deferrals,
+        timer_offsets: %{{:timer, :expiry} => -19_700}
+      )
 
   @linger "the original saves (and sets the KQ date) about 10 s after a session ends, the logout linger the rebuild leaves out by decision (issue 94); the lists at 429 and 574 show that time. No milestone removes it"
   @inventory_race "order race of the original: 0x302C and 0x3020 sent before the end of the 0x1803 burst are answered inside it; the rebuild answers after it (test/map_entry_test.exs)"
@@ -376,12 +375,8 @@ defmodule Replay.Milestone2Test do
                                 {:absent, [279], 9, "the 0x9010 at 42.9 s with the item changes (charged items)"},
                                 {:unsent, 357, [358, 359], 4,
                                  "B's &fullpoint and its 0x240E / 0x240F (GM commands, stats)"},
-                                {:unsent, 368, [369], 3, "B's &makeitem HeavyBow and its 0x3001 (items)"},
                                 {:unsent, 421, [422], 4, "B's skill shortcut 0x7037 and its 0x7038 (skills)"},
-                                {:unsent, 425, [426, 427, 428, 429, 430], 3,
-                                 "B equips the bow 0x300F: 0x1C05 to A, 0x3002, 0x3001, 0x3011, 0x1035 (items)"},
-                                {:payload, [888], P.BriefinfoLogincharacterCmd, :equip, 3,
-                                 "Equ_LeftHand: the bow B equipped at 151.9 s (items); the mask covers the 20 slots, only the left hand differs"},
+                                {:absent, [430], 4, "the 0x1035 after B equips the bow (parameters)"},
                                 {:payload, [888], P.BriefinfoLogincharacterCmd, :y, 2,
                                  "B's position at the tick that brings it into sight: the original's tick phase and handling delays are not in the capture. No milestone removes it"},
                                 {:payload, P.BriefinfoLogincharacterCmd, :abstatebit, 4, "the abstate bits (abstates)"},
@@ -451,8 +446,9 @@ defmodule Replay.Milestone2Test do
   # zone#1 is A (X45A), zone#2 is B (X45B), in sight of each other from the start. Played: the walk and run relay
   # (169 to 180 s), the sit 0x2020 {7} and the jump, the dance three times and the step that ends it (0x2021 to both,
   # 0x2025 to A only), B leaving and entering A's sight at run speed (0x1C0E, 0x1C06 with B's emote state), the shout
-  # out of sight and the whisper to an unknown name. Deferred: B's GM setup at 104 to 152 s (items, stats, skills),
-  # the bow in B's later appear (items), abstates, the regular 0x1035, the mob chat. late_ms: 200 as in
+  # out of sight and the whisper to an unknown name; also B's &makeitem HeavyBow (368), the 0x300F that equips it (425,
+  # with the 0x1C05 to A) and the bow in B's later appear (888). Deferred: B's &fullpoint and skill shortcut (stats,
+  # skills), the 0x1035 of the equip (430), abstates, the regular 0x1035, the mob chat. late_ms: 200 as in
   # walk-run-portals (the tick-driven 0x1C0E / 0x1C06 of B's runs at 305.6 s and 385.0 s).
   # The items of A and B are seeded from their login bursts; the box 12 0x1047 and the 0x3001 of the mushroom house
   # (243, 280, 282) are deferred to milestone 11 (mini-house). The `from` of the move
@@ -504,8 +500,8 @@ defmodule Replay.Milestone2Test do
     {:payload, [10_724], P.BriefinfoLogincharacterCmd, :y, 2, @running_inform},
     {:payload, [10_724], P.BriefinfoLogincharacterCmd, :dir, 2, @running_inform},
     {:payload, [1130], P.BriefinfoLogincharacterCmd, :y, 2, @running_inform},
-    {:absent, P.BriefinfoDropeditemCmd, 3, "the item the mob drops (items)"},
-    {:absent, [1153], 3, "0x1805 of the dropped item 10500 when it vanishes (items)"},
+    {:absent, P.BriefinfoDropeditemCmd, 4, "the item the mob drops (combat)"},
+    {:absent, [1153], 4, "0x1805 of the item 10500 the mob dropped, when it vanishes (combat)"},
     {:absent, [1057, 1058], 4, "0x1805 of the killed mob 5375 (combat)"},
     {:absent, [898, 913, 930, 955, 966, 973, 995, 1020, 992, 1017, 1043], 4, @combat},
     {:absent, [916, 918], 4, "the chat line 0x2002 of the mob 5375 (mobs)"},
@@ -675,8 +671,8 @@ defmodule Replay.Milestone2Test do
   # and the map entry after it. B's &adminlevel (level 0) is played and answers nothing. Deferred: the combat of step
   # 5 (milestone 4), the P02-B27 storm between &dimension 1 and &dimension 0 (computed_deferrals/1), the packets of
   # our dimension exchange the capture does not have (@dimension_deferrals, issue 154), abstates, monsters, the
-  # dropped item, the box 12 0x1047 and the 0x3001 of the mushroom house (milestone 11), the regular 0x1035. B's
-  # weapon 1750 comes from the rebuild's tutorial skip (D02 §8).
+  # item the mob drops (milestone 4), the box 12 0x1047 and the 0x3001 of the mushroom house (milestone 11), the
+  # regular 0x1035. B's weapon 1750 comes from the rebuild's tutorial skip (D02 §8).
   # late_ms: 200 as in walk-run-portals.
   test "26_11_15_14_second-client-in-sight" do
     name = "26_11_15_14_second-client-in-sight"
