@@ -196,6 +196,9 @@ above decides which players see it. Flow: [`flows/ground-items.md`](flows/ground
   not reachable without abstates.
 - **Z18-B16 fixed:** the original sends the pick-up bit it computed for one receiver to all of them, and in `0x1C0B`
   the stale bit of the last computation; here it is computed for each receiver.
+- **Z05-B13 fixed:** the original runs its login initialiser after an equip, so a player who comes into sight
+  afterwards sees the wearer with the direction of the login and no emote until it moves; here an equip changes only the
+  look.
 - **P02-B27 fixed for ground items:** a ground item of another dimension is not in sight; a GM who changes dimension
   gets `0x1805` for the ground items it leaves and `0x1C0A` for those it finds.
 - **Z09-B13** cannot occur: nothing here keeps a per-player list of seen objects.
